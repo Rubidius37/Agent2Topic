@@ -29,6 +29,7 @@ py-modules = [
     "review_model",
     "review_ops",
     "review_renderer",
+    "retrieval",
     "workspace_paths",
     "workspace_viewer",
 ]

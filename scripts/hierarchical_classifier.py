@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-from atomic_io import StateFileError, atomic_write_json, atomic_write_text, load_json_state, filesystem_path
+from atomic_io import StateFileError, atomic_write_json, write_generated_text, load_json_state, filesystem_path
 from process_lock import (
     LOCK_BUSY_EXIT_CODE,
     ProcessLockUnavailable,
@@ -1903,7 +1903,7 @@ def _main_unlocked(argv=None):
     if not args.dry_run:
         for rel_path, content in desired_subjects.items():
             full_path = os.path.join(vault_dir, rel_path)
-            atomic_write_text(full_path, content)
+            write_generated_text(full_path, content)
         deleted = cleanup_generated_root(
             vault_dir, args.output_dir, set(desired_subjects), AUTO_GENERATED_SUBJECT
         )

@@ -118,17 +118,38 @@ a2t append `
   --content "만료된 세션에서 토큰 갱신 전 null 체크 누락 수정."
 ```
 
-### 4. 파일 경로·키워드 검색 및 토픽 맥락 복구 (`a2t search` / `a2t context`)
+### 4. 후보 검색과 원문 확인
+
+- 외부 작업 공간을 사용할 때는 매번 하위 명령 앞에 `--vault-dir <workspace>`를 지정함.
+- 아래 `SOURCE_ID`에는 검색 결과의 `source_id` 값을 입력함.
+
 ```powershell
-# 수정할 파일 경로와 기록 종류로 과거 이력 및 리뷰 경로 검색
-a2t search --file "src/login.py" --kind "bugfix" --json
-
-# 특정 토픽의 리뷰와 최근 엔트리를 12,000자 예산 내에서 조회
-a2t context --topic "Projects/Alpha/Auth" --mode review --max-chars 12000 --json
-
-# 특정 Source ID의 원문 전체가 필요할 때만 상세 조회
-a2t source --id <SOURCE_ID> --json
+a2t rules --compact --query "Alpha"
+a2t search --compact --query "login timeout" --limit 5 --max-chars 1200
+a2t search --compact --file "src/login.py" --kind bugfix --sort latest
+a2t context --compact --topic "Projects/Alpha" --mode index
+a2t source --compact --id SOURCE_ID --around "timeout" --max-chars 800
 ```
+
+- `--compact`는 JSON으로 응답하며 기본 목록은 최대 5건임.
+  - 응답당 기본 한도는 마지막 줄바꿈을 제외한 유니코드 문자 1,200개임.
+  - 토큰 수와 누적 조회량은 별도로 관리해야 함.
+- 경량 검색은 모든 검색어의 일치를 요구하며 단어 내부의 띄어쓰기 차이를 허용함.
+  - 제목·파일·본문·메타데이터·주제와 구절 일치에 가중치를 부여하고 동점이면 최신 기록을 우선함.
+  - 파일이나 커밋을 알면 `--file` 또는 `--commit`으로 좁힐 수 있음.
+  - 최근 정정 사항은 `--sort latest`로 확인할 수 있음.
+  - `--alias timeout=deadline`은 해당 요청에서만 단일 검색어의 대체 표현을 허용함.
+  - 일반 검색은 최신순을 유지하며 `--sort relevance`와 `--flex-space`를 지원함.
+- `rules --compact`는 말단 분류 경로를 보여 주며 `context --compact`는 색인을 우선 조회함.
+  - 본문 미리보기에는 `--mode entries`를 사용함.
+  - `--mode review`는 후보를 담은 뒤 남는 공간에 리뷰를 표시함.
+- 다음 구간이 필요할 때만 같은 조건으로 `next_offset` 값을 `--offset`에 전달함.
+  - 목록에서는 기록 순번을 사용하고 원문에서는 문자 위치를 사용함.
+  - 원문을 이어 읽을 때는 `--around`를 제외함.
+  - 한도 없는 `source --id SOURCE_ID --json`은 전체 기록을 반환함.
+  - 한도를 지정하면 위치 정보와 실제 원문 구간을 반환하며 중복 색인 필드를 제외함.
+- 일반 검색과 주제 조회도 출력 한도가 작을 때 선택 필드나 리뷰 경로를 생략할 수 있음.
+  - 최소 항목도 담을 수 없으면 오류를 반환하므로 한도를 늘려야 함.
 
 ### 5. 읽기 전용 로컬 웹 뷰어 열기 (`a2t view`)
 ```powershell

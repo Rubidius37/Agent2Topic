@@ -118,17 +118,23 @@ a2t append \
   --content "Handled null session state before token refresh."
 ```
 
-### 4. Search & Recall Bounded Context (`a2t search` / `a2t context`)
+### 4. Find candidates, then check a source
+
+For an external workspace, put `--vault-dir <workspace>` before every subcommand. Replace `SOURCE_ID` with a result's `source_id`.
+
 ```bash
-# Find past bugfixes or decisions touching a specific file
-a2t search --file "src/login.py" --kind "bugfix" --json
-
-# Retrieve bounded topic review (strictly capped at --max-chars)
-a2t context --topic "Projects/Alpha/Auth" --mode review --max-chars 12000 --json
-
-# Fetch full untruncated text of a specific Source ID when needed
-a2t source --id <SOURCE_ID> --json
+a2t rules --compact --query "Alpha"
+a2t search --compact --query "login timeout" --limit 5 --max-chars 1200
+a2t search --compact --file "src/login.py" --kind bugfix --sort latest
+a2t context --compact --topic "Projects/Alpha" --mode index
+a2t source --compact --id SOURCE_ID --around "timeout" --max-chars 800
 ```
+
+- `--compact` writes JSON directly. Lists default to five results and the response defaults to 1,200 Unicode characters, excluding the terminal newline. The limit applies per response. It is not a token count.
+- Compact search requires all words. It ignores whitespace inside matches and ranks title, file, body, metadata and topic hits by field and phrase, breaking ties by recency. Prefer `--file` or `--commit` for known changes. Use `--sort latest` to check corrections. Supply explicit single-term alternatives with `--alias timeout=deadline`. Aliases last for one query. Plain search keeps latest-first order and offers `--sort relevance` and `--flex-space`.
+- `rules --compact` lists matching leaf paths. `context --compact` defaults to the index. Request `--mode entries` for body previews or `--mode review` for review text in the remaining space. A hint is only a preview.
+- Pass a non-null `next_offset` to `--offset` with the same filters. It counts records in lists and characters within a source. Drop `--around` when resuming. Source windows are exact slices of the entry. An unbounded `source --id SOURCE_ID --json` still returns the entire record. With a character cap, source JSON contains the window and its location and omits duplicate index fields.
+- Under tight budgets, full search and context responses can omit optional fields and related reviews to keep a source pointer. If the minimum record cannot fit, the CLI exits with an error. Increase the limit instead of repeating the same request.
 
 ### 5. Browse in the Read-Only Web Viewer (`a2t view`)
 ```bash

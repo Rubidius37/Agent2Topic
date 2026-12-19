@@ -67,6 +67,18 @@ def atomic_write_text(path, content, encoding="utf-8"):
         raise
 
 
+def write_generated_text(path, content):
+    """Avoid replacing byte-identical generated Markdown on every compile."""
+    expected = content.encode("utf-8")
+    try:
+        with open(filesystem_path(path), "rb") as existing:
+            if existing.read(len(expected) + 1) == expected:
+                return
+    except FileNotFoundError:
+        pass
+    atomic_write_text(path, content)
+
+
 def atomic_write_json(path, value, indent=2, ensure_ascii=False):
     try:
         content = json.dumps(

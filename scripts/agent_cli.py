@@ -17,6 +17,7 @@ from hierarchical_classifier import (
     CATEGORY_LEVELS,
     HEADING_RE,
     SOURCE_ID_RE,
+    count_daily_markdown_files,
     is_category_header,
     is_markdown_blockquote_line,
     is_table_divider,
@@ -43,6 +44,7 @@ from review_ops import (
     remove_manual_categories,
     run_production_classifier,
 )
+from retrieval import Query, add_review, clip, pack_page, serialize, source_window
 from workspace_paths import (
     WORKSPACE_DIRECTORY_NAME,
     resolve_active_workspace_dir,
@@ -167,120 +169,6 @@ def _truncate_text(text, limit, source_id=None):
         return raw[: max(0, limit - 1)] + ("…" if limit >= 1 else ""), True
     keep = max(0, limit - len(suffix))
     return raw[:keep].rstrip() + suffix, True
-
-
-def _json_len(payload):
-    return len(json.dumps(payload, indent=2, ensure_ascii=False))
-
-
-def _fit_string_field_to_budget(payload, field_name, full_text, budget, source_id=None):
-    """Truncate payload[field_name] so that _json_len(payload) <= budget."""
-    if not full_text:
-        payload[field_name] = full_text
-        return False
-    payload[field_name] = full_text
-    if _json_len(payload) <= budget:
-        return False
-
-    low, high = 0, len(full_text)
-    best_text = ""
-    while low <= high:
-        mid = (low + high) // 2
-        candidate, _ = _truncate_text(full_text, mid, source_id=source_id)
-        payload[field_name] = candidate
-        if _json_len(payload) <= budget:
-            best_text = candidate
-            low = mid + 1
-        else:
-            high = mid - 1
-    payload[field_name] = best_text
-    return True
-
-
-def _pack_entries_within_budget(
-    payload,
-    list_key,
-    candidate_entries,
-    total_count,
-    offset,
-    limit,
-    budget,
-):
-    """Pack candidate entries into payload[list_key] without exceeding serialized JSON budget."""
-    sliced = candidate_entries[offset : offset + max(0, int(limit))]
-    payload[list_key] = []
-    payload["offset"] = offset
-    payload["returned_entries"] = 0
-    payload["has_more"] = (offset + len(sliced)) < total_count
-    payload["next_offset"] = (offset + len(sliced)) if payload["has_more"] else None
-
-    if budget is None:
-        payload[list_key] = sliced
-        payload["returned_entries"] = len(sliced)
-        return
-
-    for idx, raw_item in enumerate(sliced):
-        item = dict(raw_item)
-        full_content = item.get("content", "")
-        full_summary = item.get("summary", "")
-
-        payload[list_key].append(item)
-        payload["returned_entries"] = len(payload[list_key])
-        more_after_this = (offset + idx + 1) < total_count
-        payload["has_more"] = more_after_this
-        payload["next_offset"] = (offset + idx + 1) if more_after_this else None
-
-        if _json_len(payload) <= budget:
-            continue
-
-        # Try shrinking content (and summary if needed) to fit within remaining budget
-        payload["budget_truncated"] = True
-        item["content"] = ""
-        item["truncated"] = True
-        if _json_len(payload) > budget:
-            # Even with empty content it doesn't fit; try shrinking summary too
-            item["summary"] = ""
-            if _json_len(payload) > budget:
-                # Skeleton itself doesn't fit; remove item and stop
-                payload[list_key].pop()
-                payload["returned_entries"] = len(payload[list_key])
-                payload["has_more"] = (offset + idx) < total_count
-                payload["next_offset"] = (offset + idx) if payload["has_more"] else None
-                break
-
-        # Binary-search how much content we can keep while staying <= budget
-        low, high = 0, len(full_content)
-        best_content = ""
-        sid = item.get("source_id")
-        while low <= high:
-            mid = (low + high) // 2
-            cand, _ = _truncate_text(full_content, mid, source_id=sid)
-            item["content"] = cand
-            if _json_len(payload) <= budget:
-                best_content = cand
-                low = mid + 1
-            else:
-                high = mid - 1
-        item["content"] = best_content
-        if full_summary and not item["summary"]:
-            low_s, high_s = 0, len(full_summary)
-            best_s = ""
-            while low_s <= high_s:
-                mid_s = (low_s + high_s) // 2
-                cand_s, _ = _truncate_text(full_summary, mid_s)
-                item["summary"] = cand_s
-                if _json_len(payload) <= budget:
-                    best_s = cand_s
-                    low_s = mid_s + 1
-                else:
-                    high_s = mid_s - 1
-            item["summary"] = best_s
-
-        # If more items remain in sliced, mark has_more and stop packing
-        if (offset + idx + 1) < total_count:
-            payload["has_more"] = True
-            payload["next_offset"] = offset + idx + 1
-        break
 
 
 def ensure_workspace_initialized(vault_dir):
@@ -603,377 +491,228 @@ def _find_review_path_for_category(vault_dir, category_tuple):
     return None
 
 
-def _get_entry_meta_and_text(vault_dir, tree, source_id, entry, need_full_content=False):
+def _get_entry_meta_and_text(vault_dir, tree, source_id, entry, need_full_content=False, parse_cache=None):
     """Retrieve pre-indexed metadata from entry, reading source file only if needed."""
     has_indexed = "summary" in entry and "search_text" in entry
     raw_content = None
     if not has_indexed or need_full_content:
         try:
             _fp, _rel, _units, _idx, unit = locate_source_unit(
-                vault_dir, tree, source_id, entry
+                vault_dir, tree, source_id, entry, parse_cache=parse_cache
             )
             raw_content = SOURCE_ID_RE.sub("", unit.content).strip()
-        except Exception:
-            raw_content = ""
+        except (OSError, ReviewError, ValueError) as exc:
+            raise ValueError(f"Cannot read source {source_id}. Results would be incomplete.") from exc
 
-    if has_indexed and not need_full_content:
-        meta = {
-            "kind": entry.get("kind"),
-            "files": list(entry.get("files") or []),
-            "commit": entry.get("commit"),
-            "agent": entry.get("agent"),
-            "session": entry.get("session"),
-            "summary": entry.get("summary", ""),
-            "search_text": entry.get("search_text", ""),
-            "search_text_truncated": bool(entry.get("search_text_truncated", False)),
-        }
-    else:
-        extracted = extract_entry_metadata(raw_content or "")
-        meta = {
-            "kind": entry.get("kind") if has_indexed else extracted["kind"],
-            "files": list(entry.get("files") or extracted["files"]),
-            "commit": entry.get("commit") if has_indexed else extracted["commit"],
-            "agent": entry.get("agent") if has_indexed else extracted["agent"],
-            "session": entry.get("session") if has_indexed else extracted["session"],
-            "summary": entry.get("summary") if has_indexed else extracted["summary"],
-            "search_text": raw_content if raw_content is not None else extracted["search_text"],
-            "search_text_truncated": bool(entry.get("search_text_truncated", False)),
-        }
-
+    indexed = entry if has_indexed else extract_entry_metadata(raw_content)
+    meta = {field: indexed.get(field) for field in ("kind", "commit", "agent", "session")}
+    meta.update(
+        files=list(entry.get("files") or indexed.get("files") or []),
+        summary=indexed.get("summary") or "",
+        search_text=raw_content if raw_content is not None else indexed.get("search_text") or "",
+        search_text_truncated=raw_content is None and bool(indexed.get("search_text_truncated")),
+    )
     return meta, raw_content
 
 
 def _validate_max_chars(max_chars):
-    if max_chars is None:
-        return None
-    val = int(max_chars)
-    if val <= 0:
+    if max_chars is not None and int(max_chars) <= 0:
         raise ValueError("--max-chars must be a positive integer.")
-    return val
+    return int(max_chars) if max_chars is not None else None
+
+
+def _check_page(limit, offset, max_entry_chars=None):
+    if limit < 1 or offset < 0 or (max_entry_chars is not None and max_entry_chars < 0):
+        raise ValueError("Require positive --limit and non-negative offset and preview size.")
+
+
+def _candidates(metadata_path, topic):
+    if not os.path.isfile(filesystem_path(metadata_path)):
+        raise ValueError("Missing metadata. Check --vault-dir and run update.")
+    metadata = load_metadata(metadata_path)
+    prefix = tuple(normalize_name(p) for p in topic)
+    for sid, entry in metadata.get("entries", {}).items():
+        if not isinstance(entry, dict):
+            continue
+        cats = [tuple(m["path"]) for m in entry.get("matched_categories", [])
+                if isinstance(m, dict) and m.get("path")]
+        if prefix and not any(tuple(normalize_name(c) for c in cat[:len(prefix)]) == prefix
+                              for cat in cats):
+            continue
+        path = entry.get("source_path", "")
+        key = (entry.get("date") or source_date_key(path), path, entry.get("source_line", 0), sid)
+        yield key, entry, cats
+
+
+def _entry_row(key, entry, cats, meta, text, width, compact, query=None, matched=""):
+    day, path, line, sid = key
+    title = entry.get("source_heading", "")
+    if compact:
+        row = dict(source_id=sid, date=day, title=clip(" ".join(title.split()), 52))
+        if matched:
+            row["match"] = matched
+        if width:
+            if matched == "topic":
+                text = " ".join("/".join(cat) for cat in cats)
+            elif matched == "file":
+                text = " ".join(meta["files"])
+            row["hint"] = (query.excerpt(text, width) if query else clip(" ".join(text.split()), width))
+        return row
+    content, truncated = _truncate_text(text, width, source_id=sid)
+    return dict(source_id=sid, date=day, source_path=path, source_line=line,
+                title=title, kind=meta["kind"], files=meta["files"], commit=meta["commit"],
+                agent=meta["agent"], session=meta["session"], summary=meta["summary"],
+                categories=[list(cat) for cat in cats], generated_paths=entry.get("generated_paths", []),
+                content=content, truncated=truncated)
 
 
 def query_topic_context(
-    vault_dir,
-    metadata_path,
-    rules_path,
-    raw_topic_path,
-    limit=5,
-    offset=0,
-    mode="review",
-    max_chars=DEFAULT_CONTEXT_MAX_CHARS,
-    max_entry_chars=None,
+    vault_dir, metadata_path, rules_path, raw_topic_path, limit=5, offset=0,
+    mode="review", max_chars=DEFAULT_CONTEXT_MAX_CHARS, max_entry_chars=None, compact=False,
 ):
     budget = _validate_max_chars(max_chars)
-    offset = max(0, int(offset or 0))
+    _check_page(limit, offset, max_entry_chars)
     parts = split_category_path(raw_topic_path)
     tree = parse_rules_from_markdown(rules_path)
     resolved = tree.resolve_manual_path(parts) or tuple(parts)
-    norm_prefix = tuple(normalize_name(p) for p in resolved)
-
     if max_entry_chars is None:
-        if mode == "index":
-            max_entry_chars = 240
-        elif mode == "entries":
-            max_entry_chars = DEFAULT_ENTRIES_MODE_CHARS
-        else:
-            max_entry_chars = DEFAULT_REVIEW_ENTRY_CHARS
+        sizes = {"index": 240, "entries": DEFAULT_ENTRIES_MODE_CHARS, "review": DEFAULT_REVIEW_ENTRY_CHARS}
+        max_entry_chars = 64 if compact else sizes[mode]
 
-    metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
-    entries = metadata.get("entries", {}) if isinstance(metadata, dict) else {}
+    candidates = sorted(_candidates(metadata_path, resolved), key=lambda r: r[0], reverse=True)
+    total = len(candidates)
+    review_path = _find_review_path_for_category(vault_dir, resolved) if mode == "review" else None
 
-    candidates = []
-    for source_id, entry in entries.items():
-        if not isinstance(entry, dict):
-            continue
-        matched_cats = [
-            tuple(m.get("path", ()))
-            for m in entry.get("matched_categories", [])
-            if isinstance(m, dict) and m.get("path")
-        ]
-        hit = any(
-            len(norm_prefix) <= len(cat)
-            and tuple(normalize_name(c) for c in cat[: len(norm_prefix)]) == norm_prefix
-            for cat in matched_cats
-        )
-        if not hit:
-            continue
-        source_rel = entry.get("source_path", "")
-        entry_date = entry.get("date") or source_date_key(source_rel)
-        candidates.append((entry_date, source_rel, entry.get("source_line", 0), source_id, entry, matched_cats))
-
-    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-    total_entries = len(candidates)
-
-    review_rel_path = _find_review_path_for_category(vault_dir, resolved)
-    raw_review = None
-    if mode == "review" and review_rel_path:
-        full_rev = os.path.join(vault_dir, *review_rel_path.split("/"))
-        if os.path.isfile(filesystem_path(full_rev)):
-            with open(filesystem_path(full_rev), "r", encoding="utf-8") as file_obj:
-                raw_review = file_obj.read()
-
-    need_body = mode in {"review", "entries"}
-    prepared_entries = []
-    any_entry_truncated = False
-
-    for entry_date, source_rel, source_line, source_id, entry, matched_cats in candidates:
-        meta, raw_content = _get_entry_meta_and_text(
-            vault_dir, tree, source_id, entry, need_full_content=need_body
-        )
-        if mode == "index":
-            body_text, was_trunc = _truncate_text(meta["summary"], max_entry_chars, source_id=source_id)
-        else:
-            body_text, was_trunc = _truncate_text(
-                raw_content if raw_content is not None else meta["summary"],
-                max_entry_chars,
-                source_id=source_id,
+    def rows():
+        cache = {}
+        for key, entry, cats in candidates[offset:offset + limit]:
+            meta, raw = _get_entry_meta_and_text(
+                vault_dir, tree, key[-1], entry, need_full_content=mode != "index", parse_cache=cache
             )
-        if was_trunc:
-            any_entry_truncated = True
-        item = {
-            "source_id": source_id,
-            "date": entry_date,
-            "source_path": source_rel,
-            "source_line": source_line,
-            "title": entry.get("source_heading", ""),
-            "kind": meta["kind"],
-            "files": meta["files"],
-            "commit": meta["commit"],
-            "agent": meta["agent"],
-            "session": meta["session"],
-            "summary": meta["summary"],
-            "categories": [list(cat) for cat in matched_cats],
-            "generated_paths": entry.get("generated_paths", []),
-            "content": body_text,
-            "truncated": was_trunc,
-        }
-        prepared_entries.append(item)
+            text = meta["summary"] if mode == "index" else raw
+            yield _entry_row(key, entry, cats, meta, text, max_entry_chars, compact)
 
-    payload = {
-        "status": "ok",
-        "topic_path": list(resolved),
-        "mode": mode,
-        "max_chars": budget,
-        "budget_truncated": any_entry_truncated,
-        "review_path": review_rel_path if mode == "review" else None,
-        "review_markdown": raw_review if mode == "review" else None,
-        "total_entries": total_entries,
-        "offset": offset,
-        "returned_entries": 0,
-        "has_more": False,
-        "next_offset": None,
-        "entries": [],
-    }
-
-    if budget is not None and mode == "review" and raw_review is not None:
-        if _fit_string_field_to_budget(payload, "review_markdown", raw_review, budget):
-            payload["budget_truncated"] = True
-
-    _pack_entries_within_budget(
-        payload,
-        "entries",
-        prepared_entries,
-        total_entries,
-        offset,
-        limit,
-        budget,
-    )
+    payload = dict(status="ok", total_entries=total, mode=mode)
+    if not compact:
+        payload.update(topic_path=list(resolved), max_chars=budget,
+                       review_path=review_path, review_markdown=None)
+    elif review_path:
+        payload["review_markdown"] = ""
+    pack_page(payload, "entries", rows(), total, offset, budget, compact)
+    if review_path:
+        path = os.path.join(vault_dir, *review_path.split("/"))
+        with open(filesystem_path(path), "r", encoding="utf-8") as file_obj:
+            text = file_obj.read(budget + 1 if budget else -1)
+        add_review(payload, text, budget, compact)
     return payload
 
 
 def search_workspace_entries(
-    vault_dir,
-    metadata_path,
-    rules_path,
-    query=None,
-    file_filter=None,
-    kind_filter=None,
-    commit_filter=None,
-    agent_filter=None,
-    session_filter=None,
-    topic_filter=None,
-    deep=False,
-    limit=10,
-    offset=0,
-    max_chars=DEFAULT_CONTEXT_MAX_CHARS,
-    max_entry_chars=DEFAULT_SEARCH_ENTRY_CHARS,
+    vault_dir, metadata_path, rules_path, query=None, file_filter=None, kind_filter=None,
+    commit_filter=None, agent_filter=None, session_filter=None, topic_filter=None,
+    deep=False, limit=10, offset=0, max_chars=DEFAULT_CONTEXT_MAX_CHARS,
+    max_entry_chars=None, compact=False, sort=None, aliases=(), flexible=False,
 ):
     budget = _validate_max_chars(max_chars)
-    offset = max(0, int(offset or 0))
+    _check_page(limit, offset, max_entry_chars)
+    if max_entry_chars is None:
+        max_entry_chars = 64 if compact else DEFAULT_SEARCH_ENTRY_CHARS
     tree = parse_rules_from_markdown(rules_path)
-    norm_topic_prefix = None
+    topic = ()
     if topic_filter:
         parts = split_category_path(topic_filter)
-        resolved = tree.resolve_manual_path(parts) or tuple(parts)
-        norm_topic_prefix = tuple(normalize_name(p) for p in resolved)
+        topic = tree.resolve_manual_path(parts) or tuple(parts)
+    order = sort or ("relevance" if compact else "latest")
+    matcher = Query(query, aliases, flexible=compact or flexible)
+    file_term = normalize_rel_path((file_filter or "").strip()).lstrip("./").casefold()
+    preview_query = matcher if matcher.terms else Query(file_term)
+    sha = (commit_filter or "").strip().casefold()
+    filters = {"kind": kind_filter, "agent": agent_filter, "session": session_filter}
+    exact = {k: v.strip().casefold() for k, v in filters.items() if v}
+    matches, cache, related = [], {}, set()
 
-    query_terms = [t.casefold() for t in str(query or "").split() if t.strip()]
-    norm_file_filter = (
-        normalize_rel_path(str(file_filter or "").strip()).lstrip("./").casefold()
-        if file_filter
-        else None
-    )
-    norm_kind_filter = str(kind_filter or "").strip().casefold() if kind_filter else None
-    norm_commit_filter = str(commit_filter or "").strip().casefold() if commit_filter else None
-    norm_agent_filter = str(agent_filter or "").strip().casefold() if agent_filter else None
-    norm_session_filter = str(session_filter or "").strip().casefold() if session_filter else None
+    def score(entry, cats, meta):
+        bonus = 0
+        if file_term:
+            files = [normalize_rel_path(f).casefold() for f in meta["files"]]
+            if any(f == file_term or f.endswith("/" + file_term) for f in files):
+                bonus = 24
+            elif any(file_term in f for f in files):
+                bonus = 12
+            elif file_term not in normalize_rel_path(meta["search_text"]).casefold():
+                return None
+        result = matcher.match(entry.get("source_heading", ""), cats, meta)
+        if result is None:
+            return None
+        rank, field = result
+        if file_term and not field:
+            field = "file" if bonus else "text"
+        if sha and (meta["commit"] or "").casefold() == sha:
+            bonus += 24
+        return rank + bonus, field
 
-    metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
-    entries = metadata.get("entries", {}) if isinstance(metadata, dict) else {}
-
-    matched_raw = []
-    related_reviews = []
-    seen_reviews = set()
-
-    for source_id, entry in entries.items():
-        if not isinstance(entry, dict):
+    for key, entry, cats in _candidates(metadata_path, topic):
+        sid = key[-1]
+        meta, raw = _get_entry_meta_and_text(vault_dir, tree, sid, entry, parse_cache=cache)
+        if any((meta[k] or "").casefold() != v for k, v in exact.items()):
             continue
-        matched_cats = [
-            tuple(m.get("path", ()))
-            for m in entry.get("matched_categories", [])
-            if isinstance(m, dict) and m.get("path")
-        ]
-        if norm_topic_prefix is not None:
-            hit_topic = any(
-                len(norm_topic_prefix) <= len(cat)
-                and tuple(normalize_name(c) for c in cat[: len(norm_topic_prefix)]) == norm_topic_prefix
-                for cat in matched_cats
-            )
-            if not hit_topic:
-                continue
-
-        meta, _unused = _get_entry_meta_and_text(
-            vault_dir, tree, source_id, entry, need_full_content=bool(deep)
-        )
-
-        if norm_kind_filter and (meta["kind"] or "").casefold() != norm_kind_filter:
+        if sha and not (meta["commit"] or "").casefold().startswith(sha):
             continue
-
-        if norm_commit_filter:
-            entry_commit = (meta["commit"] or "").casefold()
-            if not entry_commit or not entry_commit.startswith(norm_commit_filter):
-                continue
-
-        if norm_agent_filter and (meta["agent"] or "").casefold() != norm_agent_filter:
-            continue
-
-        if norm_session_filter and (meta["session"] or "").casefold() != norm_session_filter:
-            continue
-
-        def matches_file_and_query(current_meta):
-            if norm_file_filter:
-                f_hit = any(norm_file_filter in f.casefold() for f in current_meta["files"]) or (
-                    norm_file_filter in normalize_rel_path(current_meta["search_text"]).casefold()
+        hit = None if deep else score(entry, cats, meta)
+        if deep or (hit is None and meta["search_text_truncated"]):
+            if raw is None:
+                meta, _ = _get_entry_meta_and_text(
+                    vault_dir, tree, sid, entry, need_full_content=True, parse_cache=cache
                 )
-                if not f_hit:
-                    return False
-            if query_terms:
-                haystack = " ".join(
-                    [
-                        entry.get("source_heading", ""),
-                        " ".join("/".join(cat) for cat in matched_cats),
-                        " ".join(current_meta["files"]),
-                        current_meta["kind"] or "",
-                        current_meta["commit"] or "",
-                        current_meta["agent"] or "",
-                        current_meta["session"] or "",
-                        current_meta["search_text"],
-                    ]
-                ).casefold()
-                if not all(term in haystack for term in query_terms):
-                    return False
-            return True
+            hit = score(entry, cats, meta)
+        if hit is not None:
+            rank, field = hit
+            matches.append((rank if order == "relevance" else 0, key, entry, cats, meta, field))
+            if not compact:
+                related.update(cats)
 
-        matched = matches_file_and_query(meta)
-        # If the pre-indexed 4,000-char search_text was truncated, fall back to full source content
-        if not matched and not deep and meta.get("search_text_truncated"):
-            meta, _full = _get_entry_meta_and_text(
-                vault_dir, tree, source_id, entry, need_full_content=True
-            )
-            matched = matches_file_and_query(meta)
-
-        if not matched:
-            continue
-
-        for cat in matched_cats:
-            rev = _find_review_path_for_category(vault_dir, cat)
-            if rev and rev not in seen_reviews:
-                seen_reviews.add(rev)
-                related_reviews.append(rev)
-
-        source_rel = entry.get("source_path", "")
-        entry_date = entry.get("date") or source_date_key(source_rel)
-        matched_raw.append(
-            (entry_date, source_rel, entry.get("source_line", 0), source_id, entry, matched_cats, meta)
-        )
-
-    matched_raw.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-    total_matches = len(matched_raw)
-
-    prepared_results = []
-    any_preview_truncated = False
-
-    for entry_date, source_rel, source_line, source_id, entry, matched_cats, meta in matched_raw:
-        preview, was_trunc = _truncate_text(
-            meta["search_text"] or meta["summary"], max_entry_chars, source_id=source_id
-        )
-        if was_trunc:
-            any_preview_truncated = True
-        prepared_results.append(
-            {
-                "source_id": source_id,
-                "date": entry_date,
-                "source_path": source_rel,
-                "source_line": source_line,
-                "title": entry.get("source_heading", ""),
-                "kind": meta["kind"],
-                "files": meta["files"],
-                "commit": meta["commit"],
-                "agent": meta["agent"],
-                "session": meta["session"],
-                "summary": meta["summary"],
-                "categories": [list(cat) for cat in matched_cats],
-                "generated_paths": entry.get("generated_paths", []),
-                "content": preview,
-                "truncated": was_trunc,
-            }
-        )
-
-    payload = {
-        "status": "ok",
-        "query": query or "",
-        "file": file_filter or "",
-        "kind": kind_filter or "",
-        "commit": commit_filter or "",
-        "agent": agent_filter or "",
-        "session": session_filter or "",
-        "topic": topic_filter or "",
-        "deep": bool(deep),
-        "max_chars": budget,
-        "total_matches": total_matches,
-        "offset": offset,
-        "returned_entries": 0,
-        "has_more": False,
-        "next_offset": None,
-        "budget_truncated": any_preview_truncated,
-        "related_reviews": sorted(related_reviews),
-        "results": [],
-    }
-
-    if budget is not None and _json_len(payload) > budget:
-        payload["related_reviews"] = []
-        payload["budget_truncated"] = True
-
-    _pack_entries_within_budget(
-        payload,
-        "results",
-        prepared_results,
-        total_matches,
-        offset,
-        limit,
-        budget,
+    matches.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    rows = (
+        _entry_row(key, entry, cats, meta, meta["search_text"] or meta["summary"],
+                   max_entry_chars, compact, preview_query, field)
+        for _, key, entry, cats, meta, field in matches[offset:offset + limit]
     )
+    payload = dict(status="ok", total_matches=len(matches))
+    if not compact:
+        payload.update(query=query or "", file=file_filter or "", kind=kind_filter or "",
+                       commit=commit_filter or "", agent=agent_filter or "", session=session_filter or "",
+                       topic=topic_filter or "", deep=bool(deep), max_chars=budget, related_reviews=[])
+    pack_page(payload, "results", rows, len(matches), offset, budget, compact)
+    if related:
+        paths = {_find_review_path_for_category(vault_dir, cat) for cat in related}
+        payload["related_reviews"] = sorted(paths - {None})
+        if budget is not None and len(serialize(payload, False)) > budget:
+            payload["related_reviews"] = []
+            payload["budget_truncated"] = True
     return payload
+
+
+def _recall_options(parser):
+    parser.add_argument("--compact", action="store_true",
+                        help="Emit small JSON pages for agents (default: 1200 characters).")
+
+
+def _emit_recall(args, payload, lines=()):
+    if args.compact or args.json:
+        print(serialize(payload, args.compact))
+    else:
+        text = "\n".join(lines)
+        print(clip(text, args.max_chars) if args.max_chars else text)
+
+
+def _compact_rules(args, categories):
+    _check_page(args.limit, args.offset)
+    terms = (args.query or "").casefold().split()
+    paths = ["/".join(c["path"]) for c in categories if not c["has_children"]]
+    hits = [p for p in paths if all(t in p.casefold() for t in terms)]
+    rows = ({"path": p} for p in hits[args.offset:args.offset + args.limit])
+    return pack_page(dict(status="ok", total_topics=len(hits)), "categories", rows, len(hits),
+                     args.offset, _validate_max_chars(args.max_chars), True)
 
 
 def _parse_semver_tuple(raw_version):
@@ -1067,6 +806,11 @@ def build_parser():
 
     p_rules = sub.add_parser("rules", help="List configured 5-level category paths and keywords.")
     p_rules.add_argument("--json", action="store_true")
+    _recall_options(p_rules)
+    p_rules.add_argument("--query", "-q", help="Filter compact leaf paths by words.")
+    p_rules.add_argument("--offset", type=int, default=0)
+    p_rules.add_argument("--limit", type=int, default=5)
+    p_rules.add_argument("--max-chars", type=int)
 
     p_rule_add = sub.add_parser("rule-add", help="Add or update a category path in Classification_Rules.md.")
     p_rule_add.add_argument("--path", required=True, help="Category path (e.g. 'Projects/Alpha/Testing').")
@@ -1094,18 +838,19 @@ def build_parser():
     p_append.add_argument("--json", action="store_true")
 
     p_context = sub.add_parser("context", help="Retrieve bounded compiled review and recent entries for a topic.")
-    p_context.add_argument("--topic", required=True, help="Topic path prefix (e.g. 'Projects/Alpha').")
+    p_context.add_argument("--topic", "-t", required=True, help="Topic path prefix (e.g. 'Projects/Alpha').")
     p_context.add_argument(
         "--mode",
         choices=["review", "index", "entries"],
-        default="review",
+        default=None,
         help="Context detail mode: 'index' (metadata only), 'review' (bounded review + summaries), 'entries' (bounded entries only).",
     )
     p_context.add_argument("--limit", type=int, default=5, help="Max individual entries to return.")
     p_context.add_argument("--offset", type=int, default=0, help="Entry pagination offset (default: 0).")
-    p_context.add_argument("--max-chars", type=int, default=DEFAULT_CONTEXT_MAX_CHARS, help="Strict cap on total output characters (default: 12000).")
+    p_context.add_argument("--max-chars", type=int, default=None, help="Total JSON characters (12000, compact 1200).")
     p_context.add_argument("--max-entry-chars", type=int, default=None, help="Max characters per individual entry.")
     p_context.add_argument("--json", action="store_true")
+    _recall_options(p_context)
 
     p_search = sub.add_parser("search", help="Search pre-indexed entries by keyword query, modified file path, kind, commit, agent, session, or topic.")
     p_search.add_argument("--query", "-q", default=None, help="Keyword query across headings, categories, and body.")
@@ -1116,11 +861,18 @@ def build_parser():
     p_search.add_argument("--session", default=None, help="Filter by Session identifier.")
     p_search.add_argument("--topic", "-t", default=None, help="Optional topic prefix filter.")
     p_search.add_argument("--deep", action="store_true", help="Force full-text scan of source Markdown files on disk.")
-    p_search.add_argument("--limit", type=int, default=10, help="Max matching entries to return (default: 10).")
+    p_search.add_argument("--limit", type=int, default=None, help="Max entries (10, compact 5).")
     p_search.add_argument("--offset", type=int, default=0, help="Result pagination offset (default: 0).")
-    p_search.add_argument("--max-chars", type=int, default=DEFAULT_CONTEXT_MAX_CHARS, help="Strict cap on total output characters (default: 12000).")
-    p_search.add_argument("--max-entry-chars", type=int, default=DEFAULT_SEARCH_ENTRY_CHARS, help="Max preview characters per entry (default: 600).")
+    p_search.add_argument("--max-chars", type=int, default=None, help="Total JSON characters (12000, compact 1200).")
+    p_search.add_argument("--max-entry-chars", type=int, default=None, help="Preview characters per entry (600, compact 64).")
     p_search.add_argument("--json", action="store_true")
+    _recall_options(p_search)
+    p_search.add_argument("--sort", choices=("latest", "relevance"),
+                          help="Order by time or weighted fields (default latest, compact relevance).")
+    p_search.add_argument("--flex-space", action="store_true",
+                          help="Ignore whitespace within a term match (automatic with --compact).")
+    p_search.add_argument("--alias", action="append", metavar="TERM=OTHER",
+                          help="Supply query alternatives for this request only. Repeatable.")
 
     p_status = sub.add_parser("status", help="Show classification statistics and items needing review.")
     p_status.add_argument("--json", action="store_true")
@@ -1133,8 +885,12 @@ def build_parser():
 
     p_source = sub.add_parser("source", help="Inspect a specific Source ID entry.")
     p_source.add_argument("--id", required=True, help="Target Source ID.")
-    p_source.add_argument("--max-chars", type=int, default=None, help="Optional character cap on returned content.")
+    p_source.add_argument("--max-chars", type=int, default=None, help="Limit the entire JSON response or plain text.")
     p_source.add_argument("--json", action="store_true")
+    _recall_options(p_source)
+    window = p_source.add_mutually_exclusive_group()
+    window.add_argument("--offset", type=int, help="Start character of a bounded source window.")
+    window.add_argument("--around", help="Show a window around the first literal match.")
 
     p_view = sub.add_parser("view", help="Open the read-only local web viewer (folder tree + Markdown renderer).")
     p_view.add_argument("--port", type=int, default=8000, help="Local port (default: 8000).")
@@ -1162,6 +918,18 @@ def main(argv=None):
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if hasattr(args, "compact"):
+        if args.max_chars is None:
+            if args.compact:
+                args.max_chars = 1200
+            elif args.subcommand in ("context", "search") or (
+                args.subcommand == "source" and (args.offset is not None or args.around is not None)
+            ):
+                args.max_chars = DEFAULT_CONTEXT_MAX_CHARS
+        if args.subcommand == "context" and args.mode is None:
+            args.mode = "index" if args.compact else "review"
+        if args.subcommand == "search" and args.limit is None:
+            args.limit = 5 if args.compact else 10
     explicit_vault = args.vault_dir
     if args.subcommand == "init" and getattr(args, "here", False) and not explicit_vault:
         explicit_vault = os.path.join(os.getcwd(), WORKSPACE_DIRECTORY_NAME)
@@ -1254,6 +1022,13 @@ def main(argv=None):
                     key=lambda item: tuple(p.casefold() for p in item[0]),
                 )
             ]
+            if args.compact:
+                if tree.errors:
+                    raise ValueError("Invalid classification rules. Inspect rules without --compact.")
+                _emit_recall(args, _compact_rules(args, categories))
+                return 0
+            if args.query or args.offset or args.max_chars is not None or args.limit != 5:
+                raise ValueError("Use rules --compact for filtering and pagination.")
             payload = {
                 "status": "ok" if not tree.errors else "error",
                 "count": len(categories),
@@ -1272,14 +1047,14 @@ def main(argv=None):
             ensure_workspace_initialized(vault_dir)
             with VaultProcessLock(vault_dir, "agent-rule-add", command=command_text(__file__, argv)):
                 res = add_rule_to_markdown(rules_path, args.path, args.keywords)
-                rebuild = {"ok": True}
                 daily_dir = os.path.join(vault_dir, "Daily_Logs")
-                has_md = os.path.isdir(daily_dir) and any(
-                    f.casefold().endswith(".md") for f in os.listdir(daily_dir)
-                )
-                if not args.no_update and has_md:
+                rebuilt = False
+                if not args.no_update and count_daily_markdown_files(daily_dir):
                     rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True)
-            payload = {"status": "ok", **res, "rebuilt": rebuild.get("ok", True)}
+                    if not rebuild["ok"]:
+                        raise RuntimeError("Rule saved but classification failed. Check update before retrying.")
+                    rebuilt = True
+            payload = {"status": "ok", **res, "rebuilt": rebuilt}
             _emit(payload, args.json, [f"Rule ready: {' > '.join(res['path'])}"])
             return 0
 
@@ -1348,7 +1123,11 @@ def main(argv=None):
                 mode=args.mode,
                 max_chars=args.max_chars,
                 max_entry_chars=args.max_entry_chars,
+                compact=args.compact,
             )
+            if args.compact:
+                _emit_recall(args, payload)
+                return 0
             lines = [
                 f"Topic: {' > '.join(payload['topic_path'])} "
                 f"({payload['returned_entries']}/{payload['total_entries']} entries, mode={payload['mode']})",
@@ -1356,13 +1135,13 @@ def main(argv=None):
             ]
             if payload["review_markdown"]:
                 lines.extend(["", payload["review_markdown"].rstrip()])
-            elif payload["mode"] in {"index", "entries"}:
+            else:
                 for item in payload["entries"]:
                     lines.append(
-                        f"- [{item['source_id']}] {item['date']} · {item['title']} "
+                        f"- [{item['source_id']}] {item.get('date', '')} · {item['title']} "
                         f"({item.get('kind') or 'note'}): {item.get('summary') or ''}"
                     )
-            _emit(payload, args.json, lines)
+            _emit_recall(args, payload, lines)
             return 0
 
         if args.subcommand == "search":
@@ -1378,23 +1157,30 @@ def main(argv=None):
                 session_filter=args.session,
                 topic_filter=args.topic,
                 deep=args.deep,
+                sort=args.sort,
+                aliases=args.alias,
+                flexible=args.flex_space,
                 limit=args.limit,
                 offset=args.offset,
                 max_chars=args.max_chars,
                 max_entry_chars=args.max_entry_chars,
+                compact=args.compact,
             )
+            if args.compact:
+                _emit_recall(args, payload)
+                return 0
             lines = [f"Matches: {payload['returned_entries']}/{payload['total_matches']}"]
             if payload["related_reviews"]:
                 lines.append(f"Related reviews: {', '.join(payload['related_reviews'])}")
             for item in payload["results"]:
-                cat_str = " > ".join(item["categories"][0]) if item["categories"] else "Unclassified"
+                cat_str = " > ".join(item["categories"][0]) if item.get("categories") else "Unclassified"
                 kind_tag = f" [{item['kind']}]" if item.get("kind") else ""
                 files_tag = f" (files: {', '.join(item['files'])})" if item.get("files") else ""
                 commit_tag = f" @{item['commit']}" if item.get("commit") else ""
                 lines.append(
-                    f"- [{item['source_id']}] {item['date']} · {cat_str} · {item['title']}{kind_tag}{files_tag}{commit_tag}"
+                    f"- [{item['source_id']}] {item.get('date', '')} · {cat_str} · {item['title']}{kind_tag}{files_tag}{commit_tag}"
                 )
-            _emit(payload, args.json, lines)
+            _emit_recall(args, payload, lines)
             return 0
 
         if args.subcommand == "status":
@@ -1460,8 +1246,12 @@ def main(argv=None):
             _fp, _rel, _units, _idx, unit = locate_source_unit(
                 vault_dir, tree, args.id, entry
             )
+            if budget is not None:
+                payload = source_window(args.id, entry, unit.content, budget, args.offset,
+                                        args.around, args.compact)
+                _emit_recall(args, payload, [payload["content"]])
+                return 0
             meta = extract_entry_metadata(unit.content)
-            content_out, was_trunc = _truncate_text(unit.content, budget)
             payload = {
                 "status": "ok",
                 "source_id": args.id,
@@ -1472,13 +1262,13 @@ def main(argv=None):
                 "session": meta["session"],
                 "summary": meta["summary"],
                 **entry,
-                "content": content_out,
-                "truncated": was_trunc,
+                "content": unit.content,
+                "truncated": False,
             }
             _emit(
                 payload,
                 args.json,
-                [f"Source ID: {args.id} ({entry.get('source_path')}:{entry.get('source_line')})", "", content_out],
+                [f"Source ID: {args.id} ({entry.get('source_path')}:{entry.get('source_line')})", "", unit.content],
             )
             return 0
 
@@ -1498,8 +1288,15 @@ def main(argv=None):
         else:
             print_lock_error(exc)
         return LOCK_BUSY_EXIT_CODE
-    except (ValueError, ReviewError, StateFileError, RuntimeError) as exc:
-        if getattr(args, "json", False):
+    except (ValueError, ReviewError, StateFileError, RuntimeError, OSError) as exc:
+        if getattr(args, "compact", False) or (hasattr(args, "compact") and args.json):
+            error = serialize(dict(status="error", message=str(exc)), True)
+            if args.max_chars and 0 < args.max_chars < len(error):
+                error = next((msg for msg in ('{"status":"error","message":"Increase --max-chars"}',
+                                             '{"status":"error"}', '{}', '0')
+                              if len(msg) <= args.max_chars), "")
+            print(error)
+        elif getattr(args, "json", False):
             print(json.dumps({"status": "error", "message": str(exc)}, ensure_ascii=False))
         else:
             print(f"Error: {exc}", file=sys.stderr)

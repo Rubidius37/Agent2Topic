@@ -5,7 +5,7 @@ import os
 import re
 from urllib.parse import quote, unquote, urlsplit
 
-from atomic_io import atomic_write_text, filesystem_path
+from atomic_io import write_generated_text, filesystem_path
 from document_utils import (
     AUTO_GENERATED_REVIEW, IMAGE_TOKEN_RE, _normalize_image_target,
     _resolve_source_image_path, cleanup_generated_root,
@@ -393,7 +393,7 @@ def _render_category(vault_dir, category, model):
 def _save_reviews(vault_dir, review_dir_name, desired):
     for relative, content in desired.items():
         destination = os.path.join(vault_dir, relative)
-        atomic_write_text(destination, content)
+        write_generated_text(destination, content)
     cleanup_generated_root(vault_dir, review_dir_name, set(desired), AUTO_GENERATED_REVIEW)
 
 

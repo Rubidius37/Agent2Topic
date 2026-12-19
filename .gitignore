@@ -13,6 +13,7 @@
 .obsidian/
 
 # Secrets and local environment
+.venv/
 scripts/.env
 .env
 

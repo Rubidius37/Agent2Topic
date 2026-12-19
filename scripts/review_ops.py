@@ -183,9 +183,15 @@ def resolve_source_path(vault_dir, source_rel_path):
     return full_path, normalized
 
 
-def locate_source_unit(vault_dir, tree, source_id, entry):
+def locate_source_unit(vault_dir, tree, source_id, entry, *, parse_cache=None):
     filepath, source_rel_path = resolve_source_path(vault_dir, entry.get("source_path"))
-    _log_name, units = parse_markdown_into_units(filepath, tree)
+    # Read-only requests may reuse a parse within a single query. Edits never share it.
+    if parse_cache is not None and filepath in parse_cache:
+        units = parse_cache[filepath]
+    else:
+        _log_name, units = parse_markdown_into_units(filepath, tree)
+        if parse_cache is not None:
+            parse_cache[filepath] = units
 
     marker_matches = []
     for index, unit in enumerate(units):

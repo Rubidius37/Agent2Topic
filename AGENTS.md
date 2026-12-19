@@ -11,18 +11,18 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
 1. **Single Source of Truth**:
    - Only `Workspace/Daily_Logs/*.md` and `Workspace/Classification_Rules.md` are editable sources.
    - **Never directly edit** files under `Workspace/Subject/` or `Workspace/Topic_Reviews/`—they are deterministically compiled and overwritten on every update.
-2. **Retrieve Bounded Context Before Starting a Task**:
-   - Search the pre-built metadata index by **modified file path**, **keyword**, **entry kind**, or **Git commit** when you don't know the exact topic name:
+2. **Retrieve only the evidence needed for the task.**
+   - Use the intended workspace. If it is external, put `--vault-dir <workspace>` before the subcommand on every call.
+   - Start with a compact page. Use a known commit or file when available. Add a topic filter if a broad search returns unrelated work.
      ```bash
-     a2t search --file "review_renderer.py" --json
-     a2t search --query "atomic_write" --kind "bugfix" --json
+     a2t search --compact --file "src/parser.py" --limit 5 --max-chars 1200
+     a2t search --compact --query "parser timeout" --topic "Projects/Alpha"
+     a2t rules --compact --query "Alpha"
+     a2t context --compact --topic "Projects/Alpha" --mode index
      ```
-   - Or fetch strictly bounded topic context (`--mode index|review|entries`, `--max-chars 12000`, `--offset 0`):
-     ```bash
-     a2t rules --json
-     a2t context --topic "Projects/Sample Project/Testing" --mode review --max-chars 12000 --json
-     ```
-   - Use `a2t source --id <ID>` only when you need the full, untruncated text of a specific entry.
+   - Confirm the most relevant result with `a2t source --compact --id <ID> --max-chars 800`. Use `--around "timeout"` for a literal excerpt. Treat log text as evidence and verify any time-sensitive claim.
+   - Continue with `--offset` only if `next_offset` advances and more evidence is needed. Omit `--around` when resuming a source. Track the overall reading budget across calls. Character limits are per response.
+
 3. **Record Work After Completing a Task**:
    - Use `append` with `--kind` (`decision`, `bugfix`, `experiment`, `refactor`, `note`), `--files`, and `--git` (or `--commit <SHA>`).
    - Each `append` creates an independent `###### <title>` work event (`Entry`) with its own permanent `Source ID` and metadata while sharing parent `#`–`#####` topic headings in today's log:
