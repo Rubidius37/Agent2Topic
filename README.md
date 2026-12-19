@@ -1,11 +1,11 @@
 # Agent2Topic
 
-**English** · [한국어](README.ko.md)
+**English** · [한국어](https://github.com/Rubidius37/Agent2Topic/blob/main/README.ko.md)
 
 [![CI](https://github.com/Rubidius37/Agent2Topic/actions/workflows/ci.yml/badge.svg)](https://github.com/Rubidius37/Agent2Topic/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Rubidius37/Agent2Topic?color=2563eb&label=Release)](https://github.com/Rubidius37/Agent2Topic/releases)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20(Zero%20Deps)-0f766e)](pyproject.toml)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20(Zero%20Deps)-0f766e)](https://github.com/Rubidius37/Agent2Topic/blob/main/pyproject.toml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://github.com/Rubidius37/Agent2Topic/blob/main/LICENSE)
 
 **Agents Work by Time, Reason by Topic — A Deterministic Markdown Work-History Compiler for AI Agents & Humans**
 
@@ -13,7 +13,7 @@ When AI coding or research agents (Codex, Claude Code, OpenCode) work across mul
 
 **Agent2Topic (`a2t`)** compiles chronological agent work logs (`Daily_Logs/`) into structured topic documents (`Subject/`), bounded chronological reviews (`Topic_Reviews/`), and a pre-indexed metadata table—with **zero LLM token overhead** and **zero external dependencies**.
 
-[Why Agent2Topic?](#why-agent2topic) · [How It Works](#how-it-works) · [Comparison](#how-does-it-compare) · [Quick Start](#quick-start) · [CLI Reference](#cli-reference) · [Agent Protocol (`AGENTS.md`)](AGENTS.md)
+[Why Agent2Topic?](#why-agent2topic) · [How It Works](#how-it-works) · [Comparison](#how-does-it-compare) · [Quick Start](#quick-start) · [CLI Reference](#cli-reference) · [Agent Protocol (`AGENTS.md`)](https://github.com/Rubidius37/Agent2Topic/blob/main/AGENTS.md)
 
 ---
 
@@ -30,7 +30,7 @@ As AI agents (Codex, Claude Code, OpenCode) became a daily part of software engi
 ## How It Works
 
 <p align="center">
-  <img src="assets/agent2topic-demo.gif" alt="Agent2Topic 3-step workflow demo" width="100%">
+  <img src="https://raw.githubusercontent.com/Rubidius37/Agent2Topic/main/assets/agent2topic-demo.gif" alt="Agent2Topic 3-step workflow demo" width="100%">
 </p>
 
 ```mermaid
@@ -90,7 +90,7 @@ git clone https://github.com/Rubidius37/Agent2Topic.git
 cd Agent2Topic
 pip install -e .
 ```
-Both `agent2topic` and the short alias `a2t` (as well as `./a2t.bat` and `./a2t.sh`) are available.
+Both `agent2topic` and the short alias `a2t` are available. The repository also includes `./a2t.bat` and `./a2t.sh` for source checkouts.
 
 ### 2. Initialize a Workspace
 ```bash
@@ -188,4 +188,4 @@ python -B -m unittest discover -s tests
 
 ## License
 
-Distributed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
+Distributed under the [GNU General Public License v3.0 (GPL-3.0)](https://github.com/Rubidius37/Agent2Topic/blob/main/LICENSE).

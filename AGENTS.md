@@ -12,6 +12,8 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
    - Only `Workspace/Daily_Logs/*.md` and `Workspace/Classification_Rules.md` are editable sources.
    - **Never directly edit** files under `Workspace/Subject/` or `Workspace/Topic_Reviews/`—they are deterministically compiled and overwritten on every update.
 2. **Retrieve only the evidence needed for the task.**
+   - Look up history proactively when resuming work, explaining a decision, diagnosing a regression, or changing behavior that may depend on prior constraints. If the current request and live files already settle the question, skip the lookup.
+   - Turn the question into a project name plus one or two distinctive terms. For a known target, use `--max-entry-chars 0` to scan titles first. If there are no hits, relax one term or supply an alias. Check newer corrections with `--sort latest` before relying on an old decision.
    - Use the intended workspace. If it is external, put `--vault-dir <workspace>` before the subcommand on every call.
    - Start with a compact page. Use a known commit or file when available. Add a topic filter if a broad search returns unrelated work.
      ```bash

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,8 +8,13 @@ dynamic = ["version"]
 description = "Agents work by time, reason by topic — Deterministic Markdown work-history compiler for AI agents and humans"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "GPL-3.0-only" }
+license = "GPL-3.0-only"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Rubidius37/Agent2Topic"
+Issues = "https://github.com/Rubidius37/Agent2Topic/issues"
+Releases = "https://github.com/Rubidius37/Agent2Topic/releases"
 
 [project.scripts]
 agent2topic = "agent_cli:main"

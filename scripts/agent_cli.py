@@ -55,7 +55,7 @@ from workspace_paths import (
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_VAULT_DIR = resolve_workspace_dir(SCRIPT_DIR)
-PAGENT_VERSION = "1.0.0"
+PAGENT_VERSION = "1.1.0"
 DEFAULT_GITHUB_REPO = "Rubidius37/Agent2Topic"
 
 DEFAULT_CONTEXT_MAX_CHARS = 12000
