@@ -12,7 +12,8 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
    - Only `Workspace/Daily_Logs/*.md` and `Workspace/Classification_Rules.md` are editable sources.
    - **Never directly edit** files under `Workspace/Subject/` or `Workspace/Topic_Reviews/`—they are deterministically compiled and overwritten on every update.
 2. **Retrieve only the evidence needed for the task.**
-   - Look up history proactively when resuming work, explaining a decision, diagnosing a regression, or changing behavior that may depend on prior constraints. If the current request and live files already settle the question, skip the lookup.
+   - Search only when asked for history or a missing prior decision, constraint or handoff materially changes the current task. Reuse known answers. Keep skipped or closed work out of the current plan.
+   - Use `--sort decision` for a current choice and `--quantity "200 ms"` for a precise value. A missing state means unknown. Check each chosen record's source and follow any `superseded_by` link before relying on it.
    - Turn the question into a project name plus one or two distinctive terms. For a known target, use `--max-entry-chars 0` to scan titles first. If there are no hits, relax one term or supply an alias. Check newer corrections with `--sort latest` before relying on an old decision.
    - Use the intended workspace. If it is external, put `--vault-dir <workspace>` before the subcommand on every call.
    - Start with a compact page. Use a known commit or file when available. Add a topic filter if a broad search returns unrelated work.
@@ -26,7 +27,7 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
    - Continue with `--offset` only if `next_offset` advances and more evidence is needed. Omit `--around` when resuming a source. Track the overall reading budget across calls. Character limits are per response.
 
 3. **Record Work After Completing a Task**:
-   - Use `append` with `--kind` (`decision`, `bugfix`, `experiment`, `refactor`, `note`), `--files`, and `--git` (or `--commit <SHA>`).
+   - Recording does not require a prior search. Use `append` with `--kind` (`decision`, `bugfix`, `experiment`, `refactor`, `note`), `--files`, and `--git` (or `--commit <SHA>`). Only use `--state` and `--supersedes <ID>` when explicitly supported by the evidence.
    - Each `append` creates an independent `###### <title>` work event (`Entry`) with its own permanent `Source ID` and metadata while sharing parent `#`–`#####` topic headings in today's log:
      ```bash
      a2t append \
@@ -52,8 +53,8 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
 | `append` | `a2t append --path "Projects/Alpha/API" --title "Auth fix" --kind bugfix --files "src/auth.py" --git --stdin --create-rule --json` | Append an independent `######` Entry to `Daily_Logs/YYYY-MM-DD.md` and run the Python classifier. |
 | `search` | `a2t search --file "src/auth.py" --query "token" --kind bugfix --commit a1b2c3d --json` | Search pre-indexed entries and related reviews by file path, keyword, kind, commit, agent, session, or topic. |
 | `context` | `a2t context --topic "Projects/Alpha" --mode review --max-chars 12000 --limit 5 --offset 0 --json` | Return strictly bounded `Topic_Reviews/` Markdown and entry summaries (`--mode index\|review\|entries`). |
-| `update` | `a2t update [--dry-run] [--rebuild-ids] --json` | Run the deterministic Python classifier (`Daily_Logs/` → `Subject/` + `Topic_Reviews/`). |
-| `status` | `a2t status --json` | Check classification statistics and any `needs_review` entries. |
+| `update` | `a2t update [--incremental] [--dry-run] --json` | Refresh classifications and documents. Rebuilding IDs invalidates citations and is incompatible with dry runs. |
+| `status` | `a2t status --compact` | Check counts. Use `--json` alone for full pending records. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" --json` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id <ID> [--max-chars N] --json` | Inspect the original log file, line number, metadata (`kind`, `files`, `commit`), and full content of a `Source ID`. |
 | `view` | `a2t view [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`) for human inspection. |

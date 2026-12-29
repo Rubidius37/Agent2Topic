@@ -41,8 +41,15 @@ def find_workspace_from_cwd(start_dir):
 
 
 def resolve_active_workspace_dir(script_dir, cwd=None, explicit_vault_dir=None, for_init=False):
-    """Resolve the active workspace from explicit arg, env var, CWD ancestry, or bundled default."""
-    if explicit_vault_dir:
+    """Select only a configured or locally discoverable workspace for CLI commands.
+
+    Keep script_dir for callers using the original interface. Its parent may be
+    a Python installation shared by unrelated projects. A bundled or legacy
+    workspace is discoverable from its own project just like any other vault.
+    """
+    if explicit_vault_dir is not None:
+        if not os.fspath(explicit_vault_dir).strip():
+            raise ValueError("--vault-dir must name a workspace directory.")
         return os.path.abspath(explicit_vault_dir)
     env_vault = (
         os.environ.get(VAULT_ENV_VAR, "").strip()
@@ -56,18 +63,15 @@ def resolve_active_workspace_dir(script_dir, cwd=None, explicit_vault_dir=None, 
     if discovered:
         return discovered
 
-    app_root = get_application_root(script_dir)
-    try:
-        inside_app = os.path.commonpath([os.path.realpath(effective_cwd), os.path.realpath(app_root)]) == os.path.realpath(app_root)
-    except ValueError:
-        inside_app = False
-
-    if for_init and not inside_app:
+    if for_init:
         if os.path.basename(effective_cwd).casefold() == WORKSPACE_DIRECTORY_NAME.casefold():
             return effective_cwd
         return os.path.join(effective_cwd, WORKSPACE_DIRECTORY_NAME)
 
-    return resolve_workspace_dir(script_dir)
+    raise ValueError(
+        "No workspace found. Run 'a2t init --here' or specify "
+        "'a2t --vault-dir <workspace> <command>'."
+    )
 
 
 def resolve_workspace_state_dir(script_dir, workspace_dir):

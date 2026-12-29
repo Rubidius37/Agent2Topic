@@ -27,3 +27,6 @@ jobs:
 
       - name: Run unit test suite
         run: python -B -m unittest discover -s tests
+
+      - name: Test viewer interactions
+        run: node --test tests/test_viewer_ui.js

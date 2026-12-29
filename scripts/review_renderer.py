@@ -45,6 +45,8 @@ def _relative_link(review_path, target_path, label):
 
 
 def _rewrite_local_links(text, record, review_path, vault_dir):
+    if "[" not in text:
+        return text
     vault_dir = os.path.realpath(vault_dir)
     source_path = os.path.join(vault_dir, record["source_path"].replace("/", os.sep))
     source_dir = os.path.dirname(source_path)

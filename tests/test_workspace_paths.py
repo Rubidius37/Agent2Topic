@@ -18,6 +18,11 @@ from workspace_paths import (  # noqa: E402
 
 
 class WorkspacePathTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"AGENT2TOPIC_VAULT_DIR": "", "PAGENT_VAULT_DIR": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_bundled_workspace_is_used_when_it_contains_rules(self):
         with tempfile.TemporaryDirectory() as root:
             script_dir = os.path.join(root, "scripts")
@@ -32,6 +37,7 @@ class WorkspacePathTests(unittest.TestCase):
                 file_obj.write("rules")
 
             self.assertEqual(os.path.abspath(workspace_dir), resolve_workspace_dir(script_dir))
+            self.assertEqual(workspace_dir, resolve_active_workspace_dir(script_dir, cwd=script_dir))
 
     def test_legacy_root_layout_remains_supported_without_workspace_rules(self):
         with tempfile.TemporaryDirectory() as root:
@@ -45,6 +51,23 @@ class WorkspacePathTests(unittest.TestCase):
                 file_obj.write("rules")
 
             self.assertEqual(os.path.abspath(root), resolve_workspace_dir(script_dir))
+            self.assertEqual(root, resolve_active_workspace_dir(script_dir, cwd=script_dir))
+
+    def test_explicit_then_environment_then_cwd(self):
+        with tempfile.TemporaryDirectory() as root:
+            explicit = os.path.join(root, "explicit")
+            current = os.path.join(root, "current")
+            legacy = os.path.join(root, "legacy")
+            os.environ["PAGENT_VAULT_DIR"] = legacy
+            self.assertEqual(legacy, resolve_active_workspace_dir(SCRIPTS_DIR, cwd=root))
+            os.environ["AGENT2TOPIC_VAULT_DIR"] = current
+            self.assertEqual(current, resolve_active_workspace_dir(SCRIPTS_DIR, cwd=root))
+            self.assertEqual(
+                explicit, resolve_active_workspace_dir(SCRIPTS_DIR, cwd=root, explicit_vault_dir=explicit)
+            )
+            for invalid in ("", " "):
+                with self.assertRaisesRegex(ValueError, "--vault-dir"):
+                    resolve_active_workspace_dir(SCRIPTS_DIR, cwd=root, explicit_vault_dir=invalid)
 
     def test_cwd_discovery_walks_up_to_find_external_project_workspace(self):
         with tempfile.TemporaryDirectory() as external_project:
@@ -62,8 +85,8 @@ class WorkspacePathTests(unittest.TestCase):
             )
 
     def test_for_init_creates_workspace_in_external_cwd(self):
-        with tempfile.TemporaryDirectory() as external_project, patch.dict(
-            os.environ, {"PAGENT_VAULT_DIR": ""}, clear=False
+        with tempfile.TemporaryDirectory() as external_project, patch(
+            "workspace_paths.find_workspace_from_cwd", return_value=None
         ):
             resolved = resolve_active_workspace_dir(
                 SCRIPTS_DIR, cwd=external_project, for_init=True

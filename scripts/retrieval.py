@@ -1,5 +1,6 @@
 """Query matching and bounded, deterministic JSON pages. No workspace I/O."""
 
+from decimal import Decimal, InvalidOperation
 import json
 import re
 
@@ -27,11 +28,35 @@ def _fold(text):
     return "".join(text.casefold().split())
 
 
+# Keep the sign, exponent and unit on one token. An ASCII boundary allows a
+# Korean particle immediately after the unit while excluding partial numbers.
+_UNIT = r"[A-Za-zµμΩΩ°%]+(?:[²³]|\^[+-]?[0-9]+)?"
+_QUANTITY = re.compile(
+    r"(?<![A-Za-z0-9_.+−±-])(?<![0-9],)"
+    r"([+−-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+−-]?[0-9]+)?)"
+    rf"\s*({_UNIT}(?:[/·]{_UNIT})*)(?![A-Za-z0-9_µμΩΩ°%²³^])"
+)
+_UNIT_ALIASES = str.maketrans({"µ": "u", "μ": "u", "Ω": "Ω"})
+
+
+def _quantity_value(match):
+    return Decimal(match[1].replace("−", "-")), match[2].translate(_UNIT_ALIASES)
+
+
 class Query:
     """AND across words, optional OR within explicitly supplied alias groups."""
 
-    def __init__(self, query, aliases=(), flexible=True):
+    def __init__(self, query, aliases=(), flexible=True, quantity=None):
         self.flexible = flexible
+        self.quantity = None
+        if quantity is not None:
+            match = _QUANTITY.fullmatch(quantity.strip())
+            if not match:
+                raise ValueError("Use --quantity with a number and a case-sensitive unit, e.g. '200 ms'.")
+            try:
+                self.quantity = _quantity_value(match)
+            except InvalidOperation as exc:
+                raise ValueError("Invalid number for --quantity.") from exc
         groups = {}
         for spec in aliases or ():
             variants = {self.normalize(v) for v in spec.split("=")}
@@ -46,8 +71,17 @@ class Query:
     def normalize(self, text):
         return _fold(text) if self.flexible else text.casefold()
 
+    def _quantity_hit(self, text):
+        for match in _QUANTITY.finditer(text):
+            try:
+                if _quantity_value(match) == self.quantity:
+                    return match
+            except InvalidOperation:
+                continue
+        return None
+
     def match(self, heading, categories, meta):
-        if not self.terms:
+        if not self.terms and self.quantity is None:
             return 0, ""
         fields = [
             ("title", heading, 9),
@@ -58,22 +92,33 @@ class Query:
         ]
         score, labels = 0, []
         missing = list(self.terms)
+        need_quantity = self.quantity is not None
         for label, value, weight in fields:
-            field = self.normalize(value)
+            field = self.normalize(value) if missing else ""
             rest = [variants for variants in missing if not any(word in field for word in variants)]
-            if len(rest) < len(missing):
-                score += weight * (len(missing) - len(rest))
-                if self.phrase in field:
+            hits = len(missing) - len(rest)
+            if need_quantity and self._quantity_hit(value):
+                need_quantity = False
+                hits += 1
+            if hits:
+                score += weight * hits
+                if self.phrase and self.phrase in field:
                     score += weight
                 labels.append(label)
             missing = rest
-            if not missing:
+            if not missing and not need_quantity:
                 return score, "+".join(labels)
         return None
 
     def excerpt(self, text, width):
         text = " ".join(text.split())
-        if len(text) <= width or not self.terms:
+        if len(text) <= width:
+            return text
+        if self.quantity is not None:
+            match = self._quantity_hit(text)
+            if match:
+                return clip(text, width, match.start())
+        if not self.terms:
             return clip(text, width)
         folded = self.normalize(text)
         # Prefer an exact phrase, then the longest matched term.
@@ -170,6 +215,9 @@ def source_window(source_id, entry, text, budget, offset=None, around=None, comp
     start = offset or 0
     result = dict(status="ok", source_id=source_id, source_path=entry["source_path"],
                   source_line=entry.get("source_line"), length=len(text))
+    for field in ("state", "superseded_by", "supersedes"):
+        if entry.get(field):
+            result[field] = entry[field]
     if around is not None:
         match = re.search(re.escape(around), text, re.IGNORECASE) if around else None
         if not match:

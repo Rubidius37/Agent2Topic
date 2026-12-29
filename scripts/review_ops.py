@@ -20,11 +20,12 @@ from hierarchical_classifier import (
     METADATA_SCHEMA_VERSION,
     SOURCE_ID_RE,
     iter_active_category_lines,
+    iter_active_source_id_matches,
     make_source_anchor,
-    normalize_name,
     normalize_rel_path,
     parse_markdown_into_units,
     parse_rules_from_markdown,
+    replace_active_source_id_comments,
     source_unit_fingerprint,
 )
 from process_lock import delegated_lock_environment
@@ -187,45 +188,30 @@ def locate_source_unit(vault_dir, tree, source_id, entry, *, parse_cache=None):
     filepath, source_rel_path = resolve_source_path(vault_dir, entry.get("source_path"))
     # Read-only requests may reuse a parse within a single query. Edits never share it.
     if parse_cache is not None and filepath in parse_cache:
-        units = parse_cache[filepath]
+        units, marker_index = parse_cache[filepath]
     else:
         _log_name, units = parse_markdown_into_units(filepath, tree)
+        marker_index = {}
+        for index, unit in enumerate(units):
+            for marker in iter_active_source_id_matches(unit.content):
+                marker_index.setdefault(marker.group(1).lower(), []).append(index)
         if parse_cache is not None:
-            parse_cache[filepath] = units
+            parse_cache[filepath] = units, marker_index
 
-    marker_matches = []
-    for index, unit in enumerate(units):
-        markers = SOURCE_ID_RE.finditer(unit.content)
-        if any(marker.group(1).casefold() == source_id.casefold() for marker in markers):
-            marker_matches.append((index, unit))
-    if len(marker_matches) == 1:
-        index, unit = marker_matches[0]
-        return filepath, source_rel_path, units, index, unit
-    if len(marker_matches) > 1:
-        raise ReviewError("동일한 Source ID marker가 원본에 중복되어 있습니다.", HTTPStatus.CONFLICT)
-
-    expected_anchor = entry.get("source_anchor", "")
-    anchor_matches = [
-        (index, unit)
-        for index, unit in enumerate(units)
-        if make_source_anchor(source_rel_path, unit) == expected_anchor
-    ]
-    if len(anchor_matches) == 1:
-        index, unit = anchor_matches[0]
-        return filepath, source_rel_path, units, index, unit
-
-    expected_heading_path = tuple(
-        normalize_name(value) for value in entry.get("source_heading_path", [])
-    )
-    expected_heading = normalize_name(entry.get("source_heading", ""))
-    fallback_matches = []
-    for index, unit in enumerate(units):
-        heading_path = tuple(normalize_name(value) for value in unit.heading_path)
-        if heading_path == expected_heading_path and normalize_name(unit.title) == expected_heading:
-            fallback_matches.append((index, unit))
-    if len(fallback_matches) == 1:
-        index, unit = fallback_matches[0]
-        return filepath, source_rel_path, units, index, unit
+    matches = marker_index.get(source_id.lower(), [])
+    if len(matches) == 1:
+        index = matches[0]
+        unit = units[index]
+        if len(list(iter_active_source_id_matches(unit.content))) == 1:
+            return filepath, source_rel_path, units, index, unit
+    elif not matches and entry.get("source_fingerprint"):
+        # Legacy markerless and --no-persist-source-ids entries are safe to
+        # resolve only while the original content AND position still agree.
+        for index, unit in enumerate(units):
+            if (make_source_anchor(source_rel_path, unit) == entry.get("source_anchor")
+                    and source_unit_fingerprint(unit) == entry["source_fingerprint"]
+                    and not any(iter_active_source_id_matches(unit.content))):
+                return filepath, source_rel_path, units, index, unit
 
     raise ReviewError(
         "Source ID에 해당하는 원본 구간을 하나로 확정할 수 없습니다. 분류를 다시 실행하세요.",
@@ -249,7 +235,7 @@ def classify_review_kind(entry):
 
 
 def clean_source_preview(content):
-    return SOURCE_ID_RE.sub("", content).strip()
+    return replace_active_source_id_comments(content, "").strip()
 
 
 def build_review_items(vault_dir=VAULT_DIR, metadata_path=METADATA_PATH, rules_path=RULES_PATH):
@@ -259,12 +245,13 @@ def build_review_items(vault_dir=VAULT_DIR, metadata_path=METADATA_PATH, rules_p
         raise ReviewError("분류 metadata의 entries 형식이 올바르지 않습니다.", HTTPStatus.CONFLICT)
 
     items = []
+    parse_cache = {}
     for source_id, entry in entries.items():
         if not isinstance(entry, dict) or not entry.get("needs_review"):
             continue
         try:
             _filepath, source_rel_path, _units, _index, unit = locate_source_unit(
-                vault_dir, tree, source_id, entry
+                vault_dir, tree, source_id, entry, parse_cache=parse_cache
             )
             fingerprint = source_unit_fingerprint(unit)
             current_categories = [

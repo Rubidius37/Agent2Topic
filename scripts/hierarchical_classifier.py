@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -33,6 +34,7 @@ from review_content import extract_review_blocks
 
 CATEGORY_LEVELS = 5
 METADATA_SCHEMA_VERSION = 5
+PERMANENT_ID_SCHEMA_VERSION = 5
 DEFAULT_OUTPUT_DIR = "Subject_Hierarchical"
 DEFAULT_REVIEW_DIR = "Topic_Reviews_Hierarchical"
 DEFAULT_METADATA_FILE = "organizer_metadata_hierarchical.json"
@@ -604,6 +606,29 @@ def classify_unit(unit, tree, level1_hint=None, previous_entry=None):
     }
 
 
+def reuse_classification(unit, previous, fingerprint, source_path, tree):
+    """Reuse only stable heading-based results. Manual and legacy rules depend on history."""
+    if (previous.get("source_fingerprint") != fingerprint
+            or previous.get("source_path") != source_path
+            or previous.get("source_heading_path") != list(unit.heading_path)
+            or previous.get("primary_category") != list(unit.category_path)
+            or not unit.category_path or previous.get("needs_review")
+            or "manual_heading_path" in previous
+            or any(iter_active_category_lines(unit.content))
+            or not all(k in previous for k in ("kind", "files", "commit", "agent", "session",
+                                                "state", "supersedes", "summary", "search_text",
+                                                "search_text_truncated"))):
+        return None
+    basis = {tuple(m["path"]): m["basis"] for m in previous.get("matched_categories", ())}
+    if not basis or not all(path in tree.nodes for path in basis):
+        return None
+    return {
+        "paths": list(basis), "primary_path": unit.category_path, "basis_by_path": basis,
+        "needs_review": False, "issues": [],
+        "content": replace_active_source_id_comments(unit.content, "").strip(),
+    }
+
+
 def is_meaningless_content(content):
     body = re.sub(r"^#{1,6}\s+.*$", "", content, flags=re.MULTILINE)
     body = SOURCE_ID_RE.sub("", body)
@@ -657,6 +682,9 @@ LOCAL_DOC_LINK_RE = re.compile(
 
 def rewrite_image_links_for_generated_document(content, source_filepath, generated_rel_path, vault_dir):
     from urllib.parse import unquote
+
+    if "[" not in content:
+        return content
 
     generated_filepath = os.path.join(vault_dir, generated_rel_path.replace("/", os.sep))
     generated_dir = os.path.dirname(os.path.realpath(generated_filepath))
@@ -777,6 +805,21 @@ def source_unit_fingerprint(unit):
     return hashlib.sha256(unit.content.encode("utf-8")).hexdigest()
 
 
+def _legacy_source_id(source_rel_path, unit, new_indexes, legacy_indexes):
+    """Only migrate a unique historical heading with no conflicting anchor."""
+    key = (source_rel_path, normalize_name(unit.title))
+    candidates = set(new_indexes[1].get(key, ())) | set(legacy_indexes[1].get(key, ()))
+    if len(candidates) != 1:
+        return None
+    candidate = next(iter(candidates))
+    if not re.fullmatch(r"[a-fA-F0-9]{8,64}", candidate):
+        return None
+    anchor = make_source_anchor(source_rel_path, unit)
+    if any(index[0].get(anchor, candidate) != candidate for index in (new_indexes, legacy_indexes)):
+        return None
+    return candidate.lower()
+
+
 def resolve_source_id(
     source_rel_path,
     unit,
@@ -784,32 +827,28 @@ def resolve_source_id(
     new_indexes,
     legacy_indexes,
     used_ids,
-    allow_legacy_heading=True,
+    allow_legacy_heading=False,
 ):
     marker = next(iter_active_source_id_matches(content), None)
     if marker:
         source_id = marker.group(1).lower()
-    else:
-        anchor = make_source_anchor(source_rel_path, unit)
-        source_id = new_indexes[0].get(anchor)
-        if not source_id and allow_legacy_heading:
-            legacy_candidates = legacy_indexes[1].get(
-                (source_rel_path, normalize_name(unit.title)), []
+        if source_id in used_ids:
+            raise RuntimeError(
+                f"Duplicate permanent Source ID '{source_id}' in "
+                f"{source_rel_path}:{unit.start_line}. "
+                "Remove the copied comment from the new entry and run 'a2t update'."
             )
-            if len(legacy_candidates) == 1 and legacy_candidates[0] not in used_ids:
-                source_id = legacy_candidates[0]
-        if not source_id:
-            source_id = hashlib.sha1(anchor.encode("utf-8")).hexdigest()[:16]
-
-    if source_id in used_ids and marker:
-        raise RuntimeError(
-            f"Duplicate permanent Source ID '{source_id}' in "
-            f"{source_rel_path}:{unit.start_line}. "
-            "Delete the copied HTML comment or run 'pagent update --rebuild-ids'."
-        )
-    if source_id in used_ids:
-        anchor = make_source_anchor(source_rel_path, unit)
-        source_id = hashlib.sha1(f"{anchor}::{source_id}".encode("utf-8")).hexdigest()[:16]
+    else:
+        source_id = None
+        if allow_legacy_heading:
+            source_id = _legacy_source_id(source_rel_path, unit, new_indexes, legacy_indexes)
+        if source_id is None or source_id in used_ids:
+            # Preview and --no-persist-source-ids must be repeatable but must
+            # never inherit the ID of another event that occupied this slot.
+            key = f"{make_source_anchor(source_rel_path, unit)}\0{content}"
+            source_id = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+            if source_id in used_ids:
+                raise RuntimeError(f"Ambiguous temporary Source ID in {source_rel_path}:{unit.start_line}.")
     used_ids.add(source_id)
     return source_id
 
@@ -847,6 +886,10 @@ def find_source_id_relocations(units, tree):
     """
     relocations = []
     for parent, child in zip(units, units[1:]):
+        # An empty H6 is an independent event. Its ID must not be moved to
+        # the next hand-written sibling just because they share a topic.
+        if parent.lines and ENTRY_HEADING_RE.match(parent.lines[0]):
+            continue
         parent_markers = unit_source_id_markers(parent)
         if len(parent_markers) != 1 or unit_source_id_markers(child):
             continue
@@ -1065,10 +1108,10 @@ def build_source_marker_plans(
     tree,
     new_indexes,
     legacy_indexes,
-    allow_legacy_heading=True,
+    allow_legacy_heading=False,
 ):
     plans = []
-    used_ids = set()
+    pending_ids = []
     marker_owners = {}
     existing_count = 0
 
@@ -1081,7 +1124,7 @@ def build_source_marker_plans(
             with open(filepath, "r", encoding="utf-8", newline="") as file_obj:
                 original_content = file_obj.read()
             source_rel_path = normalize_rel_path(os.path.relpath(filepath, vault_dir))
-            _log_name, units = parse_markdown_into_units(filepath, tree)
+            _log_name, units = parse_markdown_into_units(filepath, tree, content=original_content)
             with open(filepath, "r", encoding="utf-8", newline="") as file_obj:
                 if file_obj.read() != original_content:
                     raise RuntimeError(
@@ -1100,7 +1143,7 @@ def build_source_marker_plans(
                             f"Duplicate permanent Source ID '{source_id}' in "
                             f"{source_rel_path}:{unit.start_line} "
                             f"(first seen at {first_path}:{first_line}). "
-                            "Delete the copied HTML comment or run 'pagent update --rebuild-ids'."
+                            "Remove the copied comment from the new entry and run 'a2t update'."
                         )
                     marker_owners[source_id] = owner
             relocated_targets = {
@@ -1114,11 +1157,19 @@ def build_source_marker_plans(
             for unit in units:
                 if is_document_preamble(unit):
                     continue
+                found_markers = unit_source_id_markers(unit)
+                if len(found_markers) == 1 and unit.start_line not in relocated_targets:
+                    if not is_meaningless_content(unit.content):
+                        existing_count += 1
+                    continue
                 classification = classify_unit(unit, tree)
                 if is_meaningless_content(classification["content"]):
                     continue
-                found_markers = unit_source_id_markers(unit)
-                if len(found_markers) > 1:
+                relocated_id = relocated_targets.get(unit.start_line)
+                if relocated_id:
+                    source_id = relocated_id
+                    existing_count += 1
+                elif len(found_markers) > 1:
                     next_line = unit.start_line + 1
                     for offset, line in enumerate(unit.lines[1:], 1):
                         if line.strip():
@@ -1129,36 +1180,15 @@ def build_source_marker_plans(
                         keep = next((source_id for line, source_id in found_markers
                                      if line == next_line), keep)
                     consolidations.append((unit.start_line, keep, found_markers))
-                    identity_content = source_id_comment(keep) + "\n" + replace_active_source_id_comments(unit.content, "")
+                    source_id = keep
+                    existing_count += 1
                 else:
-                    identity_content = unit.content
-                relocated_id = relocated_targets.get(unit.start_line)
-                if relocated_id:
-                    resolve_source_id(source_rel_path, unit, source_id_comment(relocated_id),
-                                      new_indexes, legacy_indexes, used_ids,
-                                      allow_legacy_heading=allow_legacy_heading)
-                    markers.append((unit.start_line, relocated_id))
-                    existing_count += 1
-                    first_line = unit.content.splitlines()[0] if unit.content else ""
-                    if ANY_UNIT_HEADING_RE.match(first_line):
-                        heading_count += 1
-                    else:
-                        document_root_count += 1
-                    continue
-                source_id = resolve_source_id(
-                    source_rel_path,
-                    unit,
-                    identity_content,
-                    new_indexes,
-                    legacy_indexes,
-                    used_ids,
-                    allow_legacy_heading=allow_legacy_heading,
-                )
-                if found_markers and len(found_markers) == 1:
-                    existing_count += 1
-                    continue
-                if found_markers:
-                    existing_count += 1
+                    # A position can be occupied by a completely different event after
+                    # a deletion or insertion. Only migrate a unique legacy heading.
+                    source_id = None
+                    if allow_legacy_heading:
+                        source_id = _legacy_source_id(source_rel_path, unit, new_indexes, legacy_indexes)
+                    pending_ids.append((markers, len(markers)))
                 markers.append((unit.start_line, source_id))
                 first_line = unit.content.splitlines()[0] if unit.content else ""
                 if ANY_UNIT_HEADING_RE.match(first_line):
@@ -1183,6 +1213,19 @@ def build_source_marker_plans(
                         consolidations=consolidations,
                     )
                 )
+    # Reserve even later files' markers before assigning any new permanent IDs.
+    # The deterministic IDs from resolve_source_id are for markerless previews only.
+    reserved = set(marker_owners)
+    unavailable = reserved.union(new_indexes[0].values(), legacy_indexes[0].values())
+    for markers, index in pending_ids:
+        line, candidate = markers[index]
+        if not candidate or candidate in reserved:
+            candidate = secrets.token_hex(8)
+            while candidate in unavailable:
+                candidate = secrets.token_hex(8)
+        markers[index] = line, candidate
+        reserved.add(candidate)
+        unavailable.add(candidate)
     return plans, existing_count
 
 
@@ -1340,6 +1383,15 @@ def persist_source_marker_plans(plans, backup_root, vault_dir, dry_run=False, ma
 
 
 def rebuild_source_id_markers(daily_logs_dir, vault_dir, backup_root, max_backup_batches=None):
+    # An index may be absent or stale. Check the authoritative Markdown before
+    # replacing any IDs that an explicit supersession link might still reference.
+    for root, _, filenames in os.walk(daily_logs_dir):
+        for filename in filenames:
+            if filename.casefold().endswith(".md"):
+                with open(filesystem_path(os.path.join(root, filename)), encoding="utf-8") as log:
+                    if any(not code and re.match(r"^\s*\*\*Supersedes\*\*:", line, re.I)
+                           for line, code in source_lines_with_code_context(log.read())):
+                        raise ValueError("Rebuilding IDs would break supersession links. Use a normal update.")
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     batch_backup_root = os.path.join(backup_root, "rebuild", timestamp)
     changed = 0
@@ -1492,6 +1544,9 @@ def parse_args(argv=None):
     parser.add_argument("--review-dir", default=DEFAULT_REVIEW_DIR)
     parser.add_argument("--metadata-file", default=DEFAULT_METADATA_FILE)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--stats-json", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--incremental", action="store_true",
+                        help="Reuse unchanged indexed classification results with matching rules.")
     parser.add_argument("--validate-rules", action="store_true")
     parser.add_argument("--no-reviews", action="store_true")
     parser.add_argument(
@@ -1534,6 +1589,8 @@ def parse_args(argv=None):
 
 
 def validate_output_targets(args):
+    if args.rebuild_source_ids and (args.dry_run or args.no_persist_source_ids):
+        return "--rebuild-source-ids conflicts with --dry-run and --no-persist-source-ids."
     output_name = normalize_rel_path(args.output_dir).strip("/")
     review_name = normalize_rel_path(args.review_dir).strip("/")
     metadata_name = os.path.basename(args.metadata_file)
@@ -1638,19 +1695,30 @@ def _main_unlocked(argv=None):
 
     try:
         previous_metadata = load_metadata(metadata_path)
-        legacy_metadata = load_metadata(os.path.join(state_dir, "organizer_metadata.json"))
+        legacy_path = os.path.join(state_dir, "organizer_metadata.json")
+        legacy_metadata = previous_metadata if legacy_path == metadata_path else load_metadata(legacy_path)
     except StateFileError as exc:
         print(f"Error: {exc}")
         print("Existing Subject, Topic_Reviews, and metadata were left unchanged.")
         return 2
     new_indexes = build_id_indexes(previous_metadata)
-    legacy_indexes = build_id_indexes(legacy_metadata)
+    legacy_indexes = new_indexes if legacy_metadata is previous_metadata else build_id_indexes(legacy_metadata)
+    with open(filesystem_path(rules_path), "rb") as rules:
+        rules_digest = hashlib.sha256(rules.read()).hexdigest()
+    reuse = (args.incremental and not args.rebuild_source_ids
+             and previous_metadata.get("rules_digest") == rules_digest
+             and previous_metadata.get("schema_version") == METADATA_SCHEMA_VERSION)
+    reused = 0
     legacy_level1_hints = build_legacy_level1_hints(legacy_metadata, tree)
-    try:
-        previous_schema_version = int(previous_metadata.get("schema_version", 0))
-    except (TypeError, ValueError):
-        previous_schema_version = 0
-    allow_legacy_heading_fallback = previous_schema_version < METADATA_SCHEMA_VERSION
+    # A future schema upgrade must not silently reactivate legacy migration.
+    previous_schema_version = previous_metadata.get("schema_version", 0)
+    legacy_schema_version = legacy_metadata.get("schema_version", 0)
+    allow_legacy_heading_fallback = (
+        not args.rebuild_source_ids
+        and any((previous_metadata.get("entries"), legacy_metadata.get("entries")))
+        and all(isinstance(v, int) and v < PERMANENT_ID_SCHEMA_VERSION
+                for v in (previous_schema_version, legacy_schema_version))
+    )
     persist_source_ids = should_persist_source_ids(args) or (
         args.dry_run and not args.no_persist_source_ids
     )
@@ -1760,12 +1828,8 @@ def _main_unlocked(argv=None):
                 level1_hint = resolve_legacy_level1_hint(
                     source_rel_path, unit, legacy_level1_hints
                 )
-                classification = classify_unit(unit, tree, level1_hint=level1_hint)
-                if is_meaningless_content(classification["content"]):
+                if is_meaningless_content(unit.content):
                     continue
-                stats["source_units"] += 1
-                if classification.get("legacy_level1_hint"):
-                    stats["legacy_level1_hints"] += 1
                 source_id = resolve_source_id(
                     source_rel_path,
                     unit,
@@ -1781,13 +1845,28 @@ def _main_unlocked(argv=None):
                     if isinstance(previous_metadata, dict)
                     else None
                 )
-                if isinstance(previous_entry, dict):
+                fingerprint = source_unit_fingerprint(unit)
+                classification = None
+                if reuse and previous_entry:
+                    classification = reuse_classification(
+                        unit, previous_entry, fingerprint, source_rel_path, tree
+                    )
+                if classification is None:
                     classification = classify_unit(
                         unit,
                         tree,
                         level1_hint=level1_hint,
                         previous_entry=previous_entry,
                     )
+                    if is_meaningless_content(classification["content"]):
+                        continue
+                    entry_meta = extract_entry_metadata(classification["content"])
+                else:
+                    entry_meta = previous_entry
+                    reused += 1
+                stats["source_units"] += 1
+                if classification.get("legacy_level1_hint"):
+                    stats["legacy_level1_hints"] += 1
 
                 if classification["needs_review"]:
                     stats["needs_review"] += 1
@@ -1865,7 +1944,6 @@ def _main_unlocked(argv=None):
                     else:
                         manual_heading_path = list(unit.heading_path)
 
-                entry_meta = extract_entry_metadata(classification["content"])
                 entry_record = {
                     "source_path": source_rel_path,
                     "source_log": log_name,
@@ -1874,7 +1952,7 @@ def _main_unlocked(argv=None):
                     "source_heading_path": list(unit.heading_path),
                     "source_line": unit.start_line,
                     "source_anchor": source_anchor,
-                    "source_fingerprint": source_unit_fingerprint(unit),
+                    "source_fingerprint": fingerprint,
                     "primary_category": list(classification["primary_path"]),
                     "needs_review": classification["needs_review"],
                     "review_reasons": list(classification["issues"]),
@@ -1891,6 +1969,8 @@ def _main_unlocked(argv=None):
                     "commit": entry_meta["commit"],
                     "agent": entry_meta["agent"],
                     "session": entry_meta["session"],
+                    "state": entry_meta["state"],
+                    "supersedes": entry_meta["supersedes"],
                     "summary": entry_meta["summary"],
                     "search_text": entry_meta["search_text"],
                     "search_text_truncated": entry_meta["search_text_truncated"],
@@ -1918,6 +1998,7 @@ def _main_unlocked(argv=None):
 
     metadata_payload = {
         "schema_version": METADATA_SCHEMA_VERSION,
+        "rules_digest": rules_digest,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "output_dir": args.output_dir,
         "review_dir": args.review_dir,
@@ -1930,6 +2011,8 @@ def _main_unlocked(argv=None):
         write_report(report_path, stats, issues, dry_run=False)
 
     print(f"Source files: {stats['source_files']}")
+    if args.incremental:
+        print(f"Reused classifications: {reused}")
     print(f"Source units: {stats['source_units']}")
     print(f"Generated subject files: {stats['generated_files']}")
     print(f"Keyword refinements: {stats['keyword_refinements']}")
@@ -1972,12 +2055,14 @@ def _main_unlocked(argv=None):
     else:
         mode = "Production" if args.production else "Preview"
         print(f"{mode} output written to {args.output_dir}/")
+    if args.stats_json:
+        print(json.dumps(stats))
     return 0
 
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.validate_rules or lock_is_delegated_by_parent():
+    if args.validate_rules or args.dry_run or lock_is_delegated_by_parent():
         return _main_unlocked(argv)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))

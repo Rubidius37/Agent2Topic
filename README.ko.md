@@ -161,6 +161,39 @@ a2t source --compact --id SOURCE_ID --around "시간 초과" --max-chars 800
 - **출력 한도** · `--compact`는 JSON을 바로 반환합니다. 기본값은 목록당 최대 5건, 응답당 최대 1,200자입니다. 한도는 유니코드 문자 수로 계산하며 모델 토큰 수와 다릅니다. 최소 항목도 담을 수 없으면 `--max-chars`를 늘리세요.
 - **이어 읽기** · `next_offset`이 `null`이 아니면 같은 검색 조건에서 그 값을 `--offset`에 입력합니다. 목록에서는 기록 순번, 원문에서는 문자 위치를 뜻합니다. 원문을 이어 읽을 때는 `--around`를 빼세요. 전체 기록은 `a2t source --id SOURCE_ID --json`으로 확인합니다.
 
+#### 현재 결정과 정확한 수치 찾기
+
+- 아래 옵션은 저장소 개발 버전에서 지원함.
+  - 배포 패키지에서는 `a2t search --help`로 지원 여부를 확인함.
+
+```powershell
+a2t search --compact --query "Alpha 로그인" --sort decision
+a2t search --compact --query "Alpha" --quantity "200 ms"
+a2t status --compact
+```
+
+- 확정된 결정은 `append --kind decision --state active`로 남길 수 있음.
+  - 추가한 기록의 영구 식별자 `source_id`는 JSON 응답에 포함됨.
+  - 정정 사항을 기록할 때 새 항목에 `--supersedes OLD_ID`를 지정하면 기존 원문을 유지하고 대체 관계를 연결함.
+  - 새 기록의 상태는 `active`로 설정되며 즉시 색인을 갱신해야 함.
+- `--sort decision`은 이번 결정에 참고할 수 있는 기록 중 결정 항목을 우선 표시함.
+  - 상태를 지정하지 않은 기존 기록도 후보에 포함됨.
+  - 시간순 확인에는 `--sort latest`를 사용함.
+  - `--state`로 `active`, `deferred`, `completed`, `rejected`, `superseded` 중 하나를 선택할 수 있음.
+  - 결정의 근거는 원문에서 확인함.
+- `--quantity "200 ms"`는 `200.0ms`를 포함하고 `1200 ms`는 제외함.
+  - 단위의 대소문자를 구별하며 접두사에 따른 단위 환산은 하지 않음.
+  - 음수는 `--quantity=-5mV`처럼 지정함.
+- 명시적 경로, 환경 변수, 현재 폴더와 상위 폴더에서 작업공간을 찾지 못하면 초기화 방법을 안내함.
+  - 새 작업공간은 `init --here`로 생성함.
+- 기록 추가 시 분류 규칙과 원문이 같은 항목의 분류 결과를 재사용함.
+  - ID 충돌 검사와 생성 문서 갱신은 계속 수행함.
+  - 수동 편집 후 새 항목까지 반영하려면 `update`를 실행함.
+  - `--deep`은 색인에 등록된 항목의 원문을 다시 읽음.
+- `update --dry-run`은 파일을 변경하지 않고 예상 통계를 표시함.
+  - `--rebuild-ids`는 기존 ID를 교체하므로 외부 인용이 끊길 수 있음.
+  - 미리보기와 함께 사용하거나 대체 관계가 있는 일지에 적용할 수 없음.
+
 ### 5. 읽기 전용 로컬 웹 뷰어 열기 (`a2t view`)
 
 ```powershell
@@ -176,13 +209,13 @@ a2t view
 | 명령어 | 설명 |
 | :--- | :--- |
 | `a2t init [--here] [--json]` | `Workspace/Daily_Logs/`, `attachments/`, `Classification_Rules.md` 초기 생성 |
-| `a2t update [--dry-run] [--rebuild-ids] [--json]` | Python 분류기를 실행하여 `Subject/`, `Topic_Reviews/`, 검색 인덱스 갱신 |
+| `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Python 분류기를 실행하여 `Subject/`, `Topic_Reviews/`, 검색 색인 갱신 |
 | `a2t rules [--compact --query "Alpha"] [--json]` | 전체 분류 규칙 조회 또는 경량 모드에서 말단 경로 검색 |
 | `a2t rule-add --path "..." [--keywords "..."] [--json]` | 규칙표에 새 카테고리 경로 행 자동 삽입 |
 | `a2t append --path "Projects/Alpha/Auth" --title "Login" --kind bugfix --files "src/login.py" --content "Fixed timeout" --create-rule` | 독립 기록 추가와 색인 갱신. 여러 줄의 본문은 `--stdin`으로 입력 |
-| `a2t search [--compact] [--query "..."] [--sort relevance\|latest] [--alias a=b] [--flex-space] [--deep]` | `--topic`, `--file`, `--kind`, `--commit`, `--agent`, `--session`으로 필터링. `--deep`은 원문 전체 검색 |
+| `a2t search [--compact] [--query "..."] [--sort relevance\|latest\|decision] [--quantity "200 ms"] [--deep]` | `--topic`, `--file`, `--kind`, `--state`, `--commit`, `--agent`, `--session`으로 필터링. 검색어 변형에 `--alias a=b`, `--flex-space` 사용 가능 |
 | `a2t context --topic "Projects/Alpha" [--compact] [--mode index\|entries\|review]` | 경량 모드는 색인이 기본값. `entries`는 본문 미리보기, `review`는 남은 공간에 리뷰 추가 |
-| `a2t status [--json]` | 분류 통계 및 미분류(`needs_review`) 항목 확인 |
+| `a2t status [--compact] [--json]` | 경량 모드는 집계만 반환함. 전체 JSON에는 검토 필요 항목이 포함됨 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |

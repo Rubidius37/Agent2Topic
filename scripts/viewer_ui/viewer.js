@@ -14,6 +14,9 @@
       statsSubjects: "주제 문서",
       statsLogs: "원본 일지",
       statsNeedsReview: "검토 필요",
+      toggleReview: "검토할 기록만 표시하거나 전체 목록으로 돌아가기",
+      missingFile: "파일 없음",
+      reviewPlaceholder: "제목, 날짜, 경로 또는 ID로 검색...",
       tocTitle: "문서 내 목차",
       tocEmpty: "목차 없음",
       loadError: "문서를 불러오지 못했습니다: ",
@@ -29,6 +32,9 @@
       statsSubjects: "Subjects",
       statsLogs: "Daily Logs",
       statsNeedsReview: "Needs Review",
+      toggleReview: "Toggle between entries needing review and all files",
+      missingFile: "File unavailable",
+      reviewPlaceholder: "Filter by title, date, path or ID...",
       tocTitle: "On This Page",
       tocEmpty: "No headings",
       loadError: "Could not load document: ",
@@ -38,7 +44,8 @@
   let state = {
     lang: "ko",
     sections: [],
-    stats: {},
+    reviewEntries: [],
+    reviewOnly: false,
     currentPath: null,
     currentContent: "",
     viewMode: "rendered",
@@ -77,7 +84,6 @@
     document.documentElement.lang = state.lang;
     els.appTitle.textContent = t("title");
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
-    els.treeSearch.placeholder = t("searchPlaceholder");
     els.expandAll.textContent = t("expandAll");
     els.collapseAll.textContent = t("collapseAll");
     els.tocTitle.textContent = t("tocTitle");
@@ -99,23 +105,28 @@
       { text: `${t("statsSubjects")} ${counts.Subject || 0}`, warn: false },
       { text: `${t("statsLogs")} ${counts.Daily_Logs || 0}`, warn: false },
     ];
-    const needsReview = Number(state.stats && state.stats.needs_review) || 0;
+    const needsReview = state.reviewEntries.length;
     if (needsReview > 0) {
       pills.push({ text: `${t("statsNeedsReview")} ${needsReview}`, warn: true });
     }
     for (const item of pills) {
-      const span = document.createElement("span");
-      span.className = "stat-pill" + (item.warn ? " warn" : "");
-      span.textContent = item.text;
+      const pill = document.createElement(item.warn ? "button" : "span");
+      pill.className = "stat-pill" + (item.warn ? " warn" : "");
+      pill.textContent = item.text;
       if (item.warn) {
-        span.title = "Filter Unclassified / Needs Review";
-        span.addEventListener("click", () => {
-          state.searchQuery = "Unclassified";
-          els.treeSearch.value = "Unclassified";
+        pill.type = "button";
+        pill.title = t("toggleReview");
+        pill.setAttribute("aria-controls", "folder-tree");
+        pill.setAttribute("aria-pressed", String(state.reviewOnly));
+        pill.addEventListener("click", () => {
+          state.reviewOnly = !state.reviewOnly;
+          pill.setAttribute("aria-pressed", String(state.reviewOnly));
+          state.searchQuery = "";
+          els.treeSearch.value = "";
           renderTree();
         });
       }
-      els.statsBar.appendChild(span);
+      els.statsBar.appendChild(pill);
     }
   }
 
@@ -176,8 +187,48 @@
 
   function renderTree() {
     els.folderTree.innerHTML = "";
+    els.treeSearch.placeholder = t(state.reviewOnly ? "reviewPlaceholder" : "searchPlaceholder");
+    els.treeSearch.setAttribute("aria-label", els.treeSearch.placeholder);
+    els.expandAll.parentElement.hidden = state.reviewOnly;
     let totalRendered = 0;
 
+    if (state.reviewOnly) {
+      const query = state.searchQuery.toLowerCase();
+      for (const entry of state.reviewEntries) {
+        const fields = [entry.title, entry.path, entry.source_id, entry.date];
+        if (!fields.some(value => value && value.toLowerCase().includes(query))) continue;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "tree-file-row review-entry";
+        row.disabled = !entry.path;
+        row.textContent = entry.title;
+        row.title = entry.path || t("missingFile");
+        const detail = document.createElement("small");
+        const date = entry.date === "0000-00-00" ? "" : entry.date;
+        detail.textContent = [date, entry.source_id, entry.path ? "" : t("missingFile")]
+          .filter(Boolean).join(" · ");
+        row.appendChild(detail);
+        if (entry.path) {
+          row.classList.toggle("active", state.currentPath === entry.path);
+          row.addEventListener("click", () => openFile(entry.path, true));
+        }
+        els.folderTree.appendChild(row);
+        totalRendered++;
+      }
+    } else {
+      totalRendered = renderSections();
+    }
+
+    if (totalRendered === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-notice";
+      empty.textContent = t("emptyTree");
+      els.folderTree.appendChild(empty);
+    }
+  }
+
+  function renderSections() {
+    let totalRendered = 0;
     for (const sec of state.sections) {
       const filteredChildren = filterNodes(sec.children || [], state.searchQuery);
       if (state.searchQuery && filteredChildren.length === 0) continue;
@@ -211,12 +262,7 @@
       totalRendered += filteredChildren.length;
     }
 
-    if (totalRendered === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-notice";
-      empty.textContent = t("emptyTree");
-      els.folderTree.appendChild(empty);
-    }
+    return totalRendered;
   }
 
   function collectAllFolderPaths(nodes, out) {
@@ -300,9 +346,12 @@
 
     working = working.replace(/!\[\[([^\]]+)\]\]/g, (_m, inner) => {
       const parts = inner.split("|");
-      const rawPath = parts[0].trim();
+      const rawPath = parts[0].trim().replace(/\\/g, "/");
       const alt = (parts[1] || rawPath).trim();
-      const target = rawPath.includes("/") ? rawPath : "attachments/" + rawPath;
+      // Unqualified wiki images live in the vault's attachments folder.
+      let target = rawPath;
+      if (!rawPath.includes("/")) target = "/attachments/" + rawPath;
+      else if (rawPath.startsWith("attachments/")) target = "/" + rawPath;
       const resolved = resolveRelativeTarget(currentFilePath, target);
       const src = resolved.external ? resolved.url : "/workspace/" + encodeURI(resolved.path);
       return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
@@ -348,6 +397,37 @@
     if (!tLine.startsWith("|")) return false;
     const cells = splitTableCells(tLine);
     return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+  }
+
+  const LIST_ITEM = /^([ \t]*)([-*+]|\d+\.)\s+(.*)$/;
+
+  function renderList(lines, start, currentFilePath) {
+    // Keep the parent item open until all of its child lists are closed.
+    const stack = [];
+    const html = [];
+    let i = start;
+    while (i < lines.length) {
+      const item = lines[i].match(LIST_ITEM);
+      if (!item) break;
+      const indent = item[1].replace(/\t/g, "    ").length;
+      const tag = item[2].endsWith(".") ? "ol" : "ul";
+      while (stack.length) {
+        const top = stack[stack.length - 1];
+        if (top.indent < indent || (top.indent === indent && top.tag === tag)) break;
+        html.push(`</li></${stack.pop().tag}>`);
+      }
+      if (stack.length && stack[stack.length - 1].indent === indent) {
+        html.push("</li>");
+      } else {
+        stack.push({ indent, tag });
+        html.push(`<${tag}>`);
+      }
+      html.push("<li>", renderInline(item[3], currentFilePath));
+      i++;
+      while (i < lines.length && !lines[i].trim()) i++;
+    }
+    while (stack.length) html.push(`</li></${stack.pop().tag}>`);
+    return { html: html.join(""), next: i };
   }
 
   function renderMarkdownToHtml(markdown, currentFilePath) {
@@ -433,21 +513,10 @@
         continue;
       }
 
-      const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
-      const olMatch = line.match(/^\s*\d+\.\s+(.*)$/);
-      if (ulMatch || olMatch) {
-        const isOrdered = Boolean(olMatch);
-        const tag = isOrdered ? "ol" : "ul";
-        const items = [];
-        while (i < lines.length) {
-          const m = isOrdered
-            ? lines[i].match(/^\s*\d+\.\s+(.*)$/)
-            : lines[i].match(/^\s*[-*+]\s+(.*)$/);
-          if (!m) break;
-          items.push(`<li>${renderInline(m[1], currentFilePath)}</li>`);
-          i++;
-        }
-        html.push(`<${tag}>${items.join("")}</${tag}>`);
+      if (LIST_ITEM.test(line)) {
+        const list = renderList(lines, i, currentFilePath);
+        html.push(list.html);
+        i = list.next;
         continue;
       }
 
@@ -460,7 +529,7 @@
         !lines[i].trim().startsWith(">") &&
         !/^\s{0,3}#{1,6}\s+/.test(lines[i]) &&
         !/^(\*{3,}|-{3,}|_{3,})$/.test(lines[i].trim()) &&
-        !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) &&
+        !LIST_ITEM.test(lines[i]) &&
         !(lines[i].trim().startsWith("|") && i + 1 < lines.length && isTableDividerLine(lines[i + 1]))
       ) {
         paraLines.push(renderInline(lines[i], currentFilePath));
@@ -547,7 +616,8 @@
         state.lang = data.language === "en" ? "en" : "ko";
       }
       state.sections = data.sections || [];
-      state.stats = data.stats || {};
+      state.reviewEntries = data.review_entries || [];
+      if (!state.reviewEntries.length) state.reviewOnly = false;
       applyLanguageUI();
       if (selectDefault && !state.currentPath && data.default_file) {
         await openFile(data.default_file, true);
@@ -631,6 +701,8 @@
     const folderPath = link.getAttribute("data-folder-path");
     if (folderPath) {
       e.preventDefault();
+      state.reviewOnly = false;
+      renderStats();
       state.searchQuery = folderPath;
       els.treeSearch.value = folderPath;
       renderTree();

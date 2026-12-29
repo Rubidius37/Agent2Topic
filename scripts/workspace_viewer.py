@@ -85,7 +85,7 @@ def _build_dir_tree(vault_real, current_dir, sort_descending=False):
         elif os.path.isfile(filesystem_path(full)) and name.casefold().endswith(".md"):
             files.append((name, full))
 
-    subdirs.sort(key=lambda item: item[0].casefold())
+    subdirs.sort(key=lambda item: item[0].casefold(), reverse=sort_descending)
     if sort_descending:
         files.sort(
             key=lambda item: (
@@ -142,6 +142,45 @@ def _first_file_in_nodes(nodes):
             if found:
                 return found
     return None
+
+
+def _review_entries(metadata, sections):
+    """Keep one row per flagged entry, including those with missing documents."""
+    pending = [
+        (sid, entry)
+        for sid, entry in metadata.get("entries", {}).items()
+        if isinstance(entry, dict) and entry.get("needs_review")
+    ]
+    if not pending:
+        return []
+
+    # Only offer links from the actual file tree, never arbitrary metadata paths.
+    def file_paths(nodes):
+        for node in nodes:
+            if node["type"] == "file":
+                yield node["path"]
+            else:
+                yield from file_paths(node["children"])
+
+    available = set(file_paths(sections))
+    rows = []
+    for sid, entry in pending:
+        generated = entry.get("generated_paths", [])
+        if not isinstance(generated, list):
+            generated = []
+        paths = (normalize_rel_path(path) for path in generated if isinstance(path, str))
+        source = normalize_rel_path(str(entry.get("source_path") or ""))
+        # A subject document isolates the entry. Prefer it over a multi-entry log.
+        target = next((p for p in paths if p.startswith("Subject/") and p in available), None)
+        if not target and source.startswith("Daily_Logs/") and source in available:
+            target = source
+        rows.append({
+            "source_id": sid,
+            "title": str(entry.get("source_heading") or sid),
+            "date": source_date_key(source),
+            "path": target,
+        })
+    return sorted(rows, key=lambda row: row["date"], reverse=True)
 
 
 def build_workspace_tree(vault_dir, metadata_path=None):
@@ -209,6 +248,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         "language": resolve_ui_language(),
         "default_file": default_file,
         "stats": stats,
+        "review_entries": _review_entries(metadata, sections),
         "sections": sections,
     }
 

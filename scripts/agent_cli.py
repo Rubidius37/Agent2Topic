@@ -5,18 +5,25 @@ from datetime import date
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import urllib.error
 import urllib.request
 
 from atomic_io import StateFileError, atomic_write_text, filesystem_path
-from document_utils import extract_entry_metadata, normalize_rel_path, source_date_key
+from document_utils import (
+    ENTRY_STATES, extract_entry_metadata, normalize_file_reference, normalize_rel_path, source_date_key,
+)
 from hierarchical_classifier import (
     ANY_UNIT_HEADING_RE,
     CATEGORY_LEVELS,
     HEADING_RE,
-    SOURCE_ID_RE,
+    classify_unit,
+    is_meaningless_content,
+    iter_active_source_id_matches,
+    replace_active_source_id_comments,
+    source_id_comment,
     count_daily_markdown_files,
     is_category_header,
     is_markdown_blockquote_line,
@@ -126,7 +133,7 @@ def parse_file_list(raw_files):
     seen = set()
     result = []
     for chunk in chunks:
-        cleaned = normalize_rel_path(chunk.strip().strip("`\"'")).lstrip("./")
+        cleaned = normalize_file_reference(chunk)
         if cleaned and cleaned.casefold() not in seen:
             seen.add(cleaned.casefold())
             result.append(cleaned)
@@ -373,7 +380,23 @@ def append_log_entry(
     agent=None,
     session=None,
     merge_same_topic=True,
+    state=None,
+    supersedes=None,
 ):
+    body = str(content or "").strip()
+    if not body:
+        raise ValueError("Entry content must not be empty.")
+    if escape_headings:
+        body = sanitize_agent_body_headings(body)
+    if is_meaningless_content(body):
+        raise ValueError("Entry content must include text.")
+    if any(iter_active_source_id_matches(body)):
+        raise ValueError("Quote or fence Source ID examples in the entry body.")
+    body_meta = extract_entry_metadata(body)
+    if body_meta["state"] or body_meta["supersedes"]:
+        raise ValueError("Use --state or --supersedes for lifecycle metadata. Fence examples.")
+    if title and len(str(title).splitlines()) > 1:
+        raise ValueError("Entry title must be a single line.")
     parts = split_category_path(raw_category_path)
     tree = parse_rules_from_markdown(rules_path)
     if tree.errors:
@@ -411,12 +434,6 @@ def append_log_entry(
     if not inside:
         raise ValueError(f"Log file must be inside Daily_Logs: {log_file}")
 
-    body = str(content or "").strip()
-    if not body:
-        raise ValueError("Entry content must not be empty.")
-    if escape_headings:
-        body = sanitize_agent_body_headings(body)
-
     normalized_files = parse_file_list(files)
     normalized_kind = str(kind or "").strip().lower() or None
     normalized_commit = str(commit or "").strip() or None
@@ -435,6 +452,12 @@ def append_log_entry(
         meta_lines.append(f"**Agent**: `{normalized_agent}`")
     if normalized_session:
         meta_lines.append(f"**Session**: `{normalized_session}`")
+    if state:
+        meta_lines.append(f"**State**: {state}")
+    if supersedes:
+        meta_lines.append(f"**Supersedes**: `{supersedes}`")
+    if any(len(line.splitlines()) != 1 for line in meta_lines):
+        raise ValueError("Entry metadata must use single-line values.")
     if meta_lines:
         body = "\n".join(meta_lines) + "\n\n" + body
 
@@ -443,7 +466,11 @@ def append_log_entry(
     )
 
     entry_title = str(title).strip() if title and str(title).strip() else resolved[-1]
+    if any(iter_active_source_id_matches("\n".join([entry_title, *meta_lines]))):
+        raise ValueError("Entry title and metadata cannot contain Source ID markers.")
     heading_lines.append(f"###### {entry_title}")
+    source_id = secrets.token_hex(8)
+    heading_lines.append(source_id_comment(source_id))
 
     section_text = "\n".join(heading_lines) + "\n\n" + body + "\n"
 
@@ -461,12 +488,23 @@ def append_log_entry(
     else:
         updated = section_normalized
 
+    # A final sentinel must be parsed as a heading, not swallowed by an open fence.
+    sentinel = f"###### {source_id}"
+    _, units = parse_markdown_into_units(target_path, tree, content=updated + sentinel + newline)
+    if not units or units[-1].title != source_id or not any(
+        u.title == entry_title and any(m.group(1) == source_id for m in iter_active_source_id_matches(u.content))
+        for u in reversed(units[:-1])
+    ):
+        raise ValueError("Entry is inside an unclosed code fence. Close it before appending.")
     atomic_write_text(target_path, updated)
     rel_log_path = normalize_rel_path(
         os.path.relpath(target_path, os.path.realpath(vault_dir))
     )
     return {
         "log_path": rel_log_path,
+        "source_id": source_id,
+        "state": state,
+        "supersedes": supersedes,
         "category_path": list(resolved),
         "title": entry_title,
         "kind": normalized_kind,
@@ -500,18 +538,21 @@ def _get_entry_meta_and_text(vault_dir, tree, source_id, entry, need_full_conten
             _fp, _rel, _units, _idx, unit = locate_source_unit(
                 vault_dir, tree, source_id, entry, parse_cache=parse_cache
             )
-            raw_content = SOURCE_ID_RE.sub("", unit.content).strip()
+            raw_content = replace_active_source_id_comments(unit.content, "").strip()
         except (OSError, ReviewError, ValueError) as exc:
             raise ValueError(f"Cannot read source {source_id}. Results would be incomplete.") from exc
 
-    indexed = entry if has_indexed else extract_entry_metadata(raw_content)
-    meta = {field: indexed.get(field) for field in ("kind", "commit", "agent", "session")}
-    meta.update(
-        files=list(entry.get("files") or indexed.get("files") or []),
-        summary=indexed.get("summary") or "",
-        search_text=raw_content if raw_content is not None else indexed.get("search_text") or "",
-        search_text_truncated=raw_content is None and bool(indexed.get("search_text_truncated")),
-    )
+    if raw_content is not None:
+        meta = extract_entry_metadata(raw_content, full_text=True)
+        meta["source_heading"] = unit.title
+        meta["source_line"] = unit.start_line
+        live = classify_unit(unit, tree, previous_entry=entry)
+        meta["matched_categories"] = [{"path": list(p)} for p in live["paths"]]
+    else:
+        meta = {k: entry.get(k) for k in ("kind", "commit", "agent", "session", "state", "supersedes")}
+        meta.update(files=entry.get("files") or [], summary=entry.get("summary") or "",
+                    search_text=entry.get("search_text") or "",
+                    search_text_truncated=bool(entry.get("search_text_truncated")))
     return meta, raw_content
 
 
@@ -526,14 +567,41 @@ def _check_page(limit, offset, max_entry_chars=None):
         raise ValueError("Require positive --limit and non-negative offset and preview size.")
 
 
-def _candidates(metadata_path, topic):
+def _indexed_entries(metadata_path):
     if not os.path.isfile(filesystem_path(metadata_path)):
         raise ValueError("Missing metadata. Check --vault-dir and run update.")
-    metadata = load_metadata(metadata_path)
+    return load_metadata(metadata_path).get("entries", {})
+
+
+def _replacements(entries):
+    links = {}
+    for sid, entry in entries.items():
+        old = entry.get("supersedes") if isinstance(entry, dict) else None
+        if not old:
+            continue
+        if old == sid or old in links:
+            raise ValueError(f"Conflicting replacements for {old}. Check the Markdown and run update.")
+        links[old] = sid
+    checked = set()
+    for start in links:
+        chain = set()
+        while start in links and start not in checked:
+            if start in chain:
+                raise ValueError("Circular replacement links. Check the Markdown and run update.")
+            chain.add(start)
+            start = links[start]
+        checked.update(chain)
+    return links
+
+
+def _candidates(entries, topic):
     prefix = tuple(normalize_name(p) for p in topic)
-    for sid, entry in metadata.get("entries", {}).items():
+    replacements = _replacements(entries)
+    for sid, entry in entries.items():
         if not isinstance(entry, dict):
             continue
+        if sid in replacements:
+            entry = dict(entry, state="superseded", superseded_by=replacements[sid])
         cats = [tuple(m["path"]) for m in entry.get("matched_categories", [])
                 if isinstance(m, dict) and m.get("path")]
         if prefix and not any(tuple(normalize_name(c) for c in cat[:len(prefix)]) == prefix
@@ -547,8 +615,9 @@ def _candidates(metadata_path, topic):
 def _entry_row(key, entry, cats, meta, text, width, compact, query=None, matched=""):
     day, path, line, sid = key
     title = entry.get("source_heading", "")
+    lifecycle = {k: entry[k] for k in ("state", "supersedes", "superseded_by") if entry.get(k)}
     if compact:
-        row = dict(source_id=sid, date=day, title=clip(" ".join(title.split()), 52))
+        row = dict(source_id=sid, date=day, title=clip(" ".join(title.split()), 52), **lifecycle)
         if matched:
             row["match"] = matched
         if width:
@@ -563,7 +632,7 @@ def _entry_row(key, entry, cats, meta, text, width, compact, query=None, matched
                 title=title, kind=meta["kind"], files=meta["files"], commit=meta["commit"],
                 agent=meta["agent"], session=meta["session"], summary=meta["summary"],
                 categories=[list(cat) for cat in cats], generated_paths=entry.get("generated_paths", []),
-                content=content, truncated=truncated)
+                content=content, truncated=truncated, **lifecycle)
 
 
 def query_topic_context(
@@ -579,7 +648,7 @@ def query_topic_context(
         sizes = {"index": 240, "entries": DEFAULT_ENTRIES_MODE_CHARS, "review": DEFAULT_REVIEW_ENTRY_CHARS}
         max_entry_chars = 64 if compact else sizes[mode]
 
-    candidates = sorted(_candidates(metadata_path, resolved), key=lambda r: r[0], reverse=True)
+    candidates = sorted(_candidates(_indexed_entries(metadata_path), resolved), key=lambda r: r[0], reverse=True)
     total = len(candidates)
     review_path = _find_review_path_for_category(vault_dir, resolved) if mode == "review" else None
 
@@ -589,7 +658,7 @@ def query_topic_context(
             meta, raw = _get_entry_meta_and_text(
                 vault_dir, tree, key[-1], entry, need_full_content=mode != "index", parse_cache=cache
             )
-            text = meta["summary"] if mode == "index" else raw
+            text = meta["summary"] if mode == "index" else (meta["search_text"] if compact else raw)
             yield _entry_row(key, entry, cats, meta, text, max_entry_chars, compact)
 
     payload = dict(status="ok", total_entries=total, mode=mode)
@@ -612,6 +681,7 @@ def search_workspace_entries(
     commit_filter=None, agent_filter=None, session_filter=None, topic_filter=None,
     deep=False, limit=10, offset=0, max_chars=DEFAULT_CONTEXT_MAX_CHARS,
     max_entry_chars=None, compact=False, sort=None, aliases=(), flexible=False,
+    state=None, quantity=None,
 ):
     budget = _validate_max_chars(max_chars)
     _check_page(limit, offset, max_entry_chars)
@@ -623,9 +693,9 @@ def search_workspace_entries(
         parts = split_category_path(topic_filter)
         topic = tree.resolve_manual_path(parts) or tuple(parts)
     order = sort or ("relevance" if compact else "latest")
-    matcher = Query(query, aliases, flexible=compact or flexible)
-    file_term = normalize_rel_path((file_filter or "").strip()).lstrip("./").casefold()
-    preview_query = matcher if matcher.terms else Query(file_term)
+    matcher = Query(query, aliases, flexible=compact or flexible, quantity=quantity)
+    file_term = normalize_file_reference(file_filter).casefold()
+    preview_query = matcher if matcher.terms or quantity is not None else Query(file_term)
     sha = (commit_filter or "").strip().casefold()
     filters = {"kind": kind_filter, "agent": agent_filter, "session": session_filter}
     exact = {k: v.strip().casefold() for k, v in filters.items() if v}
@@ -651,15 +721,26 @@ def search_workspace_entries(
             bonus += 24
         return rank + bonus, field
 
-    for key, entry, cats in _candidates(metadata_path, topic):
+    entries = _indexed_entries(metadata_path)
+    if deep:
+        # Read each indexed unit once before filtering, including changed topics and kinds.
+        for sid, entry in entries.items():
+            fresh, _ = _get_entry_meta_and_text(vault_dir, tree, sid, entry, True, cache)
+            entry.update(fresh)
+    for key, entry, cats in _candidates(entries, topic):
         sid = key[-1]
+        if state and entry.get("state") != state:
+            continue
+        inactive = entry.get("state") not in (None, "active")
+        if order == "decision" and inactive and not state:
+            continue
         meta, raw = _get_entry_meta_and_text(vault_dir, tree, sid, entry, parse_cache=cache)
         if any((meta[k] or "").casefold() != v for k, v in exact.items()):
             continue
         if sha and not (meta["commit"] or "").casefold().startswith(sha):
             continue
-        hit = None if deep else score(entry, cats, meta)
-        if deep or (hit is None and meta["search_text_truncated"]):
+        hit = score(entry, cats, meta)
+        if (hit is None or quantity is not None) and meta["search_text_truncated"]:
             if raw is None:
                 meta, _ = _get_entry_meta_and_text(
                     vault_dir, tree, sid, entry, need_full_content=True, parse_cache=cache
@@ -667,7 +748,13 @@ def search_workspace_entries(
             hit = score(entry, cats, meta)
         if hit is not None:
             rank, field = hit
-            matches.append((rank if order == "relevance" else 0, key, entry, cats, meta, field))
+            if order == "decision":
+                priority = (meta["kind"] == "decision", entry.get("state") == "active")
+            elif order == "relevance":
+                priority = (not inactive, rank)
+            else:
+                priority = ()
+            matches.append((priority, key, entry, cats, meta, field))
             if not compact:
                 related.update(cats)
 
@@ -801,6 +888,7 @@ def build_parser():
 
     p_update = sub.add_parser("update", help="Compile Daily_Logs into Subject/ and Topic_Reviews/ via Python classifier.")
     p_update.add_argument("--dry-run", action="store_true", help="Inspect classification result without writing files.")
+    p_update.add_argument("--incremental", action="store_true", help="Reuse classifications when rules and source are unchanged.")
     p_update.add_argument("--rebuild-ids", action="store_true", help="Rebuild Source ID markers after replacing logs.")
     p_update.add_argument("--json", action="store_true")
 
@@ -825,6 +913,8 @@ def build_parser():
     p_append.add_argument("--stdin", action="store_true", help="Read Markdown body content from stdin.")
     p_append.add_argument("--files", action="append", default=[], help="Related code/file paths (comma-separated or repeated).")
     p_append.add_argument("--kind", default=None, help="Entry type (e.g. decision, bugfix, experiment, refactor, note).")
+    p_append.add_argument("--state", choices=ENTRY_STATES, help="Explicit lifecycle state (default: unspecified).")
+    p_append.add_argument("--supersedes", metavar="ID", help="Replace a prior entry with this active entry.")
     p_append.add_argument("--commit", default=None, help="Git commit SHA associated with this entry.")
     p_append.add_argument("--git", action="store_true", help="Automatically record current Git HEAD short SHA.")
     p_append.add_argument("--agent", default=None, help="Agent identifier (or set PAGENT_AGENT_ID).")
@@ -867,8 +957,10 @@ def build_parser():
     p_search.add_argument("--max-entry-chars", type=int, default=None, help="Preview characters per entry (600, compact 64).")
     p_search.add_argument("--json", action="store_true")
     _recall_options(p_search)
-    p_search.add_argument("--sort", choices=("latest", "relevance"),
-                          help="Order by time or weighted fields (default latest, compact relevance).")
+    p_search.add_argument("--sort", choices=("latest", "relevance", "decision"),
+                          help="Time, weighted fields, or current decisions first (default latest, compact relevance).")
+    p_search.add_argument("--state", choices=ENTRY_STATES, help="Only entries with this effective state.")
+    p_search.add_argument("--quantity", help="Match a numeric value and case-sensitive unit, e.g. '200 ms'.")
     p_search.add_argument("--flex-space", action="store_true",
                           help="Ignore whitespace within a term match (automatic with --compact).")
     p_search.add_argument("--alias", action="append", metavar="TERM=OTHER",
@@ -876,6 +968,8 @@ def build_parser():
 
     p_status = sub.add_parser("status", help="Show classification statistics and items needing review.")
     p_status.add_argument("--json", action="store_true")
+    p_status.add_argument("--compact", action="store_true", help="Return indexed counts only, without reading logs.")
+    p_status.add_argument("--max-chars", type=int, help="Bound compact status JSON.")
 
     p_classify = sub.add_parser("classify", help="Assign or clear manual Category: for a Source ID.")
     p_classify.add_argument("--source-id", required=True, help="Target Source ID.")
@@ -930,19 +1024,6 @@ def main(argv=None):
             args.mode = "index" if args.compact else "review"
         if args.subcommand == "search" and args.limit is None:
             args.limit = 5 if args.compact else 10
-    explicit_vault = args.vault_dir
-    if args.subcommand == "init" and getattr(args, "here", False) and not explicit_vault:
-        explicit_vault = os.path.join(os.getcwd(), WORKSPACE_DIRECTORY_NAME)
-
-    vault_dir = resolve_active_workspace_dir(
-        SCRIPT_DIR,
-        explicit_vault_dir=explicit_vault,
-        for_init=(args.subcommand == "init"),
-    )
-    rules_path = os.path.join(vault_dir, "Classification_Rules.md")
-    state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
-    metadata_path = os.path.join(state_dir, "organizer_metadata.json")
-
     try:
         if args.subcommand == "version":
             if args.check:
@@ -975,6 +1056,16 @@ def main(argv=None):
             _emit(payload, args.json, lines)
             return 0
 
+        explicit_vault = args.vault_dir
+        if args.subcommand == "init" and args.here and explicit_vault is None:
+            explicit_vault = os.path.join(os.getcwd(), WORKSPACE_DIRECTORY_NAME)
+        vault_dir = resolve_active_workspace_dir(
+            SCRIPT_DIR, explicit_vault_dir=explicit_vault, for_init=args.subcommand == "init"
+        )
+        rules_path = os.path.join(vault_dir, "Classification_Rules.md")
+        state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
+        metadata_path = os.path.join(state_dir, "organizer_metadata.json")
+
         if args.subcommand == "init":
             info = ensure_workspace_initialized(vault_dir)
             payload = {"status": "ok", **info}
@@ -989,20 +1080,34 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "update":
-            ensure_workspace_initialized(vault_dir)
             extra = []
             if args.dry_run:
-                extra.append("--dry-run")
+                if args.rebuild_ids:
+                    raise ValueError("Cannot combine --dry-run and --rebuild-ids.")
+                if not os.path.isfile(filesystem_path(rules_path)):
+                    raise ValueError("Missing workspace rules. Check --vault-dir or run init --here.")
+                extra.extend(("--dry-run", "--stats-json"))
+            else:
+                ensure_workspace_initialized(vault_dir)
             if args.rebuild_ids:
                 extra.append("--rebuild-source-ids")
+            if args.incremental:
+                extra.append("--incremental")
             res = run_production_classifier(vault_dir, extra_args=extra)
-            metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
+            if args.dry_run:
+                stats = {}
+                if res["ok"]:
+                    output, _, summary = res["output"].rstrip().rpartition("\n")
+                    stats = json.loads(summary)
+                    res["output"] = output
+            else:
+                stats = load_metadata(metadata_path).get("stats", {})
             payload = {
                 "status": "ok" if res["ok"] else "error",
                 "returncode": res["returncode"],
                 "dry_run": bool(args.dry_run),
                 "rebuild_ids": bool(args.rebuild_ids),
-                "stats": metadata.get("stats", {}) if isinstance(metadata, dict) else {},
+                "stats": stats,
                 "output": res["output"],
             }
             _emit(payload, args.json, [res["output"]] if res["output"] else ["Update completed."])
@@ -1075,6 +1180,24 @@ def main(argv=None):
                 or None
             )
             with VaultProcessLock(vault_dir, "agent-append", command=command_text(__file__, argv)):
+                if args.supersedes is not None:
+                    if args.no_update:
+                        raise ValueError("--supersedes requires an immediate index update.")
+                    if args.state not in (None, "active"):
+                        raise ValueError("--supersedes requires an active replacement.")
+                    args.state = "active"
+                    args.supersedes = args.supersedes.strip().lower()
+                    indexed = _indexed_entries(metadata_path)
+                    old = indexed.get(args.supersedes)
+                    if not old or not re.fullmatch(r"[a-f0-9]{8,64}", args.supersedes):
+                        raise ValueError("Unknown --supersedes ID. Check the source and run update.")
+                    if old.get("state") == "superseded" or args.supersedes in _replacements(indexed):
+                        raise ValueError("Entry was already superseded. Check its replacement first.")
+                    *_, old_unit = locate_source_unit(
+                        vault_dir, parse_rules_from_markdown(rules_path), args.supersedes, old
+                    )
+                    if source_unit_fingerprint(old_unit) != old.get("source_fingerprint"):
+                        raise ValueError("Target changed. Run update and verify it before superseding.")
                 res = append_log_entry(
                     vault_dir,
                     rules_path,
@@ -1091,10 +1214,17 @@ def main(argv=None):
                     agent=effective_agent,
                     session=effective_session,
                     merge_same_topic=not args.no_merge,
+                    state=args.state,
+                    supersedes=args.supersedes,
                 )
                 rebuild = {"ok": True}
                 if not args.no_update:
-                    rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True)
+                    rebuild = run_production_classifier(
+                        vault_dir, lock_held_by_parent=True, extra_args=("--incremental",)
+                    )
+                    if rebuild["ok"] and res["source_id"] not in _indexed_entries(metadata_path):
+                        rebuild = {"ok": False, "output": "New Source ID missing from index. "
+                                   "Check the saved Markdown and run update without repeating append."}
             if not rebuild.get("ok", True):
                 payload = {
                     "status": "error",
@@ -1104,11 +1234,12 @@ def main(argv=None):
                 }
                 _emit(payload, args.json, [payload["message"], payload["details"]])
                 return 1
-            payload = {"status": "ok", **res, "updated": not args.no_update}
+            payload = {"status": "ok", **res, "updated": not args.no_update, "workspace_dir": vault_dir}
             _emit(
                 payload,
                 args.json,
-                [f"Appended to {res['log_path']} under {' > '.join(res['category_path'])}"],
+                [f"Appended {res['source_id']} to {os.path.join(vault_dir, res['log_path'])} "
+                 f"under {' > '.join(res['category_path'])}"],
             )
             return 0
 
@@ -1160,6 +1291,8 @@ def main(argv=None):
                 sort=args.sort,
                 aliases=args.alias,
                 flexible=args.flex_space,
+                state=args.state,
+                quantity=args.quantity,
                 limit=args.limit,
                 offset=args.offset,
                 max_chars=args.max_chars,
@@ -1175,6 +1308,8 @@ def main(argv=None):
             for item in payload["results"]:
                 cat_str = " > ".join(item["categories"][0]) if item.get("categories") else "Unclassified"
                 kind_tag = f" [{item['kind']}]" if item.get("kind") else ""
+                if item.get("state"):
+                    kind_tag += f" [{item['state']}]"
                 files_tag = f" (files: {', '.join(item['files'])})" if item.get("files") else ""
                 commit_tag = f" @{item['commit']}" if item.get("commit") else ""
                 lines.append(
@@ -1185,6 +1320,17 @@ def main(argv=None):
 
         if args.subcommand == "status":
             metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
+            if args.compact:
+                stats = metadata.get("stats", {})
+                counts = {k: stats.get(k, 0) for k in ("source_files", "source_units", "generated_files")}
+                payload = dict(status="ok", indexed=bool(metadata), stats=counts,
+                               needs_review_count=stats.get("needs_review", 0))
+                if len(serialize(payload, True)) > _validate_max_chars(args.max_chars):
+                    raise ValueError("Increase --max-chars.")
+                _emit_recall(args, payload)
+                return 0
+            if args.max_chars is not None:
+                raise ValueError("Use status --compact with --max-chars.")
             items = (
                 build_review_items(vault_dir, metadata_path, rules_path)
                 if os.path.isfile(metadata_path)
@@ -1246,21 +1392,19 @@ def main(argv=None):
             _fp, _rel, _units, _idx, unit = locate_source_unit(
                 vault_dir, tree, args.id, entry
             )
+            entry = dict(entry, source_heading=unit.title, source_line=unit.start_line)
+            entry.update(extract_entry_metadata(unit.content))
+            replacement = _replacements(metadata["entries"]).get(args.id)
+            if replacement:
+                entry.update(state="superseded", superseded_by=replacement)
             if budget is not None:
                 payload = source_window(args.id, entry, unit.content, budget, args.offset,
                                         args.around, args.compact)
                 _emit_recall(args, payload, [payload["content"]])
                 return 0
-            meta = extract_entry_metadata(unit.content)
             payload = {
                 "status": "ok",
                 "source_id": args.id,
-                "kind": meta["kind"],
-                "files": meta["files"],
-                "commit": meta["commit"],
-                "agent": meta["agent"],
-                "session": meta["session"],
-                "summary": meta["summary"],
                 **entry,
                 "content": unit.content,
                 "truncated": False,

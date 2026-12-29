@@ -1,4 +1,3 @@
-import hashlib
 import os
 import sys
 import tempfile
@@ -675,7 +674,7 @@ class HierarchicalClassifierTests(unittest.TestCase):
                 legacy_id: {
                     "source_path": "Daily_Logs/test.md",
                     "source_heading": "Repeated heading",
-                    "source_anchor": "different-anchor",
+                    "source_anchor": make_source_anchor("Daily_Logs/test.md", unit),
                 }
             }
         }
@@ -690,12 +689,14 @@ class HierarchicalClassifierTests(unittest.TestCase):
             allow_legacy_heading=False,
         )
         self.assertNotEqual(resolved, legacy_id)
-        self.assertEqual(
-            resolved,
-            hashlib.sha1(
-                make_source_anchor("Daily_Logs/test.md", unit).encode("utf-8")
-            ).hexdigest()[:16],
-        )
+        self.assertRegex(resolved, "^[a-f0-9]{16}$")
+        self.assertEqual(resolved, resolve_source_id(
+            "Daily_Logs/test.md", unit, unit.content, indexes, indexes, set()
+        ))
+        unit.lines[-1] = "replacement"
+        self.assertNotEqual(resolved, resolve_source_id(
+            "Daily_Logs/test.md", unit, unit.content, indexes, indexes, set()
+        ))
 
     def test_duplicate_permanent_source_id_is_rejected(self):
         unit_a = SourceUnit(

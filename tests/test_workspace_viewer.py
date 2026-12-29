@@ -2,6 +2,7 @@ from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import sys
 import tempfile
 import threading
@@ -73,6 +74,50 @@ class WorkspaceViewerTests(unittest.TestCase):
             self.vault, "Topic_Reviews/Projects/Alpha/[리뷰] Alpha.md"
         )
         self.assertIn("# Alpha 리뷰", doc["content"])
+        self.assertEqual(tree["review_entries"], [])
+
+    def test_review_filter_uses_active_files_and_counts_entries_not_paths(self):
+        source = "Daily_Logs/2026-10-18.md"
+        subject = "Subject/Projects/Alpha/Alpha.md"
+        entries = {
+            "one": {
+                "source_heading": "Pending <entry>",
+                "source_path": source,
+                "needs_review": True,
+                "generated_paths": ["Subject/missing.md", subject.replace("/", "\\")],
+            },
+            "two": {
+                "source_path": source,
+                "needs_review": True,
+                "generated_paths": ["../outside.md", "Classification_Rules.md"],
+            },
+            "three": {
+                "source_path": "Daily_Logs/missing.md",
+                "needs_review": True,
+            },
+            "other": {"source_path": source, "needs_review": False},
+        }
+        metadata_path = Path(self.vault, "scripts", "organizer_metadata.json")
+        metadata_path.write_text(json.dumps({"entries": entries}), encoding="utf-8")
+        rows = workspace_viewer.build_workspace_tree(self.vault)["review_entries"]
+        self.assertEqual([row["source_id"] for row in rows], ["one", "two", "three"])
+        self.assertEqual([row["path"] for row in rows], [subject, source, None])
+        self.assertEqual(rows[0]["title"], "Pending <entry>")
+        self.assertEqual(rows[0]["date"], "2026-10-18")
+
+    def test_monthly_folders_and_their_logs_are_newest_first(self):
+        for month in ("2025-12", "2026-01"):
+            folder = Path(self.vault, "Daily_Logs", month)
+            folder.mkdir()
+            for day in ("01", "03"):
+                (folder / f"{month}-{day}.md").write_text("Entry", encoding="utf-8")
+
+        tree = workspace_viewer.build_workspace_tree(self.vault)
+        daily = next(s for s in tree["sections"] if s["id"] == "Daily_Logs")
+        folders = [node for node in daily["children"] if node["type"] == "folder"]
+        self.assertEqual([folder["name"] for folder in folders], ["2026-01", "2025-12"])
+        self.assertEqual(folders[0]["children"][0]["name"], "2026-01-03.md")
+        self.assertEqual(daily["count"], 5)
 
     def test_path_traversal_and_non_markdown_are_rejected(self):
         with self.assertRaises(ReviewError) as ctx:

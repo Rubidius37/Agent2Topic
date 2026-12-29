@@ -39,6 +39,11 @@ def normalize_rel_path(path):
     return path.replace("\\", "/")
 
 
+def normalize_file_reference(path):
+    """Remove explicit current-directory prefixes while preserving dotfiles."""
+    return re.sub(r"^(?:\./)+", "", normalize_rel_path(str(path or "").strip().strip("`\"'")))
+
+
 def sanitize_filename(name):
     name = re.sub(r'[\\/*?:"<>|]', "_", name or "")
     return name.strip().rstrip(".") or "Untitled"
@@ -255,20 +260,24 @@ AGENT_META_RE = re.compile(r"^\*\*Agent\*\*\s*:\s*(.+?)\s*$", re.IGNORECASE)
 SESSION_META_RE = re.compile(r"^\*\*Session\*\*\s*:\s*(.+?)\s*$", re.IGNORECASE)
 INLINE_FILE_PATH_RE = re.compile(r"`([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,10})`")
 SEARCH_TEXT_INDEX_LIMIT = 4000
+ENTRY_STATES = ("active", "deferred", "completed", "rejected", "superseded")
+STATE_META_RE = re.compile(r"^\*\*State\*\*:\s*(\w+)$", re.I)
+SUPERSEDES_META_RE = re.compile(r"^\*\*Supersedes\*\*:\s*`?([0-9a-f]{8,64})`?$", re.I)
 
 
-def extract_entry_metadata(content):
+def extract_entry_metadata(content, *, full_text=False):
     """Extract Kind, Files, Commit, Agent, Session, Summary, and Search Text from a SourceUnit body."""
     kind = None
     commit = None
     agent = None
     session = None
+    state = supersedes = None
     files = []
     seen_files = set()
     body_lines = []
 
     def add_file(candidate):
-        norm = normalize_rel_path(str(candidate or "").strip().strip("`\"'")).lstrip("./")
+        norm = normalize_file_reference(candidate)
         if norm and not norm.startswith(("http://", "https://")) and norm.casefold() not in seen_files:
             seen_files.add(norm.casefold())
             files.append(norm)
@@ -323,6 +332,16 @@ def extract_entry_metadata(content):
                 session = m_session.group(1).strip().strip("`")
             continue
 
+        if not body_lines:
+            match = STATE_META_RE.fullmatch(stripped)
+            if match and match[1].lower() in ENTRY_STATES:
+                state = match[1].lower()
+                continue
+            match = SUPERSEDES_META_RE.fullmatch(stripped)
+            if match:
+                supersedes = match[1].lower()
+                continue
+
         for match in INLINE_FILE_PATH_RE.finditer(raw_line):
             add_file(match.group(1))
         body_lines.append(stripped)
@@ -336,7 +355,9 @@ def extract_entry_metadata(content):
         "commit": commit,
         "agent": agent,
         "session": session,
+        "state": state,
+        "supersedes": supersedes,
         "summary": summary,
-        "search_text": clean_text[:SEARCH_TEXT_INDEX_LIMIT],
-        "search_text_truncated": len(clean_text) > SEARCH_TEXT_INDEX_LIMIT,
+        "search_text": clean_text if full_text else clean_text[:SEARCH_TEXT_INDEX_LIMIT],
+        "search_text_truncated": not full_text and len(clean_text) > SEARCH_TEXT_INDEX_LIMIT,
     }

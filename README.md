@@ -159,6 +159,23 @@ a2t source --compact --id SOURCE_ID --around "timeout" --max-chars 800
 - **Output size.** `--compact` emits JSON directly. A list defaults to five results and each response has a default limit of 1,200 Unicode characters. Token counts vary by model and text. If a minimum record cannot fit, increase `--max-chars`.
 - **Pagination.** If `next_offset` is non-null, pass it to `--offset` with the same filters. The offset counts records in lists and characters in a source excerpt. Omit `--around` when resuming a source, or use `a2t source --id SOURCE_ID --json` to read the full record.
 
+#### Decisions and measurements in the source checkout
+
+The following options are available on the development branch. Check `a2t search --help` if you installed a published package.
+
+```bash
+a2t search --compact --query "Alpha login" --sort decision
+a2t search --compact --query "Alpha" --quantity "200 ms"
+a2t status --compact
+```
+
+- Use `append --kind decision --state active` when the decision is confirmed. The JSON response includes the permanent `source_id`. To record an explicit correction, add `--supersedes OLD_ID` to the new entry. This marks the new entry active and links the previous entry without editing its text. An immediate update is required.
+- `--sort decision` prioritizes decisions and excludes explicitly inactive entries. Older entries without a state remain eligible. Use `--sort latest` for chronology or `--state active|deferred|completed|rejected|superseded` to select one state. Confirm the source before relying on it.
+- `--quantity "200 ms"` matches `200.0ms` and excludes `1200 ms`. Unit case matters and prefixes are not rescaled. Use `--quantity=-5mV` for negative values.
+- Choose a workspace with `--vault-dir`, an environment variable, or the current folder and its parents. If none is found, run `init --here`. The CLI no longer silently writes into the installation directory.
+- Append reuses eligible classifications for unchanged records under identical rules. Every refresh still scans logs for ID conflicts and refreshes documents. Use `update` for a full refresh. After manual edits, update before searching for new IDs. `--deep` rereads indexed entries from disk.
+- `update --dry-run` previews current statistics without changing files. `--rebuild-ids` replaces permanent IDs and invalidates external references. It cannot be combined with a preview or used on logs containing supersession links.
+
 ### 5. Browse in the Read-Only Web Viewer (`a2t view`)
 
 ```bash
@@ -179,10 +196,10 @@ Opens `http://127.0.0.1:8000` with folder tree navigation, real-time filtering, 
 | `rules` | `a2t rules [--compact --query "Alpha"] [--json]` | List all rules or filter leaf paths in compact mode. |
 | `rule-add` | `a2t rule-add --path "Projects/Alpha/API" --keywords "rest, endpoint" [--json]` | Add a new topic path or keywords to the inherited table in `Classification_Rules.md`. |
 | `append` | `a2t append --path "Projects/Alpha/Auth" --title "Login" --kind bugfix --files "src/login.py" --content "Fixed timeout" --create-rule` | Write an entry and refresh the index. Use `--stdin` for a multiline body. |
-| `search` | `a2t search [--compact] [--query "..."] [--sort relevance\|latest] [--alias a=b] [--flex-space] [--deep]` | Filter by `--topic`, `--file`, `--kind`, `--commit`, `--agent` or `--session`. Use `--deep` for a full-text scan. |
+| `search` | `a2t search [--compact] [--query "..."] [--sort relevance\|latest\|decision] [--quantity "200 ms"] [--deep]` | Filter by `--topic`, `--file`, `--kind`, `--state`, `--commit`, `--agent` or `--session`. Use `--alias a=b` or `--flex-space` for variants. |
 | `context` | `a2t context --topic "Projects/Alpha" [--compact] [--mode index\|entries\|review]` | Compact mode defaults to the index. Choose `entries` for body previews or `review` to include a review in the remaining space. |
-| `update` | `a2t update [--dry-run] [--rebuild-ids] [--json]` | Run the deterministic Python classifier (`Daily_Logs/` → `Subject/` + `Topic_Reviews/`). |
-| `status` | `a2t status [--json]` | Check classification statistics and any `needs_review` entries. |
+| `update` | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Compile daily logs into subject documents, topic reviews and the index. |
+| `status` | `a2t status [--compact] [--json]` | Compact mode shows indexed counts only. Full JSON includes records needing review. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |
