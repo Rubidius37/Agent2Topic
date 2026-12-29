@@ -27,6 +27,7 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
    - Continue with `--offset` only if `next_offset` advances and more evidence is needed. Omit `--around` when resuming a source. Track the overall reading budget across calls. Character limits are per response.
 
 3. **Record Work After Completing a Task**:
+   - For a configured Codex hook, use the current turn's automatic task ID or the explicit `--task-id` supplied in a reminder. When a write is queued, use `recover --task-id KEY` to finish it. Keep the same key on retries. Skip recording when the user opts out. Never use a reminder to resume unrelated work.
    - Recording does not require a prior search. Use `append` with `--kind` (`decision`, `bugfix`, `experiment`, `refactor`, `note`), `--files`, and `--git` (or `--commit <SHA>`). Only use `--state` and `--supersedes <ID>` when explicitly supported by the evidence.
    - Each `append` creates an independent `###### <title>` work event (`Entry`) with its own permanent `Source ID` and metadata while sharing parent `#`–`#####` topic headings in today's log:
      ```bash

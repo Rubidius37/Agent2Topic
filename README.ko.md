@@ -194,7 +194,44 @@ a2t status --compact
   - `--rebuild-ids`는 기존 ID를 교체하므로 외부 인용이 끊길 수 있음.
   - 미리보기와 함께 사용하거나 대체 관계가 있는 일지에 적용할 수 없음.
 
-### 5. 읽기 전용 로컬 웹 뷰어 열기 (`a2t view`)
+### 5. 기록 중복 방지와 실패 복구
+
+- 작업마다 고유한 `--task-id`를 지정함.
+  - 같은 ID로 같은 옵션과 본문을 보내면 기존 Source ID를 반환함.
+  - 내용이 달라지면 요청을 거부함.
+  - 작업 ID를 사용하는 경우 `--no-update`를 함께 지정할 수 없음.
+
+```powershell
+a2t append --task-id test-42 --path "Projects/Sample Project/Testing/Functional Test" --content "시간 제한 변경을 확인함." --json
+a2t recover --dry-run --limit 5
+a2t recover --task-id test-42 --json
+```
+
+- 잠금 경합으로 대기 중인 `pending` 항목은 최초 요청 날짜의 일지에서 Source ID를 먼저 확인함.
+- 저장이 끝난 `saved` 항목은 분류와 색인 확인만 다시 실행함.
+  - 원문의 ID가 사라지면 자동으로 다시 쓰지 않으므로 일지를 확인해야 함.
+- `recover`는 기본 한 건씩 처리하며 `--limit`으로 처리 건수를 조절함.
+  - `status --compact`의 `pending_recordings`에서 남은 건수를 확인함.
+- 작업 공간의 `scripts/.runtime/recordings/`에는 저장 전까지 요청 본문이 남고 저장 후에는 처리 내역이 남음.
+  - 일지와 같은 수준으로 보호해야 하며 삭제하면 대기열과 중복 방지 정보가 사라짐.
+
+#### Codex 기록 누락 검사 설정
+
+- [설정 예시](examples/codex/hooks.json)의 이벤트 처리기를 기존 Codex `hooks.json`에 추가함.
+  - `WORKSPACE_PATH`를 초기화된 작업 공간의 절대 경로로 바꾸고 신뢰할 수 있는 실행 파일의 절대 경로를 지정함.
+  - 기록할 때도 동일한 작업 공간을 사용함.
+  - [Codex 훅 검토 화면](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)에서 명령을 검토한 뒤 사용함.
+- `UserPromptSubmit`에서 턴별 작업 ID를 생성함.
+  - 같은 세션의 `append`가 환경 변수 `CODEX_THREAD_ID` 또는 `CODEX_SESSION_ID`로 작업 ID를 찾음.
+  - 독립된 기록을 여러 건 작성할 때는 각각 다른 ID를 명시함.
+  - `Interrupt`는 해당 턴의 연결을 해제함.
+- `Stop`은 현재 턴의 미완료 기록을 한 번만 복구함.
+  - 제출한 기록이 없고 한국어·영어 답변에서 작업 완료 표현이 확인되면 에이전트에게 기존 지침에 따라 기록 여부를 한 번 확인하도록 요청함.
+  - 기록 거부, 계획 요청, 일상 대화는 감지되는 범위에서 제외함.
+  - 표현에 따라 오탐과 누락이 발생할 수 있음.
+- 훅은 과거 기록을 검색하지 않으며 질문과 답변을 일지 본문으로 복사하지 않음.
+
+### 6. 읽기 전용 로컬 웹 뷰어 열기 (`a2t view`)
 
 ```powershell
 a2t view
@@ -216,6 +253,8 @@ a2t view
 | `a2t search [--compact] [--query "..."] [--sort relevance\|latest\|decision] [--quantity "200 ms"] [--deep]` | `--topic`, `--file`, `--kind`, `--state`, `--commit`, `--agent`, `--session`으로 필터링. 검색어 변형에 `--alias a=b`, `--flex-space` 사용 가능 |
 | `a2t context --topic "Projects/Alpha" [--compact] [--mode index\|entries\|review]` | 경량 모드는 색인이 기본값. `entries`는 본문 미리보기, `review`는 남은 공간에 리뷰 추가 |
 | `a2t status [--compact] [--json]` | 경량 모드는 집계만 반환함. 전체 JSON에는 검토 필요 항목이 포함됨 |
+| `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | 미완료 기록 조회와 복구 |
+| `a2t codex-hook` | 표준 입력에서 Codex 이벤트를 읽어 JSON 응답을 반환함 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |

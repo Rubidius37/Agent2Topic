@@ -27,9 +27,11 @@ packages = ["viewer_ui"]
 py-modules = [
     "agent_cli",
     "atomic_io",
+    "codex_hooks",
     "document_utils",
     "hierarchical_classifier",
     "process_lock",
+    "recording_queue",
     "review_content",
     "review_model",
     "review_ops",

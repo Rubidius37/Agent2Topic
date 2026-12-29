@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "a2t --vault-dir \"WORKSPACE_PATH\" codex-hook", "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "a2t --vault-dir \"WORKSPACE_PATH\" codex-hook", "timeout": 60 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "a2t --vault-dir \"WORKSPACE_PATH\" codex-hook", "timeout": 3 }] }
+    ]
+  }
+}

@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 
+import recording_queue
 from atomic_io import StateFileError, atomic_write_text, filesystem_path
 from document_utils import (
     ENTRY_STATES, extract_entry_metadata, normalize_file_reference, normalize_rel_path, source_date_key,
@@ -364,6 +365,26 @@ def _determine_headings_to_emit(existing_filepath, tree, resolved, merge_same_to
     return full_headings, False
 
 
+def _log_target(vault_dir, log_file, date_str):
+    daily_root = os.path.realpath(os.path.join(vault_dir, "Daily_Logs"))
+    if log_file:
+        cleaned = str(log_file).replace("\\", "/").lstrip("/")
+        if cleaned.casefold().startswith("daily_logs/"):
+            cleaned = cleaned[len("daily_logs/"):]
+        if not cleaned.casefold().endswith(".md"):
+            cleaned += ".md"
+    else:
+        cleaned = f"{date_str or date.today().isoformat()}.md"
+    target_path = os.path.realpath(os.path.join(daily_root, *cleaned.split("/")))
+    try:
+        inside = os.path.commonpath([target_path, daily_root]) == daily_root
+    except ValueError:
+        inside = False
+    if not inside or target_path == daily_root:
+        raise ValueError(f"Log file must be inside Daily_Logs: {cleaned}")
+    return target_path
+
+
 def append_log_entry(
     vault_dir,
     rules_path,
@@ -382,6 +403,7 @@ def append_log_entry(
     merge_same_topic=True,
     state=None,
     supersedes=None,
+    source_id=None,
 ):
     body = str(content or "").strip()
     if not body:
@@ -414,25 +436,7 @@ def append_log_entry(
                 "Pass --create-rule or run 'rule-add' first."
             )
 
-    daily_root = os.path.realpath(os.path.join(vault_dir, "Daily_Logs"))
-    os.makedirs(filesystem_path(daily_root), exist_ok=True)
-    if log_file:
-        cleaned = str(log_file).replace("\\", "/").lstrip("/")
-        if cleaned.casefold().startswith("daily_logs/"):
-            cleaned = cleaned[len("daily_logs/"):]
-        if not cleaned.casefold().endswith(".md"):
-            cleaned += ".md"
-        target_path = os.path.realpath(os.path.join(daily_root, *cleaned.split("/")))
-    else:
-        effective_date = date_str or date.today().isoformat()
-        target_path = os.path.realpath(os.path.join(daily_root, f"{effective_date}.md"))
-
-    try:
-        inside = os.path.commonpath([target_path, daily_root]) == daily_root
-    except ValueError:
-        inside = False
-    if not inside:
-        raise ValueError(f"Log file must be inside Daily_Logs: {log_file}")
+    target_path = _log_target(vault_dir, log_file, date_str)
 
     normalized_files = parse_file_list(files)
     normalized_kind = str(kind or "").strip().lower() or None
@@ -469,7 +473,7 @@ def append_log_entry(
     if any(iter_active_source_id_matches("\n".join([entry_title, *meta_lines]))):
         raise ValueError("Entry title and metadata cannot contain Source ID markers.")
     heading_lines.append(f"###### {entry_title}")
-    source_id = secrets.token_hex(8)
+    source_id = source_id or secrets.token_hex(8)
     heading_lines.append(source_id_comment(source_id))
 
     section_text = "\n".join(heading_lines) + "\n\n" + body + "\n"
@@ -919,6 +923,7 @@ def build_parser():
     p_append.add_argument("--git", action="store_true", help="Automatically record current Git HEAD short SHA.")
     p_append.add_argument("--agent", default=None, help="Agent identifier (or set PAGENT_AGENT_ID).")
     p_append.add_argument("--session", default=None, help="Session identifier (or set PAGENT_SESSION_ID).")
+    p_append.add_argument("--task-id", help="Opaque idempotency key for a single work event.")
     p_append.add_argument("--date", default=None, help="Log date (YYYY-MM-DD). Defaults to today.")
     p_append.add_argument("--log-file", default=None, help="Specific filename under Daily_Logs/.")
     p_append.add_argument("--create-rule", action="store_true", help="Automatically add the path to Classification_Rules.md if missing.")
@@ -926,6 +931,14 @@ def build_parser():
     p_append.add_argument("--no-escape-headings", action="store_true", help="Do not convert headings inside body content.")
     p_append.add_argument("--no-update", action="store_true", help="Write log entry without running the classifier.")
     p_append.add_argument("--json", action="store_true")
+
+    p_recover = sub.add_parser("recover", help="Retry incomplete keyed recordings in this workspace.")
+    p_recover.add_argument("--task-id", help="Only consider this task.")
+    p_recover.add_argument("--limit", type=int, default=1, help="Maximum jobs to process (default 1).")
+    p_recover.add_argument("--dry-run", action="store_true", help="Show keys and stages without writing.")
+    p_recover.add_argument("--json", action="store_true")
+
+    sub.add_parser("codex-hook", help="Handle a Codex hook event from stdin and emit JSON.")
 
     p_context = sub.add_parser("context", help="Retrieve bounded compiled review and recent entries for a topic.")
     p_context.add_argument("--topic", "-t", required=True, help="Topic path prefix (e.g. 'Projects/Alpha').")
@@ -1003,6 +1016,111 @@ def _emit(payload, as_json, human_lines=()):
             print(line)
 
 
+def _check_replacement(vault_dir, rules_path, metadata_path, request):
+    previous = request["supersedes"]
+    if previous is None:
+        return
+    indexed = _indexed_entries(metadata_path)
+    old = indexed.get(previous)
+    if not old or not re.fullmatch(r"[a-f0-9]{8,64}", previous):
+        raise ValueError("Unknown --supersedes ID. Check the source and run update.")
+    if old.get("state") == "superseded" or previous in _replacements(indexed):
+        raise ValueError("Entry was already superseded. Check its replacement first.")
+    *_, old_unit = locate_source_unit(
+        vault_dir, parse_rules_from_markdown(rules_path), previous, old
+    )
+    if source_unit_fingerprint(old_unit) != old.get("source_fingerprint"):
+        raise ValueError("Target changed. Run update and verify it before superseding.")
+
+
+def _existing_receipt(vault_dir, rules_path, request, source_id):
+    """Catch an interruption between replacing the log and committing its receipt."""
+    target = _log_target(vault_dir, request["log_file"], request["date_str"])
+    if not os.path.isfile(filesystem_path(target)):
+        return None
+    with open(filesystem_path(target), encoding="utf-8") as file_obj:
+        found = any(m.group(1).lower() == source_id for m in iter_active_source_id_matches(file_obj.read()))
+    if not found:
+        return None
+    rel = normalize_rel_path(os.path.relpath(target, os.path.realpath(vault_dir)))
+    *_, unit = locate_source_unit(
+        vault_dir, parse_rules_from_markdown(rules_path), source_id, {"source_path": rel}
+    )
+    return dict(log_path=rel, source_id=source_id, title=unit.title,
+                category_path=list(unit.category_path), files=parse_file_list(request["files"]),
+                **{k: request[k] for k in ("state", "supersedes", "kind", "commit", "agent", "session")})
+
+
+def _record(vault_dir, rules_path, metadata_path, task_id, request=None, *, no_update=False, new=False):
+    """Called under the vault lock. A saved receipt never goes back to append."""
+    result = source_id = stage = None
+    if task_id:
+        stage, source_id, data = recording_queue.load_job(vault_dir, task_id)
+        if stage in ("saved", "done"):
+            result = data
+            *_, unit = locate_source_unit(vault_dir, parse_rules_from_markdown(rules_path), source_id,
+                                          {"source_path": result["log_path"]})
+            if stage == "done":
+                prior = (_indexed_entries(metadata_path).get(source_id, {})
+                         if os.path.isfile(filesystem_path(metadata_path)) else {})
+                if (prior.get("source_path") == result["log_path"]
+                        and prior.get("source_fingerprint") == source_unit_fingerprint(unit)):
+                    return dict(data, duplicate=True), None
+                recording_queue.mark_saved(vault_dir, task_id, result)
+        elif stage == "pending":
+            request = data
+            result = _existing_receipt(vault_dir, rules_path, request, source_id)
+        else:
+            raise ValueError("Unknown recording stage.")
+
+    if result is None:
+        try:
+            if request["supersedes"] and not task_id:
+                recording_queue.check_replacement(vault_dir, request["supersedes"])
+            _check_replacement(vault_dir, rules_path, metadata_path, request)
+            result = append_log_entry(vault_dir, rules_path, **request, source_id=source_id)
+        except (ValueError, ReviewError):
+            if new:
+                recording_queue.reject_invalid(vault_dir, task_id)
+            raise
+    if no_update:
+        return result, None
+    if task_id and stage == "pending":
+        recording_queue.mark_saved(vault_dir, task_id, result)
+    rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True, extra_args=("--incremental",))
+    if not rebuild["ok"]:
+        return result, rebuild.get("output") or "Classification failed."
+    entry = (_indexed_entries(metadata_path).get(result["source_id"])
+             if os.path.isfile(filesystem_path(metadata_path)) else None)
+    if not entry or entry.get("source_path") != result["log_path"]:
+        return result, ("New Source ID missing from index. "
+                        "Check the saved Markdown and run update without repeating append.")
+    if task_id:
+        recording_queue.mark_done(vault_dir, task_id)
+    return result, None
+
+
+def _recover(vault_dir, rules_path, metadata_path, task_id, limit=1, dry_run=False):
+    if not 1 <= limit <= 100:
+        raise ValueError("Use --limit between 1 and 100.")
+    count, jobs = recording_queue.pending(vault_dir, limit, task_id)
+    results = []
+    if dry_run:
+        return dict(status="ok", pending=count, jobs=jobs)
+    for job in jobs:
+        try:
+            with VaultProcessLock(vault_dir, "agent-recover", command="a2t recover"):
+                _, error = _record(vault_dir, rules_path, metadata_path, job["task_id"])
+        except ProcessLockUnavailable:
+            raise
+        except (ValueError, ReviewError, RuntimeError, OSError) as exc:
+            error = str(exc)
+        results.append(dict(job, status="error" if error else "ok", **({"message": error} if error else {})))
+    remaining, _ = recording_queue.pending(vault_dir, task_id=task_id)
+    status = "error" if any(job["status"] == "error" for job in results) else "ok"
+    return dict(status=status, pending=remaining, jobs=results)
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1012,6 +1130,7 @@ def main(argv=None):
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    reserved_id = None
     if hasattr(args, "compact"):
         if args.max_chars is None:
             if args.compact:
@@ -1163,84 +1282,90 @@ def main(argv=None):
             _emit(payload, args.json, [f"Rule ready: {' > '.join(res['path'])}"])
             return 0
 
+        if args.subcommand == "codex-hook":
+            from codex_hooks import handle_event
+
+            # Hook payloads are UTF-8 even when the Windows console is not.
+            raw = getattr(sys.stdin, "buffer", sys.stdin).read()
+            event = json.loads(raw)
+            if not isinstance(event, dict) or not os.path.isfile(rules_path):
+                raise ValueError("Expected a Codex event and an initialized workspace.")
+
+            def retry_current(key):
+                recovered = _recover(vault_dir, rules_path, metadata_path, key)
+                if recovered["status"] != "ok":
+                    print("Agent2Topic recording pending. Check a2t recover --dry-run.", file=sys.stderr)
+
+            response = handle_event(vault_dir, event, recover=retry_current)
+            print(json.dumps(response))
+            return 0
+
+        if args.subcommand == "recover":
+            payload = _recover(vault_dir, rules_path, metadata_path, args.task_id, args.limit, args.dry_run)
+            lines = [f"Pending recordings: {payload['pending']}"]
+            lines.extend(f"{job['task_id']} {job['source_id']} {job.get('status', job['stage'])} "
+                         f"{job.get('message', '')}".rstrip() for job in payload["jobs"])
+            _emit(payload, args.json, lines)
+            return 0 if payload["status"] == "ok" else 1
+
         if args.subcommand == "append":
+            from codex_hooks import active_task_id, associate_task
+
+            active = active_task_id(vault_dir)
+            task_id = args.task_id if args.task_id is not None else active
+            if task_id is not None:
+                recording_queue.validate_task_id(task_id)
+                if args.no_update:
+                    raise ValueError("Task recording requires an immediate update. Remove --no-update.")
+            if args.supersedes is not None:
+                if args.no_update:
+                    raise ValueError("--supersedes requires an immediate index update.")
+                if args.state not in (None, "active"):
+                    raise ValueError("--supersedes requires an active replacement.")
+                args.state = "active"
+                args.supersedes = args.supersedes.strip().lower()
+            request = dict(
+                raw_category_path=args.path, content=sys.stdin.read() if args.stdin else args.content,
+                title=args.title, date_str=args.date, log_file=args.log_file,
+                auto_create_rule=args.create_rule, escape_headings=not args.no_escape_headings,
+                files=args.files, kind=args.kind, merge_same_topic=not args.no_merge,
+                commit=args.commit or (detect_git_head_commit() if args.git else None),
+                agent=(args.agent or os.environ.get("AGENT2TOPIC_AGENT_ID", "").strip()
+                       or os.environ.get("PAGENT_AGENT_ID", "").strip() or None),
+                session=(args.session or os.environ.get("AGENT2TOPIC_SESSION_ID", "").strip()
+                         or os.environ.get("PAGENT_SESSION_ID", "").strip() or None),
+                state=args.state, supersedes=args.supersedes,
+            )
+            _log_target(vault_dir, args.log_file, args.date)
             ensure_workspace_initialized(vault_dir)
-            body = sys.stdin.read() if args.stdin else args.content
-            effective_commit = args.commit or (detect_git_head_commit() if args.git else None)
-            effective_agent = (
-                args.agent
-                or os.environ.get("AGENT2TOPIC_AGENT_ID", "").strip()
-                or os.environ.get("PAGENT_AGENT_ID", "").strip()
-                or None
-            )
-            effective_session = (
-                args.session
-                or os.environ.get("AGENT2TOPIC_SESSION_ID", "").strip()
-                or os.environ.get("PAGENT_SESSION_ID", "").strip()
-                or None
-            )
-            with VaultProcessLock(vault_dir, "agent-append", command=command_text(__file__, argv)):
-                if args.supersedes is not None:
-                    if args.no_update:
-                        raise ValueError("--supersedes requires an immediate index update.")
-                    if args.state not in (None, "active"):
-                        raise ValueError("--supersedes requires an active replacement.")
-                    args.state = "active"
-                    args.supersedes = args.supersedes.strip().lower()
-                    indexed = _indexed_entries(metadata_path)
-                    old = indexed.get(args.supersedes)
-                    if not old or not re.fullmatch(r"[a-f0-9]{8,64}", args.supersedes):
-                        raise ValueError("Unknown --supersedes ID. Check the source and run update.")
-                    if old.get("state") == "superseded" or args.supersedes in _replacements(indexed):
-                        raise ValueError("Entry was already superseded. Check its replacement first.")
-                    *_, old_unit = locate_source_unit(
-                        vault_dir, parse_rules_from_markdown(rules_path), args.supersedes, old
-                    )
-                    if source_unit_fingerprint(old_unit) != old.get("source_fingerprint"):
-                        raise ValueError("Target changed. Run update and verify it before superseding.")
-                res = append_log_entry(
-                    vault_dir,
-                    rules_path,
-                    args.path,
-                    body,
-                    title=args.title,
-                    date_str=args.date,
-                    log_file=args.log_file,
-                    auto_create_rule=args.create_rule,
-                    escape_headings=not args.no_escape_headings,
-                    files=args.files,
-                    kind=args.kind,
-                    commit=effective_commit,
-                    agent=effective_agent,
-                    session=effective_session,
-                    merge_same_topic=not args.no_merge,
-                    state=args.state,
-                    supersedes=args.supersedes,
+            new = False
+            if task_id:
+                reserved_id, new, reserved_stage = recording_queue.reserve(
+                    vault_dir, task_id, request, date.today().isoformat()
                 )
-                rebuild = {"ok": True}
-                if not args.no_update:
-                    rebuild = run_production_classifier(
-                        vault_dir, lock_held_by_parent=True, extra_args=("--incremental",)
-                    )
-                    if rebuild["ok"] and res["source_id"] not in _indexed_entries(metadata_path):
-                        rebuild = {"ok": False, "output": "New Source ID missing from index. "
-                                   "Check the saved Markdown and run update without repeating append."}
-            if not rebuild.get("ok", True):
+                if active and active != task_id:
+                    associate_task(vault_dir, task_id, expected_turn=active)
+            with VaultProcessLock(vault_dir, "agent-append", command="a2t append"):
+                res, error = _record(vault_dir, rules_path, metadata_path, task_id, request,
+                                     no_update=args.no_update, new=new)
+            if task_id:
+                res["task_id"] = task_id
+            if error:
                 payload = {
-                    "status": "error",
-                    "message": "Entry appended, but classification update failed.",
-                    "details": rebuild.get("output", ""),
-                    **res,
+                    "status": "error", "message": "Entry appended, but classification update failed.",
+                    "details": error, **res,
                 }
+                if task_id:
+                    payload.update(queued=True, message="Entry saved. Retry indexing with 'a2t recover'.")
                 _emit(payload, args.json, [payload["message"], payload["details"]])
                 return 1
-            payload = {"status": "ok", **res, "updated": not args.no_update, "workspace_dir": vault_dir}
-            _emit(
-                payload,
-                args.json,
-                [f"Appended {res['source_id']} to {os.path.join(vault_dir, res['log_path'])} "
-                 f"under {' > '.join(res['category_path'])}"],
-            )
+            payload = {"status": "ok", **res, "updated": not (args.no_update or res.get("duplicate")),
+                       "workspace_dir": vault_dir}
+            action = "Already recorded" if res.get("duplicate") else "Recorded"
+            _emit(payload, args.json, [
+                f"{action} {res['source_id']} in {os.path.join(vault_dir, res['log_path'])} "
+                f"under {' > '.join(res['category_path'])}"
+            ])
             return 0
 
         if args.subcommand == "context":
@@ -1319,11 +1444,12 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "status":
+            pending_count, _ = recording_queue.pending(vault_dir)
             metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
             if args.compact:
                 stats = metadata.get("stats", {})
                 counts = {k: stats.get(k, 0) for k in ("source_files", "source_units", "generated_files")}
-                payload = dict(status="ok", indexed=bool(metadata), stats=counts,
+                payload = dict(status="ok", indexed=bool(metadata), stats=counts, pending_recordings=pending_count,
                                needs_review_count=stats.get("needs_review", 0))
                 if len(serialize(payload, True)) > _validate_max_chars(args.max_chars):
                     raise ValueError("Increase --max-chars.")
@@ -1340,9 +1466,11 @@ def main(argv=None):
                 "status": "ok",
                 "stats": metadata.get("stats", {}),
                 "needs_review_count": len(items),
+                "pending_recordings": pending_count,
                 "needs_review": items,
             }
             lines = [
+                f"Pending recordings: {pending_count}",
                 f"Needs review: {len(items)}",
                 *[
                     f"- [{item['source_id']}] {item['source_path']}:{item['source_line']} "
@@ -1427,12 +1555,37 @@ def main(argv=None):
             return workspace_viewer.main(view_argv)
 
     except ProcessLockUnavailable as exc:
+        if args.subcommand == "codex-hook":
+            print("{}")
+            print("Agent2Topic recording queued while the workspace is busy.", file=sys.stderr)
+            return 0
+        if args.subcommand == "append" and reserved_id:
+            message = "Workspace busy. Task reserved. Check 'a2t recover --dry-run' before retrying."
+            _emit(dict(status="busy", queued=reserved_stage != "done",
+                       task_id=task_id, source_id=reserved_id, message=message),
+                  args.json, [message])
+            return LOCK_BUSY_EXIT_CODE
         if getattr(args, "json", False):
             print(json.dumps({"status": "busy", "message": str(exc), "owner": exc.owner}, ensure_ascii=False))
         else:
             print_lock_error(exc)
         return LOCK_BUSY_EXIT_CODE
     except (ValueError, ReviewError, StateFileError, RuntimeError, OSError) as exc:
+        if args.subcommand == "codex-hook":
+            # Never leak the prompt or technical diagnostics into model context.
+            print("{}")
+            print("Agent2Topic hook unavailable. Check the event, workspace and recording queue.", file=sys.stderr)
+            return 0
+        if args.subcommand == "append" and reserved_id:
+            try:
+                stage = recording_queue.task_status(vault_dir, task_id)
+            except RuntimeError:
+                stage = None
+            if stage in ("pending", "saved"):
+                message = f"{exc} Recording queued. Use 'a2t recover --task-id {task_id}' to retry."
+                _emit(dict(status="error", queued=True, stage=stage, task_id=task_id,
+                           source_id=reserved_id, message=message), args.json, [message])
+                return 1
         if getattr(args, "compact", False) or (hasattr(args, "compact") and args.json):
             error = serialize(dict(status="error", message=str(exc)), True)
             if args.max_chars and 0 < args.max_chars < len(error):

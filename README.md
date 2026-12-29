@@ -176,7 +176,28 @@ a2t status --compact
 - Append reuses eligible classifications for unchanged records under identical rules. Every refresh still scans logs for ID conflicts and refreshes documents. Use `update` for a full refresh. After manual edits, update before searching for new IDs. `--deep` rereads indexed entries from disk.
 - `update --dry-run` previews current statistics without changing files. `--rebuild-ids` replaces permanent IDs and invalidates external references. It cannot be combined with a preview or used on logs containing supersession links.
 
-### 5. Browse in the Read-Only Web Viewer (`a2t view`)
+### 5. Record once and recover interrupted work
+
+Give each independent event an opaque key. Reusing it with the same options and text returns the original Source ID. Different input under that key is rejected. Keyed writes require immediate indexing.
+
+```bash
+a2t append --task-id test-42 --path "Projects/Sample Project/Testing/Functional Test" --content "Verified the new timeout." --json
+a2t recover --dry-run --limit 5
+a2t recover --task-id test-42 --json
+```
+
+- A busy writer leaves a submitted job in `pending`. Recovery checks the original day's Markdown for the reserved ID before writing. A `saved` job only needs indexing and verification. If the marker was deleted, inspect the source before retrying.
+- `recover` attempts one queued job by default. Use `--limit` for a batch and `status --compact` for the remaining count. The local database in `scripts/.runtime/recordings/` under the workspace holds the body until Markdown is saved, then keeps a receipt. Protect it like the logs. Removing it loses retry and duplicate protection.
+
+#### Optional Codex recording check
+
+Merge the event handlers in [hooks.json](https://github.com/Rubidius37/Agent2Topic/blob/main/examples/codex/hooks.json) into your Codex `hooks.json`. Replace `WORKSPACE_PATH` with the absolute path of an initialized workspace and use a trusted, absolute executable path. Use the same workspace for every append. Review the new commands in [Codex Hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) before use.
+
+- `UserPromptSubmit` associates one task with the turn. An append from that session inherits the key through `CODEX_THREAD_ID` or `CODEX_SESSION_ID`. Use explicit keys for multiple independent events. `Interrupt` closes the association.
+- `Stop` retries the current pending recording once. If no submission exists and the final reply indicates completed work in English or Korean, it can request one continuation to record it. Follow the existing recording policy. The check is heuristic and can miss work or produce a false reminder.
+- The hooks skip recognized opt-outs, plans and casual replies. They never search history or copy the prompt, transcript or final reply into the log. A missing body requires an agent to supply it.
+
+### 6. Browse in the Read-Only Web Viewer (`a2t view`)
 
 ```bash
 a2t view
@@ -199,7 +220,9 @@ Opens `http://127.0.0.1:8000` with folder tree navigation, real-time filtering, 
 | `search` | `a2t search [--compact] [--query "..."] [--sort relevance\|latest\|decision] [--quantity "200 ms"] [--deep]` | Filter by `--topic`, `--file`, `--kind`, `--state`, `--commit`, `--agent` or `--session`. Use `--alias a=b` or `--flex-space` for variants. |
 | `context` | `a2t context --topic "Projects/Alpha" [--compact] [--mode index\|entries\|review]` | Compact mode defaults to the index. Choose `entries` for body previews or `review` to include a review in the remaining space. |
 | `update` | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Compile daily logs into subject documents, topic reviews and the index. |
-| `status` | `a2t status [--compact] [--json]` | Compact mode shows indexed counts only. Full JSON includes records needing review. |
+| `status` | `a2t status [--compact] [--json]` | Show indexed counts and pending recordings. Full JSON includes records needing review. |
+| `recover` | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | Inspect or retry incomplete keyed recordings. |
+| `codex-hook` | `a2t codex-hook` | Read a Codex event on stdin and return JSON. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |
