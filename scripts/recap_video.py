@@ -1,7 +1,9 @@
 """Silent, self-contained Wrapped movies. No external resources or private case access."""
 import base64
+import hashlib
 from html import escape
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -16,23 +18,34 @@ W, H = 864, 1080
 _BUSY = threading.BoundedSemaphore(1)
 
 
-def player(period, video):
-    """A single file. Native controls, no script, autoplay, analytics or network."""
+def player(period, video, *, cues=()):
+    """Offline playback. Only private activity movies can opt in to interaction."""
     title = escape(period) + " · Wrapped"
     src = base64.b64encode(video).decode("ascii")
+    css = script = policy = ""
+    if cues:
+        assets = Path(__file__).parent / "viewer_ui"
+        css = (assets / "story_player.css").read_text(encoding="utf-8")
+        code = (assets / "story_player.js").read_text(encoding="utf-8")
+        data = json.dumps(cues, separators=(",", ":")).replace("<", r"\u003c")
+        code += f'\nplayStories(document.querySelector(".story-stage"),{data});'
+        digest = base64.b64encode(hashlib.sha256(code.encode("utf-8")).digest()).decode("ascii")
+        policy = f"; script-src 'sha256-{digest}'"
+        script = f"<script>{code}</script>"
     return (f'<!doctype html><html lang="ko"><meta charset="utf-8"><title>{title}</title>'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-            'media-src data:; style-src \'unsafe-inline\'">'
+            f'media-src data:; style-src \'unsafe-inline\'{policy}">'
             '<style>*{box-sizing:border-box}body{margin:0;background:#f3f6fc;display:grid;min-height:100vh;'
             'min-height:100dvh;place-items:center;font:600 15px system-ui;color:#13284a}'
             'main{width:min(100%,720px,calc((100dvh - 70px)*.8));padding:0 8px 8px}'
             'header{display:flex;justify-content:space-between;gap:8px;padding:14px 4px;flex-wrap:wrap}'
             'b{color:#315cf4}video{background:#315cf4;width:100%;display:block;aspect-ratio:4/5;'
-            'border-radius:20px;box-shadow:0 12px 50px #15224921}</style><body><main>'
+            'border-radius:20px;box-shadow:0 12px 50px #15224921}'
+            f'{css}</style><body><main>'
             f'<header><b>Agent2Topic</b><span>{title}</span></header>'
-            f'<video controls playsinline muted preload="auto" aria-label="{title}" '
-            f'src="data:video/mp4;base64,{src}"></video></main></body></html>').encode("utf-8")
+            f'<div class="story-stage"><video controls playsinline muted preload="auto" aria-label="{title}" '
+            f'src="data:video/mp4;base64,{src}"></video></div></main>{script}</body></html>').encode("utf-8")
 
 
 def _ease(t):

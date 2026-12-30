@@ -1,0 +1,153 @@
+.story-stage {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  container-type: inline-size;
+  isolation: isolate;
+  color: #172f58;
+  background: #315cf4;
+  font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+  letter-spacing: -.03em;
+}
+.story-stage video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.story-stage [hidden] { display: none !important }
+.story-stage .story-toggle,
+.story-stage .story-prompt button {
+  cursor: pointer;
+  border: 0;
+  font-family: inherit;
+  text-align: center;
+  touch-action: manipulation;
+  transition: transform .16s ease;
+}
+.story-stage button:active { transform: scale(.96) }
+.story-stage button:focus-visible { outline: 3px solid #ffb200; outline-offset: 3px }
+.story-stage .story-toggle {
+  position: absolute;
+  top: 4.4%;
+  right: 5.4%;
+  border-radius: 8cqw;
+  padding: 1.8cqw 3.4cqw;
+  background: #fff;
+  color: #2345bd;
+  font-size: max(12px,3.1cqw);
+  font-weight: 700;
+  box-shadow: 0 2px 10px #1a3f8c1c;
+}
+.story-prompt {
+  position: absolute;
+  inset: 29% 6% 12%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6cqw;
+  text-align: left;
+}
+.story-question {
+  font-size: 4.1cqw;
+  font-weight: 650;
+  line-height: 1.42;
+}
+.story-calendar {
+  background: #fff;
+  box-shadow: 0 2.5cqw 5cqw #2655c615;
+  padding: 4cqw 2.7cqw;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: 1.5cqw 0;
+  border-top: 3.5cqw solid #315cf4;
+  border-radius: 4cqw;
+}
+.story-calendar i {
+  display:block;
+  width: 8cqw;
+  height: 8cqw;
+  border-radius: 2cqw;
+  background: #e3edff;
+}
+.story-calendar button:first-child {
+  width: 11.5cqw;
+  height: 11.5cqw;
+  background: #315cf4;
+  color: #fff;
+  border-radius: 3cqw;
+  font-size: 5cqw;
+  font-weight: 700;
+  animation: signal 1.5s ease-out infinite;
+}
+@keyframes signal {
+  from { box-shadow: 0 0 0 0 #315cf487 }
+  to { box-shadow: 0 0 0 2.5cqw #315cf400 }
+}
+.story-bars, .story-choices {
+  display: grid;
+  gap: 3cqw;
+}
+.story-prompt .story-bars button, .story-prompt .story-choices button {
+  position: relative;
+  background: #fff;
+  color: #172f58;
+  box-shadow: 0 1cqw 3cqw #31466c14;
+  font-size: 4.6cqw;
+  font-weight: 700;
+  padding: 4cqw;
+  border-radius: 3.5cqw;
+}
+.story-prompt .story-bars button {
+  display: flex;
+  justify-content: space-between;
+  color: #853407;
+  padding: 4cqw 4cqw 9cqw;
+}
+.story-bars button::after {
+  content: "";
+  position: absolute;
+  top: 65%;
+  height: 2cqw;
+  left: 4cqw;
+  border-radius: 1cqw;
+  width: calc(var(--amount) * .9);
+  background: #ed8c51;
+  transition: width .56s cubic-bezier(.2,.55,.3,1);
+}
+.story-bars button:first-child::after { background: #a9430d }
+.story-prompt .story-choices button { color: #006956 }
+.story-prompt.answered { pointer-events: none }
+.story-prompt.answered .story-calendar i.recorded {
+  background: #315cf4;
+  transition: background .12s;
+}
+.story-prompt .story-choices button.picked {
+  background: #006956;
+  color: white;
+}
+.story-prompt .story-bars button.picked { box-shadow: 0 0 0 .6cqw #a9430d }
+.story-prompt.answered .story-question { opacity: 0 }
+.story-stage .story-reply {
+  position: absolute;
+  right: 6%;
+  top: 3.7%;
+  color: white;
+  background: #182549;
+  border-radius: 5cqw;
+  padding: 1.5cqw 3cqw;
+  font-size: 3.35cqw;
+  font-weight: 650;
+  pointer-events: none;
+}
+.story-stage:has(.story-reply:not([hidden])) .story-toggle { visibility: hidden }
+@media (prefers-reduced-motion: reduce) {
+  .story-calendar button:first-child { animation: none }
+  .story-stage button, .story-stage .story-prompt.answered i, .story-bars button::after {
+    transition: none;
+  }
+}

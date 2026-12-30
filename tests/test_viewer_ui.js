@@ -304,6 +304,99 @@ test("Wrapped supports keyboard navigation, private evidence and scope switches"
   assert.equal(ui["w-body"].children.length,0);
 });
 
+test("annual stories reveal on request, keep evidence private and reset on period switch", async () => {
+  const data = boardData("2024");
+  data.wrapped_stories = [
+    {kind:"streak", topics:["Projects/A"], dates:["2024-01-01","2024-01-07"], days:7, examples:["0"]},
+    {kind:"overtake", topics:["Projects/A","Projects/B"], dates:[], examples:[],
+      month:4, before:[13,8], after:[6,22]},
+  ];
+  const ui = await recapPage({search:"?period=2024", recap: url =>
+    url.endsWith("=2024") ? data : boardData(url.split("=")[1])});
+  const text = n => [n.textContent, ...n.children.flatMap(text)].join(" ");
+  const card = () => ui["w-body"].children[0];
+  ui["wrapped-open"].onclick();
+  assert.match(text(card()), /2 stories/);
+  ui.wrapped.onkeydown({key:"ArrowRight", preventDefault(){}});
+  const main = card().querySelector(".w-main");
+  const answer = main.querySelector(".w-answer");
+  const evidence = card().querySelector(".w-evidence");
+  assert.ok(answer.hidden && evidence.hidden);
+  main.children[1].onclick();
+  assert.equal(answer.hidden, false);
+  assert.equal(evidence.hidden, false);
+  assert.match(text(answer), /7 days straight/);
+  assert.equal(answer.querySelector(".w-days").children.length, 7);
+  assert.match(text(evidence), /<a>Untrusted<\/a>/);
+  ui.wrapped.onkeydown({key:"End", preventDefault(){}});
+  assert.match(text(card()), /monthly lead/);
+  assert.ok(card().querySelector(".w-main").querySelector(".w-answer").hidden);
+  await ui["w-range"].children[0].onclick();
+  assert.match(text(card()), /Days in the journal/);
+  assert.doesNotMatch(text(card()), /monthly lead/);
+});
+
+test("private movie waits for a scene choice, resumes, and allows uninterrupted replays", () => {
+  const player = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/story_player.js"), "utf8");
+  const stage = new Element("div");
+  const document = new Element("document");
+  document.createElement = tag => {
+    const node = new Element(tag);
+    node.querySelector = name => node.children.find(c => c.tag === name);
+    node.contains = () => false;
+    return node;
+  };
+  const video = document.createElement("video");
+  video.addEventListener = (name, callback) => {video["on" + name] = callback;};
+  video.pause = () => {video.paused = true;};
+  video.play = () => {video.paused = false; return Promise.resolve();};
+  stage.querySelector = () => video;
+  stage.contains = () => false;
+  const window = {matchMedia: () => ({matches:true})};
+  const cues = [
+    {kind:"streak", at:4.625, days:7},
+    {kind:"overtake", at:8.625, values:[4,9,4,3,5]},
+    {kind:"signature", at:12.625, values:[0,2,4], answer:2},
+  ];
+  vm.runInNewContext(player + "\nplayStories(stage, cues, true);", {
+    document, window, stage, cues, requestAnimationFrame(){}, cancelAnimationFrame(){},
+    setTimeout(){}, clearTimeout(){},
+  });
+  const [panel, feedback, toggle] = stage.children;
+  function at(seconds) {
+    video.currentTime = seconds;
+    video.ontimeupdate();
+  }
+  at(4.66);
+  assert.equal(video.currentTime,4.625);
+  assert.equal(video.controls,false);
+  assert.equal(video.paused,true);
+  panel.children[0].children[0].onclick();
+  assert.equal(video.paused,false);
+  assert.ok(video.controls && panel.hidden);
+  at(4.81);
+  assert.equal(video.paused,false);
+  at(8.74);
+  const bars = panel.children[1];
+  assert.match(bars.children[0].children[1].textContent,/Month 3/);
+  bars.children[0].onclick();
+  assert.match(feedback.textContent,/B took the lead/);
+  assert.match(bars.children[0].children[1].textContent,/Month 4/);
+  at(12.69);
+  panel.children[1].children[1].onclick();
+  assert.match(feedback.textContent,/You got it/);
+  video.currentTime = 0;
+  video.onseeked();
+  at(4.7);
+  assert.ok(!panel.hidden && video.paused);
+  toggle.onclick();
+  at(8.7);
+  assert.ok(panel.hidden && !video.paused);
+  document.hidden = true;
+  document.visibilitychange();
+  assert.ok(video.paused);
+});
+
 test("Wrapped pauses, advances on a timer, observes reduced motion and stops on close", async () => {
   const options = {route:"/recap",search:"?period=2024-02",recap:boardData(), playback:true};
   const ui=await viewer("Example",[],undefined,{},options);

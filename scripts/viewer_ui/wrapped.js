@@ -28,11 +28,15 @@ function createWrapped({
   const duration = 6000;
   let playing = false,
     timer = null,
+    revealTimer = null,
+    showAnswer = null,
     started = 0,
     elapsed = 0,
     play,
     track;
   function pause() {
+    if (revealTimer !== null) clearTimeout(revealTimer);
+    revealTimer = null;
     if (timer !== null) clearTimeout(timer);
     timer = null;
     if (playing) elapsed += Date.now() - started;
@@ -66,6 +70,7 @@ function createWrapped({
     playing = true;
     started = Date.now();
     sync();
+    if (showAnswer) revealTimer = setTimeout(showAnswer, Math.max(0, 1900 - elapsed));
     timer = setTimeout(() => {
       timer = null;
       playing = false;
@@ -94,6 +99,7 @@ function createWrapped({
   }
   function clear() {
     pause();
+    showAnswer = null;
     releaseVideo();
     play = track = null;
     generation++;
@@ -130,6 +136,19 @@ function createWrapped({
       tab.setAttribute("aria-pressed", String(p === data.period));
     }
     $("w-close").setAttribute("aria-label", t("회고 닫기", "Close Wrapped"));
+    if (data.wrapped_stories?.length) {
+      pages = [intro, ...data.wrapped_stories.map((fact) => (card) => discoveries(card, fact))];
+    } else {
+      highlights(data);
+    }
+    page = 0;
+    publicView = false;
+    draw();
+    dialog.showModal();
+    $("w-close").focus();
+    if (window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start();
+  }
+  function highlights(data) {
     const cases =
       data.portfolio?.cases ||
       data.entries.map((r) => ({ ...r, case_id: r.source_id, sources: r.sources || [r.source_id] }));
@@ -147,17 +166,142 @@ function createWrapped({
     for (const id of picks) add(shortlist.get(id));
     for (const item of cases) if (item.review_state === "confirmed") add(item);
     for (const g of groups()) if (g.picks.length) add(shortlist.get(g.picks[0].source_id));
-    page = 0;
-    publicView = false;
-    draw();
-    dialog.showModal();
-    $("w-close").focus();
-    if (window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start();
   }
   function eyebrow(card, text) {
     const tag = el("div", "w-tag", null, card);
     icon(tag, "lock");
     el("span", "", t("비공개", "Private") + "　/　" + fullLabel(report().period) + "　/　" + text, tag);
+  }
+  function intro(card) {
+    card.classList.add("w-cover");
+    eyebrow(card, t("올해의 이야기", "Your year in stories"));
+    const art = el("div", "w-art", null, card);
+    for (let i = 0; i < 10; i++) el("i", "", null, art).style.setProperty("--i", i);
+    const main = el("div", "w-main", null, card);
+    const count = report().wrapped_stories.length;
+    el("h2", "", t("내 기록에 숨어 있던", "Hidden in your journal"), main);
+    el("strong", "w-value", t(count + "개의 이야기", count === 1 ? "1 story" : count + " stories"), main);
+    el("p", "", t("기록이 이어지고, 겹치고, 다시 시작된 순간들.", "Patterns in the days you came back."), main);
+    button(card, "w-action w-begin", t("첫 번째 이야기", "First story"), () => move(1));
+  }
+  function discoveries(card, fact) {
+    const { kind, topics, dates } = fact;
+    const names = topics.map((topic) => topic.replace(/^Projects\//, ""));
+    const date = (iso) => t(Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8)) + "일", iso);
+    const days = (n) => number(n) + t("일", " days");
+    const activityNames = {
+      experiment: t("실험", "Experiment"), measurement: t("측정", "Measurement"),
+      feature: t("기능 추가", "Feature"), bugfix: t("버그 수정", "Bug fix"),
+      decision: t("의사 결정", "Decision"), release: t("배포", "Release"), review: t("검토", "Review"),
+    };
+    const themes = {
+      streak: [0, t("올해의 집념", "On a roll"), t("하루도 빠짐없이 기록한 프로젝트는?", "Which project had the longest streak?")],
+      overtake: [3, t("순위 역전", "A new leader"), t("월간 1위가 바뀐 순간은?", "When did the monthly lead change?")],
+      duet: [2, t("올해의 단짝", "In tandem"), t("가장 자주 같은 날 등장한 두 프로젝트는?", "Which projects shared the most days?")],
+      signature: [1, t("기록 습관", "Your signature"), t("어떤 활동이 가장 자주 등장했을까요?", "Which activity appeared on the most days?")],
+      crossroads: [9, t("교차점", "Crossroads"), t("하루에 몇 개의 프로젝트까지 기록했을까요?", "How many projects fit in a single day?")],
+      return: [5, t("다시 만난 프로젝트", "The comeback"), t("가장 긴 공백 뒤에 돌아온 프로젝트는?", "What came back after the longest break?")],
+      debut: [0, t("새로 등장한 이름", "A late arrival"), t("올해 기록에 뒤늦게 합류한 프로젝트는?", "Which project made a late entrance this year?")],
+    };
+    const [color, name, question] = themes[kind];
+    card.classList.add("w-discovery");
+    tone(card, { color });
+    eyebrow(card, name);
+    const main = el("div", "w-main", null, card);
+    el("h2", "", question, main);
+    const reveal = button(main, "w-action w-reveal", t("답 열어보기", "Reveal"), () => {
+      pause();
+      showAnswer?.();
+    });
+    icon(reveal, "arrow");
+    const answer = el("div", "w-answer", null, main);
+    const value = (v) => el("strong", "w-value", v, answer);
+    const note = (v) => el("p", "", v, answer);
+    function project(i, parent = answer) {
+      const line = el("div", "w-name", null, parent);
+      mark(line, identity(topics[i]));
+      el("b", "", names[i], line);
+      return line;
+    }
+    function dots(n, total) {
+      const strip = el("div", "w-days", null, answer);
+      strip.setAttribute("aria-hidden", "true");
+      strip.style.setProperty("--columns", Math.min(24, Math.ceil(total / Math.ceil(total / 24))));
+      for (let i = 0; i < total; i++) el("i", i < n ? "filled" : "", null, strip);
+    }
+    if (kind === "streak") {
+      project(0);
+      value(days(fact.days) + t(" 연속", " straight"));
+      dots(fact.days, fact.days);
+      note(date(dates[0]) + " – " + date(dates[1]));
+    } else if (kind === "overtake") {
+      const m = (n) => label(report().period + "-" + String(n).padStart(2, "0"));
+      value(m(fact.month));
+      const grid = el("div", "w-race", null, answer);
+      for (const text of [t("후보 수", "Candidates"), m(fact.month - 1), m(fact.month)])
+        el("span", "", text, grid);
+      for (const i of [0, 1]) {
+        project(i, grid);
+        for (const counts of [fact.before, fact.after])
+          el("b", counts[i] > counts[1-i] ? "won" : "", number(counts[i]), grid);
+      }
+      note(t("두 프로젝트가 모두 등장한 연속 두 달의 단독 1위를 비교했어요.",
+             "The lead changed between adjacent months with both projects present."));
+    } else if (kind === "duet") {
+      project(0);
+      project(1);
+      value(t(days(fact.days) + " 중 " + days(fact.shared), fact.shared + " of " + days(fact.days)));
+      dots(fact.shared, fact.days);
+      note(t("첫 프로젝트의 기록일 중 두 프로젝트가 함께 등장한 날이에요.",
+             "Days with both projects out of all days with the first."));
+    } else if (kind === "signature") {
+      el("div", "w-name", activityNames[fact.activity], answer);
+      value(t(days(fact.total) + " 중 " + days(fact.days), fact.days + " of " + days(fact.total)));
+      dots(fact.days, fact.total);
+      note(t("활동 유형 7개를 비교했어요. 같은 유형은 하루에 한 번만 셌어요.",
+             "Seven activity types, each counted once per day."));
+    } else if (kind === "crossroads") {
+      value(number(fact.count) + t("개", " projects"));
+      note(date(dates[0]) + (fact.occurrences > 1
+        ? t(" 외 " + days(fact.occurrences - 1) + "도 같은 기록이에요.", " · " + days(fact.occurrences) + " tied.")
+        : ""));
+      const list = el("div", "w-samples", null, answer);
+      topics.forEach((_, i) => project(i, list));
+      if (fact.count > topics.length) el("b", "", "+" + (fact.count - topics.length), list);
+    } else if (kind === "return") {
+      project(0);
+      value(days(fact.gap) + t(" 공백", " away"));
+      note(date(dates[0]) + " → " + date(dates[1]));
+      note(t("두 날짜 사이에 이 프로젝트의 기록이 없었어요.",
+             "No records for this project between those dates."));
+    } else {
+      project(0);
+      value(date(dates[0]));
+      note(t("올해 기록에 처음 등장한 날이에요. 기록일은 " + days(fact.days) + ", 남긴 기록은 " + number(fact.count) + "건이에요.",
+             "First seen in this year’s records. " + number(fact.count) + " entries across " + days(fact.days) + "."));
+    }
+    const evidence = el("details", "w-evidence", null, card);
+    el("summary", "", t("기록 예시 보기", "View sample records"), evidence);
+    for (const id of fact.examples) {
+      const r = report().entries.find((row) => row.source_id === id);
+      if (r) el("code", "", [r.date, r.topic.replace(/^Projects\//, ""), r.title, id].join(" · "), evidence);
+    }
+    el("p", "", t("결산에 포함된 후보 기준입니다. 날짜는 기록을 남긴 날을 뜻합니다.",
+                  "Based on eligible candidates. Dates reflect journal entries."), evidence);
+    evidence.ontoggle = () => {
+      if (evidence.open) {
+        pause();
+        evidence.scrollIntoView({ block: "nearest" });
+      }
+    };
+    evidence.hidden = answer.hidden = true;
+    showAnswer = () => {
+      const focused = document.activeElement === reveal;
+      reveal.hidden = true;
+      answer.hidden = evidence.hidden = false;
+      if (focused) evidence.children[0].focus();
+      showAnswer = null;
+    };
   }
   function overview(card) {
     card.classList.add("w-cover");
@@ -310,6 +454,7 @@ function createWrapped({
   }
   function draw() {
     pause();
+    showAnswer = null;
     releaseVideo();
     elapsed = 0;
     generation++;
@@ -345,7 +490,7 @@ function createWrapped({
   }
   async function activity() {
     pause();
-    play = track = null;
+    showAnswer = play = track = null;
     const id = ++generation;
     publicView = true;
     body.replaceChildren();
@@ -368,25 +513,20 @@ function createWrapped({
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period: data.period, visibility: data.visibility }),
+        body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true }),
       });
       if (!res.ok) throw Error();
       const blob = await res.blob();
       if (id !== generation) return;
-      const video = el("video", "", null, host);
+      const frame = el("iframe", "", null, host);
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.title = t("개인용 Wrapped 영상", "Private Wrapped movie");
       videoUrl = URL.createObjectURL(blob);
-      video.controls = true;
-      video.playsInline = true;
-      video.muted = true;
-      video.src = videoUrl;
+      frame.src = videoUrl;
       info.textContent = t("비공개 · 프로젝트명과 원문 제외", "Private · Counts only");
-      video.onerror = () => {
-        info.textContent = t(
-          "브라우저에서 이 영상을 재생할 수 없습니다.",
-          "This browser cannot play the video.",
-        );
-      };
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) video.play().catch(() => {});
+      const save = el("a", "w-action", t("개인용 HTML 저장", "Save private HTML"), nav);
+      save.href = videoUrl;
+      save.download = "wrapped-private-" + data.period + ".html";
     } catch {
       if (id === generation)
         info.textContent = t(
@@ -420,7 +560,7 @@ function createWrapped({
   }
   async function preview() {
     pause();
-    play = track = null;
+    showAnswer = play = track = null;
     const id = ++generation;
     publicView = true;
     body.replaceChildren();

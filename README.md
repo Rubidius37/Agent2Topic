@@ -348,6 +348,18 @@ Generated drafts live under `Career/private/annual/`. User annotations stay sepa
 
 Open **My recaps → Wrapped** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Playback advances every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. **Video** renders a silent, private activity summary from counts only. **Public preview** is separate and lists only current approvals.
 
+Annual Wrapped looks for up to seven patterns in eligible candidates. These include consecutive days,
+a change of monthly leader, projects recorded together, recurring activity types, the most projects
+on a single day, a return after at least 14 clear days and a project first seen late in the selected year.
+Dates describe journal entries. They cannot establish hours worked, project start dates or personal impact.
+Choose **Reveal** to pause and inspect sample records. When no pattern qualifies, the regular recap plays.
+The viewer recalculates stories when it loads the year and leaves saved drafts unchanged.
+
+The private annual movie can pause for a calendar tap, a prediction on a bar chart or an activity choice.
+Select **쭉 이어 보기** to watch continuously. **Save private HTML** keeps the video and interactions in one
+offline file. Use a JavaScript-enabled browser. The file includes personal statistics and stays independent
+of later privacy changes. Plain MP4 and approved portfolio exports play without prompts.
+
 The interactive cards and portfolio HTML require no extra packages. For PDF and PNG, install `python -m pip install "agent2topic[export]"` and a Korean-capable TrueType font such as Malgun Gothic or NanumGothic. The CLI accepts an embeddable font via `--font`. Video also requires FFmpeg with libx264 on PATH.
 
 1. Confirm a case and assign a credit month. Supply separate public text for the title (50 characters), role (100), result (160) and evidence summary (100). Omit private identifiers, source IDs, paths and links.

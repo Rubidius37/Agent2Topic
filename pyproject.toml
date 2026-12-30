@@ -37,6 +37,7 @@ py-modules = [
     "recap_print",
     "recap_video",
     "recap_activity",
+    "wrapped_stories",
     "portfolio",
     "codex_hooks",
     "collection_content",

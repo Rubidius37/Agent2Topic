@@ -172,6 +172,108 @@
     border-top: 1px solid #ffffff52;
     padding-top: 23px;
   }
+  .w-begin,
+  .w-begin:hover {
+    align-self: flex-start;
+    background: white;
+    color: var(--blue);
+    padding: 14px 20px;
+  }
+  .w-discovery {
+    background: linear-gradient(150deg, var(--paper) 52%, white 145%);
+    justify-content: flex-start;
+  }
+  .w-discovery .w-main {
+    margin: auto 0;
+  }
+  .w-discovery h2 {
+    font-size: clamp(22px, 3.7vw, 31px);
+    line-height: 1.32;
+    text-wrap: balance;
+  }
+  .w-reveal,
+  .w-reveal:hover {
+    margin-top: 24px;
+    background: var(--ink);
+    padding: 14px 20px;
+  }
+  .w-answer {
+    margin-top: 22px;
+    animation: wrapped-enter 0.35s ease-out both;
+  }
+  .w-answer .w-value {
+    font-size: clamp(30px, 7.4vw, 65px);
+  }
+  .w-name {
+    font-size: clamp(16px, 2.6vw, 21px);
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    min-width: 0;
+    color: var(--ink);
+    font-weight: 700;
+    margin: 6px 0;
+    letter-spacing: -0.035em;
+  }
+  .w-name .mark {
+    position: static;
+    width: 1.55em;
+    height: 1.55em;
+  }
+  .w-days {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), 1fr);
+    gap: clamp(3px, 0.55vw, 6px);
+    max-width: 480px;
+    margin: 18px 0;
+  }
+  .w-days i {
+    background: white;
+    aspect-ratio: 1;
+    max-height: 17px;
+    border-radius: 25%;
+  }
+  .w-days .filled {
+    background: var(--ink);
+  }
+  .w-race {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(2, auto);
+    align-items: center;
+    gap: 4px clamp(6px, 1.3vw, 15px);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(14px, 2.3vw, 18px);
+    text-align: center;
+  }
+  .w-race > :nth-child(3n+1) {
+    text-align: left;
+  }
+  .w-race .w-name {
+    font-size: inherit;
+    gap: 6px;
+  }
+  .w-race > b {
+    padding: 6px;
+  }
+  .w-race .won {
+    background: var(--ink);
+    color: white;
+    border-radius: 8px;
+  }
+  .w-samples {
+    margin-top: 15px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .w-samples .w-name {
+    margin: 0;
+    padding: 7px;
+    background: #ffffffaa;
+    border-radius: 10px;
+    font-size: 14px;
+  }
   .w-stats div {
     flex: 1;
     display: grid;
@@ -209,12 +311,15 @@
     font-size: 14px;
     color: var(--muted);
   }
-  .w-film video {
+  .w-film iframe {
     min-height: 0;
-    max-width: 100%;
-    max-height: calc(100% - 34px);
-    border-radius: 14px;
-    aspect-ratio: 4/5;
+    flex: 1;
+    width: 100%;
+    border: 0;
+  }
+  #w-nav a.w-action {
+    text-decoration: none;
+    color: white;
   }
   @media (max-width: 410px) {
     .w-progress {

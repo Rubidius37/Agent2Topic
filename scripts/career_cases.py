@@ -9,6 +9,7 @@ import re
 import sys
 
 import annual_recap
+import wrapped_stories
 import recap_export
 from atomic_io import atomic_write_json, load_json_state
 from collection_content import safe_reply
@@ -540,6 +541,12 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
                     item["document"] = portfolio.document(item, focus)
         if project:
             rows = [r for r in rows if r.get("topic") == project]
+        if viewer and len(period.months) == 12:
+            # Never feed the short CLI page or the three portfolio picks into Wrapped.
+            # Keep stories ephemeral, outside signed drafts and public exports.
+            unavailable = {ref for c in result["portfolio"]["cases"] if c["review_state"] == "needs_review"
+                           for ref in c["sources"]}
+            result["wrapped_stories"] = wrapped_stories.select(label, rows, unavailable=unavailable)
         if not viewer and "annual" in result:
             # Global counts describe the year. Filter private text and case links separately.
             annual_recap.select_details(result["annual"], rows, project, sid, all_rows)

@@ -502,6 +502,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 return recap_activity.counts(report)
             stats = read()
             movie = recap_activity.movie(stats)
+            interactive = payload.get("interactive") is True
+            if interactive:
+                movie = recap_activity.interactive(stats, movie)
             if read() != stats:
                 raise ValueError()
         except ReviewError as exc:
@@ -509,7 +512,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError, OSError):
             return self.send_error_json(ReviewError("Check activity, font and video support.", HTTPStatus.CONFLICT))
         self.send_response(200)
-        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Type", "text/html; charset=utf-8" if interactive else "video/mp4")
         self.send_header("Content-Length", str(len(movie)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

@@ -50,7 +50,8 @@ def inspect(version, wheel, source):
         expected = {p.relative_to("scripts").as_posix() for p in Path("scripts").glob("*.py")}
         expected.update("viewer_ui/" + name for name in
                         ("index.html", "viewer.css", "viewer.js", "recap.css", "recap.js",
-                         "wrapped.css", "wrapped.js", "a2t.svg", "__init__.py"))
+                         "wrapped.css", "wrapped.js", "story_player.css", "story_player.js",
+                         "a2t.svg", "__init__.py"))
         require(packaged_skill in payload and archive.read(packaged_skill) == Path(skill).read_bytes(),
                 "Missing or changed career skill")
         payload.remove(packaged_skill)

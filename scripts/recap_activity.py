@@ -3,15 +3,33 @@
 from functools import lru_cache
 import math
 
-from recap_video import W, H, FPS, _ease, encode_frames
+from recap_video import W, H, FPS, _ease, encode_frames, player
 import recap_print
+from wrapped_stories import ACTIVITIES
+
+SCENE_SECONDS = 4
+
+
+def _numbers(story):
+    """Allow only event codes and numbers across the rendering boundary."""
+    kind = story["kind"]
+    if kind == "overtake":
+        return kind, (story["month"], *story["before"], *story["after"])
+    if kind == "signature":
+        return kind, (ACTIVITIES.index(story["activity"]), story["days"], story["total"])
+    fields = {"streak": ("days",), "duet": ("shared", "days"), "return": ("gap",),
+              "crossroads": ("count", "occurrences"), "debut": ("days", "count")}
+    return kind, tuple(story[key] for key in fields[kind])
 
 
 def counts(data):
-    return dict(period=data["period"], months=list(data["month_counts"].values()),
-                first_month=int(next(iter(data["month_counts"]))[-2:]),
-                days=data["active_days"], highlights=data["highlight_count"],
-                projects=sorted(data["project_counts"].values(), reverse=True))
+    stats = dict(period=data["period"], months=list(data["month_counts"].values()),
+                 first_month=int(next(iter(data["month_counts"]))[-2:]),
+                 days=data["active_days"], highlights=data["highlight_count"],
+                 projects=sorted(data["project_counts"].values(), reverse=True))
+    if data.get("wrapped_stories"):
+        stats["stories"] = [_numbers(s) for s in data["wrapped_stories"]]
+    return stats
 
 
 def movie(stats):
@@ -23,7 +41,73 @@ def movie(stats):
         raise RuntimeError(recap_print.MISSING) from exc
 
 
-def _frames(period, months, first_month, days, highlights, projects):
+def cues(stats):
+    """Hold selected questions after the transition, before the answer appears."""
+    events = []
+    for i, (kind, numbers) in enumerate(stats.get("stories", ()), 1):
+        at = i * SCENE_SECONDS + 0.625
+        if kind == "streak":
+            events.append(dict(at=at, kind=kind, days=numbers[0]))
+        elif kind == "overtake":
+            events.append(dict(at=at, kind=kind, values=numbers))
+        elif kind == "signature":
+            answer = numbers[0]
+            options = sorted({answer, (answer + 2) % len(ACTIVITIES), (answer + 4) % len(ACTIVITIES)})
+            events.append(dict(at=at, kind=kind, values=options, answer=answer))
+    return events
+
+
+def interactive(stats, video):
+    return player(stats["period"], video, cues=cues(stats))
+
+
+def _caption(kind, values):
+    a = values[0]
+    if kind == "streak":
+        return "얼마나 길게 이어졌을까요?", f"{a}일 연속", "한 프로젝트에 매일 기록을 남긴 최장 기간"
+    if kind == "overtake":
+        return "다음 달에도 1위였을까요?", f"{a}월", f"{a-1}월과 {a}월의 두 프로젝트 후보 수"
+    if kind == "duet":
+        return "같은 날 등장한 두 프로젝트", f"{values[1]}일 중 {a}일", "기록일이 적은 쪽을 기준으로 센 날"
+    if kind == "signature":
+        names = ("실험", "측정", "기능 추가", "버그 수정", "의사 결정", "배포", "검토")
+        return "가장 자주 등장한 활동은?", names[a], f"기록일 {values[2]}일 중 {values[1]}일에 등장 · 7개 유형 비교"
+    if kind == "crossroads":
+        return "하루에 만난 프로젝트", f"최대 {a}개", f"이만큼 다양한 프로젝트가 등장한 날은 {values[1]}일"
+    if kind == "return":
+        return "다시 등장하기까지", f"{a}일 공백", "같은 프로젝트의 두 기록 사이에 비어 있던 날"
+    if kind == "debut":
+        return "뒤늦게 등장한 프로젝트", f"{values[1]:,}건", f"올해 처음 기록된 뒤 {a}일에 걸쳐 남긴 기록"
+    raise ValueError("Unknown story.")
+
+
+def _story_art(draw, text, kind, values, reveal, accent, ink):
+    if kind == "overtake":
+        _, a, b, c, d = values
+        for k, (left, right) in enumerate(((a, c), (b, d))):
+            y = 566 + k * 105
+            text(54, y, "AB"[k], 37, ink, True)
+            width = int(610 * (left + (right - left) * reveal) / max(a, b, c, d))
+            draw.rounded_rectangle((125, y+60, 125+max(2, width), y+80), 10, fill=accent)
+            text(125, y, f"{left:,} → {right:,}", 38, ink, True)
+        return
+    amount = total = values[0]
+    if kind in ("duet", "signature"):
+        amount, total = values[-2:]
+    # Each mark represents one day (one project on the crossroads card).
+    # A dense single day may have more projects than can be drawn individually.
+    if total > 366:
+        return
+    columns = 7 if kind == "streak" and total <= 70 else math.ceil(total / math.ceil(total / 24))
+    cell = min(68, 740 // columns)
+    height = min(cell, 54, 248 // math.ceil(total / columns))
+    for k in range(total):
+        x, y = 56 + k % columns * cell, 540 + k // columns * height
+        fill = accent if k < round(amount * reveal) else "white"
+        draw.rounded_rectangle((x, y, x + cell - 4, y + height - 4), 4, fill=fill)
+
+
+def _frames(period, months, first_month, days, highlights, projects, stories=()):
     from PIL import Image, ImageDraw, ImageFont
     font = recap_print._font(None)
     recap_print._checked_font(font, ["개인용 활동 요약"])
@@ -41,22 +125,31 @@ def _frames(period, months, first_month, days, highlights, projects):
     active = [(first_month + i, n) for i, n in enumerate(months) if n]
     total = sum(months)
     candidates = sum(projects)
-    scenes = ["title", "records"]
-    if candidates:
-        scenes.append("share")
-    if highlights:
-        scenes.append("picks")
-    if len(active) > 1:
-        scenes.append("change")
+    scenes = ["title"]
+    if stories:
+        scenes.extend(["story"] * len(stories))
+    else:
+        scenes.append("records")
+        if candidates:
+            scenes.append("share")
+        if highlights:
+            scenes.append("picks")
+        if len(active) > 1:
+            scenes.append("change")
     colors = {"title": ("#315cf4", "white", "#D8E4FF"), "records": ("#e5edff", "#172f58", "#244ddd"),
               "share": ("#fff0da", "#422310", "#a9430d"), "picks": ("#e0f6f1", "#183937", "#007956"),
               "change": ("#152959", "#FFFFFF", "#B2C7FF")}
     previous = None
     for j, scene in enumerate(scenes):
-        for i in range(4 * FPS):
+        palette = scene
+        if scene == "story":
+            kind, values = stories[j-1]
+            question, result, detail = _caption(kind, values)
+            palette = ("records", "share", "change", "picks")[(j - 1) % 4]
+        for i in range(SCENE_SECONDS * FPS):
             t = i / FPS
             v = _ease((t - .2) / 1.28)
-            bg, ink, accent = colors[scene]
+            bg, ink, accent = colors[palette]
             image = Image.new("RGB", (W, H), bg)
             draw = ImageDraw.Draw(image)
             text(54, 58, "Agent2Topic", 32, ink, True)
@@ -68,8 +161,17 @@ def _frames(period, months, first_month, days, highlights, projects):
                     draw.ellipse([x, y, x + 536, y + 318], outline="#91ABFF", width=8)
                 text(54, 354, period, 70 if len(period) == 4 else 46, ink, True)
                 text(48, 507, "Wrapped", 134, ink, True)
-                text(58, 724, f"기록으로 돌아보는 {len(active)}개월", 46, ink, True)
+                subtitle = f"내 기록 속 {len(stories)}개의 이야기" if stories else f"기록으로 돌아보는 {len(active)}개월"
+                text(58, 724, subtitle, 46, ink, True)
                 text(58, 840, "개인용 활동 요약   ·   일지 기록 기준", 28, accent)
+            elif scene == "story":
+                text(54, 186, question, 50, ink, True)
+                reveal = _ease((t - 1.35) / .92)
+                if reveal > 0:
+                    text(48, 314 + int(36 * (1-reveal)), result, 115, accent, True)
+                    _story_art(draw, text, kind, values, reveal, accent, ink)
+                    text(54, 840, detail, 32, ink)
+                    text(54, 914, "결산에 포함된 기록 기준", 26, ink)
             elif scene == "records":
                 text(56, 176, "일지에 남긴 기록", 45, ink, True)
                 text(49, 273, f"{round(v * total):,}건", 120, accent, True)
@@ -117,6 +219,7 @@ def _frames(period, months, first_month, days, highlights, projects):
                 slide.paste(image, (W - offset, 0))
                 image = slide
             draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((56, 1010, 56 + int(750 * (j + t / 4) / len(scenes)), 1016), 3, fill=ink)
+            width = int(750 * (j + t / SCENE_SECONDS) / len(scenes))
+            draw.rounded_rectangle((56, 1010, 56 + width, 1016), 3, fill=ink)
             yield image
         previous = image

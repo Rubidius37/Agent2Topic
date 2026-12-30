@@ -151,11 +151,11 @@ class ExportTests(MonthlyVault):
                 self.assertIn("attachment", resp.headers["Content-Disposition"])
                 return resp.read().decode()
         self.assertFalse(post("preview")["cases"])
-        def activity():
+        def activity(interactive=False):
             url = f"http://127.0.0.1:{server.server_port}/api/recap/activity"
-            body = json.dumps(dict(period="2024", visibility=revision)).encode()
+            body = json.dumps(dict(period="2024", visibility=revision, interactive=interactive)).encode()
             with urlopen(Request(url, body, {"Content-Type": "application/json"}), timeout=6) as resp:
-                self.assertEqual(resp.headers["Content-Type"], "video/mp4")
+                self.assertEqual(resp.headers["Content-Type"], "text/html; charset=utf-8" if interactive else "video/mp4")
                 self.assertEqual(resp.headers["Cache-Control"], "no-store")
                 return resp.read()
         revision = post("preview")["visibility"]
@@ -165,6 +165,10 @@ class ExportTests(MonthlyVault):
             self.assertEqual(set(stats), {"period", "months", "first_month", "days", "highlights", "projects"})
             self.assertEqual(stats["projects"], [1])
             self.clean(json.dumps(stats))
+            player = activity(True).decode()
+            self.assertIn("data:video/mp4;base64,", player)
+            self.assertNotIn("<script", player)
+            self.clean(player)
         self.approve("--include-metric")
         with self.assertRaises(HTTPError):
             activity()
