@@ -1,10 +1,10 @@
 """Durable, per-vault receipts for idempotent appends.
 
 Reserve before competing for the vault lock. Only a vault lock owner may
-advance a job. No SQLite transaction spans a Markdown write or classifier run.
+advance a job. Policy changes serialize with reservation and Markdown writes.
 """
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -23,6 +23,9 @@ def validate_task_id(task_id):
 @contextmanager
 def _database(vault_dir, *, write=False):
     path = Path(vault_dir).absolute() / "scripts" / ".runtime" / "recordings" / "queue.sqlite3"
+    marker = path.with_name(".protected")
+    if marker.exists() and (not path.is_file() or not path.stat().st_size):
+        raise RuntimeError("Protected recording store unavailable.")
     if not write and not path.is_file():
         yield None
         return
@@ -38,6 +41,10 @@ def _database(vault_dir, *, write=False):
         uri = path.as_uri() + ("?mode=rwc" if write else "?mode=ro")
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db, db:
             db.row_factory = sqlite3.Row
+            if marker.exists() and not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_policy'"
+            ).fetchone():
+                raise RuntimeError("Protected recording store unavailable.")
             if write:
                 db.execute("PRAGMA secure_delete=ON")
                 db.execute("""
@@ -49,8 +56,32 @@ def _database(vault_dir, *, write=False):
                 """)
                 db.execute("CREATE INDEX IF NOT EXISTS unfinished ON recordings(touched) WHERE stage != 'done'")
             yield db
+            if write and not marker.exists() and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_policy'"
+            ).fetchone():
+                marker.touch(mode=0o600)
     except sqlite3.Error as exc:
         raise RuntimeError(f"Cannot access recording queue: {exc}") from exc
+
+
+@contextmanager
+def transaction(vault_dir):
+    with _database(vault_dir, write=True) as db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def cancel(db, task_id):
+    """Discard pending payloads and retire saved receipts without deleting sources."""
+    row = db.execute("SELECT stage,source_id FROM recordings WHERE task=?", (task_id,)).fetchone()
+    if row and row["stage"] in ("pending", "held"):
+        # A crash can occur after replacing Markdown but before marking the job saved.
+        # Retain just the random marker, never the task, session or pending payload.
+        db.execute("INSERT OR IGNORE INTO collection_suspended VALUES (?)", (row["source_id"],))
+        db.execute("DELETE FROM recordings WHERE task=?", (task_id,))
+        db.execute("DELETE FROM collection_origins WHERE source_id=?", (row["source_id"],))
+    elif row and row["stage"] == "saved":
+        db.execute("UPDATE recordings SET stage='blocked', data='{}' WHERE task=?", (task_id,))
 
 
 def task_status(vault_dir, task_id):
@@ -61,12 +92,24 @@ def task_status(vault_dir, task_id):
         return row["stage"] if row else None
 
 
-def reserve(vault_dir, task_id, request, today):
+def reserve(vault_dir, task_id, request, today, *, db=None, origin=None):
     """Freeze implicit dates on first submission, even if a later retry crosses midnight."""
     validate_task_id(task_id)
     digest = sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     frozen = dict(request, date_str=request.get("date_str") or today)
-    with _database(vault_dir, write=True) as db:
+    with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
+        from collection_policy import Denied, current, read, remember
+
+        config = read(db)
+        if config:
+            if not origin or not origin.topics:
+                raise Denied()
+            if request.get("raw_category_path"):
+                bound, _ = current(db, request["raw_category_path"])
+                if (origin.projects != bound.projects or origin.turn != bound.turn
+                        or origin.session != bound.session or origin.topics[0] != bound.topics[0]):
+                    raise Denied()
+            origin.check(config)
         inserted = db.execute("""
             INSERT INTO recordings VALUES (?, ?, ?, 'pending', ?, ?, ?)
             ON CONFLICT(task) DO NOTHING
@@ -77,6 +120,8 @@ def reserve(vault_dir, task_id, request, today):
         row = db.execute("SELECT digest, source_id, stage FROM recordings WHERE task=?", (task_id,)).fetchone()
         if row["digest"] != digest:
             raise ValueError("This task ID already has different content or options. Check its record first.")
+        if inserted.rowcount:
+            remember(db, row["source_id"], origin)
         return row["source_id"], inserted.rowcount == 1, row["stage"]
 
 
@@ -88,13 +133,13 @@ def check_replacement(vault_dir, previous, task_id=None, *, db=None):
                 check_replacement(vault_dir, previous, task_id, db=reader)
         return
     if db.execute("""
-        SELECT 1 FROM recordings WHERE stage != 'done' AND replaces=? AND task IS NOT ?
+        SELECT 1 FROM recordings WHERE stage IN ('pending','saved') AND replaces=? AND task IS NOT ?
     """, (previous, task_id)).fetchone():
         raise ValueError("A replacement is already queued for this source. Run recover first.")
 
 
-def load_job(vault_dir, task_id):
-    with _database(vault_dir, write=True) as db:
+def load_job(vault_dir, task_id, *, db=None):
+    with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
         row = db.execute("SELECT * FROM recordings WHERE task=?", (task_id,)).fetchone()
         if row is None:
             raise ValueError("Unknown recording task.")
@@ -106,24 +151,28 @@ def load_job(vault_dir, task_id):
 
 def reject_invalid(vault_dir, task_id):
     """A rejected pre-write validation must leave the ID available for correction."""
-    with _database(vault_dir, write=True) as db:
+    with transaction(vault_dir) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='collection_origins'").fetchone():
+            db.execute("""DELETE FROM collection_origins WHERE source_id IN
+                          (SELECT source_id FROM recordings WHERE task=? AND stage='pending')""", (task_id,))
         db.execute("DELETE FROM recordings WHERE task=? AND stage='pending'", (task_id,))
 
 
-def mark_saved(vault_dir, task_id, result):
+def mark_saved(vault_dir, task_id, result, *, db=None):
     # Replace the queued body with a small receipt as soon as Markdown is durable.
-    with _database(vault_dir, write=True) as db:
-        db.execute("UPDATE recordings SET stage='saved', data=? WHERE task=?",
-                   (json.dumps(result), task_id))
+    receipt = {k: result[k] for k in ("source_id", "log_path", "category_path") if k in result}
+    with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
+        db.execute("UPDATE recordings SET stage='saved', data=? WHERE task=? AND stage!='blocked'",
+                   (json.dumps(receipt), task_id))
 
 
 def mark_done(vault_dir, task_id):
     with _database(vault_dir, write=True) as db:
-        db.execute("UPDATE recordings SET stage='done' WHERE task=?", (task_id,))
+        db.execute("UPDATE recordings SET stage='done' WHERE task=? AND stage='saved'", (task_id,))
 
 
 def pending(vault_dir, limit=0, task_id=None):
-    where = "stage != 'done'"
+    where = "stage IN ('pending','saved')"
     params = ()
     if task_id is not None:
         where += " AND task=?"

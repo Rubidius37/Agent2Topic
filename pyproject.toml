@@ -28,6 +28,8 @@ py-modules = [
     "agent_cli",
     "atomic_io",
     "codex_hooks",
+    "collection_content",
+    "collection_policy",
     "document_utils",
     "hierarchical_classifier",
     "process_lock",

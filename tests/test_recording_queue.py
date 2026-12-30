@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from test_agent_cli import RULES, agent_cli, inprocess_classifier
+import collection_policy
 
 
 class RecordingQueueTests(unittest.TestCase):
@@ -18,6 +19,11 @@ class RecordingQueueTests(unittest.TestCase):
     body = "Set the retry timeout to 300 ms."
 
     def setUp(self):
+        env = patch.dict(os.environ, {k: "" for k in os.environ if k.startswith(
+            ("CODEX_", "PAGENT_", "AGENT2TOPIC_", "CLAUDE_CODE_", "OPENCODE_")
+        )})
+        env.start()
+        self.addCleanup(env.stop)
         vault = tempfile.TemporaryDirectory()
         self.addCleanup(vault.cleanup)
         self.root = Path(vault.name)
@@ -218,8 +224,10 @@ class RecordingQueueTests(unittest.TestCase):
         self.assertEqual(self.cli("context", "--topic", self.topic)["total_entries"], 2)
 
     def hook(self, event_name, turn="one", **kwargs):
+        if event_name == "UserPromptSubmit" and turn == "one":
+            collection_policy.configure(self.root, "allow", project=os.getcwd(), path="Projects")
         event = dict(hook_event_name=event_name, session_id="session-1", turn_id=turn,
-                     prompt="수정해줘", last_assistant_message="수정했습니다.")
+                     cwd=os.getcwd(), prompt="수정해줘", last_assistant_message="수정했습니다.")
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(io.StringIO()), patch(
             "sys.stdin", io.StringIO(json.dumps(dict(event, **kwargs), ensure_ascii=False))

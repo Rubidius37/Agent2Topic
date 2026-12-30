@@ -27,9 +27,10 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
    - Continue with `--offset` only if `next_offset` advances and more evidence is needed. Omit `--around` when resuming a source. Track the overall reading budget across calls. Character limits are per response.
 
 3. **Record Work After Completing a Task**:
+   - In a protected workspace, check `a2t policy check --path "Projects/Alpha/Testing" --json` for the intended topic before drafting. Only proceed when allowed. Use the same working directory, an existing rule, relative files and UTF-8 `--stdin` for a short work result. Omit session identifiers, transcript text and personal information. Stop on `skipped`. Never change collection settings to make a write succeed.
    - For a configured Codex hook, use the current turn's automatic task ID or the explicit `--task-id` supplied in a reminder. When a write is queued, use `recover --task-id KEY` to finish it. Keep the same key on retries. Skip recording when the user opts out. Never use a reminder to resume unrelated work.
    - Recording does not require a prior search. Use `append` with `--kind` (`decision`, `bugfix`, `experiment`, `refactor`, `note`), `--files`, and `--git` (or `--commit <SHA>`). Only use `--state` and `--supersedes <ID>` when explicitly supported by the evidence.
-   - Each `append` creates an independent `###### <title>` work event (`Entry`) with its own permanent `Source ID` and metadata while sharing parent `#`–`#####` topic headings in today's log:
+   - Each saved `append` creates an independent `###### <title>` work event (`Entry`) with its own permanent `Source ID` and metadata while sharing parent `#`–`#####` topic headings in today's log. The following standalone example assumes protection has not been enabled.
      ```bash
      a2t append \
        --path "Projects/Sample Project/Testing/Functional Test" \

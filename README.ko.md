@@ -217,6 +217,44 @@ a2t recover --task-id test-42 --json
 
 #### Codex 기록 누락 검사 설정
 
+- 작업 공간별로 수집 보호를 설정함.
+  - 업무 프로젝트 폴더에서 다음 명령을 실행함.
+  - 별도 작업 공간을 쓰면 각 명령의 하위 명령 앞에 같은 `--vault-dir`을 지정함.
+  - 기록할 주제는 분류 규칙에 미리 등록함.
+
+```powershell
+a2t policy status --json
+a2t policy allow --project . --path "Projects/Sample Project"
+a2t policy block-topic --path "Projects/Sample Project/Planning"
+# 아래 훅을 연결한 뒤 새 업무 요청에서 확인함
+a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
+```
+
+- 보호 설정이나 첫 요청 훅 실행 전에는 기존 수동 입력 방식을 유지함.
+  - 훅을 먼저 연결하면 자동 기록 허용 목록이 비어 있는 상태로 시작함.
+  - 허용된 프로젝트와 주제에 해당하며 Codex 훅의 세션과 실행 폴더가 일치하는 턴만 자동 기록함.
+  - 연결을 확인할 수 없는 에이전트는 기록을 건너뜀.
+  - 사람의 수동 기록에도 일시 정지와 차단을 적용함.
+- `policy check`의 `allowed`가 참일 때만 짧은 업무 결과를 작성함.
+  - 본문은 UTF-8 표준 입력인 `--stdin`으로 전달하고 관련 파일은 상대 경로로 지정함.
+  - 보호 모드에서는 날짜 형식의 일지 파일과 기존 주제를 사용함.
+  - 세션 직접 지정, 본문의 분류 지시문과 `--create-rule`은 거부함.
+  - 분류 규칙 관리는 수동으로 진행함.
+  - `status=skipped`는 종료 코드가 0이어도 저장하지 않은 상태이므로 재시도하지 않음.
+- `policy skip-turn`은 현재 턴을 제외하고 `policy block-session`은 현재 세션을 차단함.
+  - `policy block-project --project .`과 `policy block-topic --path PATH`는 하위 폴더와 하위 주제까지 차단함.
+  - 전체 정지는 `policy pause`를 사용함.
+  - `unblock-*`과 `policy resume`으로 이후 요청의 차단을 해제함.
+  - 차단은 허용보다 우선하며 해당 대기 본문을 폐기하고 재시도를 중지함.
+  - 기존 일지와 이전에 색인된 기록은 유지함.
+- 이전 버전의 대기 작업은 보호 기능을 켜기 전에 `recover`로 먼저 처리함.
+  - 출처를 확인할 수 없는 미저장 요청은 활성화 시 보류하고 `policy status`의 `held`에 건수를 표시함.
+  - 일시 정지 또는 차단을 적용하면 출처 미확인 대기 본문도 폐기함.
+  - `scripts/.runtime/recordings/`에는 보호 설정과 세션 참조 및 원문 ID의 연결이 있으므로 폴더 전체를 보존함.
+- 자동 판정에는 오탐과 누락 가능성이 있으므로 개인정보, 자격 증명과 대화 전문을 제출하지 않음.
+  - 보호 범위는 A2T의 수집에 한정됨.
+  - 호스트의 대화 기록과 셸 명령 이력, 파일 직접 접근은 통제하지 않음.
+
 - [설정 예시](examples/codex/hooks.json)의 이벤트 처리기를 기존 Codex `hooks.json`에 추가함.
   - `WORKSPACE_PATH`를 초기화된 작업 공간의 절대 경로로 바꾸고 신뢰할 수 있는 실행 파일의 절대 경로를 지정함.
   - 기록할 때도 동일한 작업 공간을 사용함.
@@ -255,6 +293,7 @@ a2t view
 | `a2t status [--compact] [--json]` | 경량 모드는 집계만 반환함. 전체 JSON에는 검토 필요 항목이 포함됨 |
 | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | 미완료 기록 조회와 복구 |
 | `a2t codex-hook` | 표준 입력에서 Codex 이벤트를 읽어 JSON 응답을 반환함 |
+| `a2t policy check --path "Projects/Alpha" --json` | 업무 요약 작성 전 현재 턴의 자동 기록 허용 여부를 확인함 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |

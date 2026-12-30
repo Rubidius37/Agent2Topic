@@ -7,6 +7,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+from contextlib import contextmanager, nullcontext
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1647,6 +1648,20 @@ def count_daily_markdown_files(daily_logs_dir):
     return count
 
 
+@contextmanager
+def _publication(vault_dir, suspended, entries):
+    """Serialize publication with cancellation without locking during classification."""
+    from collection_policy import suspended_sources
+    from recording_queue import _database
+
+    with _database(vault_dir) as db:
+        if db is not None:
+            db.execute("BEGIN")
+        if (suspended_sources(db) - suspended).intersection(entries):
+            raise RuntimeError("Recording policy changed during classification.")
+        yield
+
+
 def _main_unlocked(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1700,6 +1715,18 @@ def _main_unlocked(argv=None):
     except StateFileError as exc:
         print(f"Error: {exc}")
         print("Existing Subject, Topic_Reviews, and metadata were left unchanged.")
+        return 2
+    from collection_policy import suspended_sources
+    from recording_queue import _database
+
+    try:
+        with _database(vault_dir) as db:
+            suspended = suspended_sources(db)
+    except (OSError, RuntimeError):
+        print("Collection policy unavailable. Classification stopped.")
+        return 2
+    if suspended and args.rebuild_source_ids:
+        print("Cannot replace source IDs while recordings are suspended.")
         return 2
     new_indexes = build_id_indexes(previous_metadata)
     legacy_indexes = new_indexes if legacy_metadata is previous_metadata else build_id_indexes(legacy_metadata)
@@ -1847,7 +1874,21 @@ def _main_unlocked(argv=None):
                 )
                 fingerprint = source_unit_fingerprint(unit)
                 classification = None
-                if reuse and previous_entry:
+                if source_id in suspended:
+                    # Preserve an unchanged, already indexed result. Never classify
+                    # a new or changed version of a suspended source.
+                    if not previous_entry or previous_entry.get("source_fingerprint") != fingerprint:
+                        continue
+                    basis = {tuple(m["path"]): m["basis"] for m in previous_entry["matched_categories"]}
+                    if not basis or not all(p in tree.nodes for p in basis):
+                        continue
+                    classification = dict(
+                        paths=list(basis), primary_path=previous_entry["primary_category"],
+                        basis_by_path=basis, needs_review=previous_entry["needs_review"],
+                        issues=previous_entry["review_reasons"],
+                        content=replace_active_source_id_comments(unit.content, "").strip(),
+                    )
+                elif reuse and previous_entry:
                     classification = reuse_classification(
                         unit, previous_entry, fingerprint, source_rel_path, tree
                     )
@@ -1979,36 +2020,41 @@ def _main_unlocked(argv=None):
                     entry_record["manual_heading_path"] = manual_heading_path
                 entries[source_id] = entry_record
 
-    stats["generated_files"] = len(desired_subjects)
-    if not args.dry_run:
-        for rel_path, content in desired_subjects.items():
-            full_path = os.path.join(vault_dir, rel_path)
-            write_generated_text(full_path, content)
-        deleted = cleanup_generated_root(
-            vault_dir, args.output_dir, set(desired_subjects), AUTO_GENERATED_SUBJECT
-        )
-    else:
-        deleted = 0
+    try:
+        with (_publication(vault_dir, suspended, entries) if not args.dry_run else nullcontext()):
+            stats["generated_files"] = len(desired_subjects)
+            if not args.dry_run:
+                for rel_path, content in desired_subjects.items():
+                    full_path = os.path.join(vault_dir, rel_path)
+                    write_generated_text(full_path, content)
+                deleted = cleanup_generated_root(
+                    vault_dir, args.output_dir, set(desired_subjects), AUTO_GENERATED_SUBJECT
+                )
+            else:
+                deleted = 0
 
-    review_paths = []
-    if not args.no_reviews:
-        review_paths = write_reviews(
-            vault_dir, args.review_dir, generated_records, dry_run=args.dry_run
-        )
+            review_paths = []
+            if not args.no_reviews:
+                review_paths = write_reviews(
+                    vault_dir, args.review_dir, generated_records, dry_run=args.dry_run
+                )
 
-    metadata_payload = {
-        "schema_version": METADATA_SCHEMA_VERSION,
-        "rules_digest": rules_digest,
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "output_dir": args.output_dir,
-        "review_dir": args.review_dir,
-        "entries": entries,
-        "review_paths": review_paths,
-        "stats": stats,
-    }
-    if not args.dry_run:
-        atomic_write_json(metadata_path, metadata_payload)
-        write_report(report_path, stats, issues, dry_run=False)
+            metadata_payload = {
+                "schema_version": METADATA_SCHEMA_VERSION,
+                "rules_digest": rules_digest,
+                "generated_at": datetime.now().isoformat(timespec="seconds"),
+                "output_dir": args.output_dir,
+                "review_dir": args.review_dir,
+                "entries": entries,
+                "review_paths": review_paths,
+                "stats": stats,
+            }
+            if not args.dry_run:
+                atomic_write_json(metadata_path, metadata_payload)
+                write_report(report_path, stats, issues, dry_run=False)
+    except RuntimeError:
+        print("Collection policy changed or unavailable. Retry classification.")
+        return 2
 
     print(f"Source files: {stats['source_files']}")
     if args.incremental:

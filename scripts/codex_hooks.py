@@ -1,14 +1,18 @@
 """Opt-in local Codex hooks. Persist only opaque keys, lifecycle and expiry."""
 
-from hashlib import sha256
+import json
 import os
 import re
 import time
 
-from recording_queue import _database, task_status
+import collection_policy as policy
+from collection_content import safe_reply, work_prompt
+from recording_queue import _database, transaction
 
 
 _SKIP = re.compile(
+    r"\b(?:no need to|do not want (?:this|it)|don['’]t want (?:this|it))\s+(?:be\s+)?"
+    r"(?:record|log|sav)(?:e|ed|ged)?\b|"
     r"\bread[- ]?only\b|\b(?:plan|review|analysis|explanation) only\b|"
     r"\b(?:no|without|skip|do not|don['’]t|never|stop)\s+(?:use\s+|any\s+|keep a\s+|work\s+)?"
     r"(?:a2t|agent2topic|logs?|logging|record(?:s|ing)?|edit(?:s|ing)?|save|append|"
@@ -17,6 +21,12 @@ _SKIP = re.compile(
     r"(?:기록|일지|로그|a2t|저장|수정|변경|작성).{0,16}?"
     r"(?:생략|금지|없이|하지\s*마|하지\s*말|하지\s*않|지\s*마|지\s*말|안\s*해|쓰지)|"
     r"^(?:thanks?|ok|status|고마워|감사|ㅇㅋ|진행\s*상황)[!?. ]*$",
+    re.I,
+)
+_STOP_OPTOUT = re.compile(
+    r"\b(?:skip|do not|don['’]t|never|stop|no)\s+(?:a2t\s+)?"
+    r"(?:logs?|logging|record(?:s|ing)?|append)\b|"
+    r"(?:기록|일지|로그|a2t).{0,12}?(?:생략|금지|하지\s*마|하지\s*말|하지\s*않|쓰지)",
     re.I,
 )
 _NO_RESULT = re.compile(
@@ -37,35 +47,17 @@ _COMPLETED = re.compile(
 )
 _REMINDER = (
     "If this turn completed material work and recording is allowed and still missing, "
-    "follow the existing local Agent2Topic recording instructions once. Use append "
+    "follow the local Agent2Topic instructions once. Run policy check --path <topic> "
+    "before preparing a summary. If allowed, use append --stdin "
     "with --task-id {}. Do not search history or repeat work. If already submitted, "
     "read-only, opted out, or unsure, finish without recording."
 )
 
 
-def _key(value):
-    return sha256(value.encode("utf-8")).hexdigest()[:32]
-
-
 def _active_turn(vault_dir):
     """Resolve the CLI process to a live turn without creating hook state."""
-    sessions = [os.environ.get(name) for name in ("CODEX_THREAD_ID", "CODEX_SESSION_ID")]
-    if not any(sessions):
-        return None
     with _database(vault_dir) as db:
-        if db is None or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_turns'"
-        ).fetchone():
-            return None
-        for session in sessions:
-            if session:
-                row = db.execute("""
-                    SELECT turn, receipt FROM codex_turns WHERE session=? AND expires>?
-                    AND state IN ('active', 'reminded')
-                """, (_key(session), time.time())).fetchone()
-                if row:
-                    return row
-    return None
+        return policy.bound_turn(db, policy.read(db), policy.roots(os.getcwd()))
 
 
 def active_task_id(vault_dir):
@@ -89,55 +81,90 @@ def handle_event(vault_dir, event, recover=None):
     name = event.get("hook_event_name")
     sid, tid = event.get("session_id"), event.get("turn_id")
     if (name not in ("UserPromptSubmit", "Stop", "Interrupt")
-            or event.get("agent_id") or event.get("agent_type")
-            or not all(isinstance(s, str) and s.strip() for s in (sid, tid))):
+            or event.get("agent_id") or event.get("agent_type")):
         return {}
-
-    session = _key(sid)
-    turn = "codex-" + _key(session + ":" + tid)
+    session = policy.key(sid) if isinstance(sid, str) and sid.strip() else None
+    turn = ("codex-" + policy.key(session + ":" + tid)
+            if session and isinstance(tid, str) and tid.strip() else None)
+    projects = policy.roots(event.get("cwd"))
+    project = json.dumps(projects)
     now = int(time.time())
     plan = event.get("permission_mode") == "plan"
-    with _database(vault_dir, write=True) as db:
+    # Serialize the match and transition so duplicate Stops cannot both continue.
+    with transaction(vault_dir) as db:
+        config = policy.read(db)
+        if config is None:
+            if name != "UserPromptSubmit":
+                return {}
+            config = policy.enable(db)
         db.execute("""
             CREATE TABLE IF NOT EXISTS codex_turns (
                 turn TEXT PRIMARY KEY, session TEXT NOT NULL, task TEXT NOT NULL,
-                receipt TEXT NOT NULL, state TEXT NOT NULL, expires INTEGER NOT NULL
+                receipt TEXT NOT NULL, state TEXT NOT NULL, expires INTEGER NOT NULL,
+                project TEXT
             )
         """)
-        # Serialize the match and transition so duplicate Stops cannot both continue.
-        db.execute("BEGIN IMMEDIATE")
+        if not any(r["name"] == "project" for r in db.execute("PRAGMA table_info(codex_turns)")):
+            # Legacy turns lack a trusted project. Never carry them into protected mode.
+            db.execute("ALTER TABLE codex_turns ADD COLUMN project TEXT")
+            db.execute("DELETE FROM codex_turns")
+        if not session:
+            if name == "UserPromptSubmit":
+                policy.revoke_current(db)
+            return {}
+        if not turn or not policy.permits(config, session, projects):
+            db.execute("UPDATE codex_turns SET state='closed' WHERE session=? AND state!='closed'", (session,))
+            return {}
         db.execute("DELETE FROM codex_turns WHERE expires<=?", (now,))
         row = db.execute("SELECT * FROM codex_turns WHERE turn=?", (turn,)).fetchone()
         if name == "UserPromptSubmit":
             prompt = event.get("prompt")
-            skip = plan or not isinstance(prompt, str) or not prompt.strip() or _SKIP.search(prompt)
+            skip = (plan or not work_prompt(prompt) or _SKIP.search(prompt)
+                    or policy.blocked_message(vault_dir, config, prompt))
             # A Stop continuation can be delivered as a new user prompt. Only
             # transfer the key from a live reminder for this same session.
             prior = db.execute("""
-                SELECT * FROM codex_turns WHERE session=? AND state='reminded'
-            """, (session,)).fetchone()
+                SELECT * FROM codex_turns WHERE session=? AND state='reminded' AND project=?
+            """, (session, project)).fetchone()
             resumed = prior and not plan and prompt == _REMINDER.format(prior["task"])
             if row:
-                if skip and not resumed:
-                    db.execute("UPDATE codex_turns SET state='closed' WHERE turn=?", (turn,))
+                if row["state"] != "closed" and (row["project"] != project or (skip and not resumed)):
+                    policy.revoke_turn(db, row)
                 return {}
             db.execute("UPDATE codex_turns SET state='closed' WHERE session=? AND state!='closed'",
                        (session,))
+            if skip and not resumed:
+                return {}
             values = ((prior["task"], prior["receipt"], "reminded", prior["expires"]) if resumed
-                      else (turn, turn, "closed" if skip else "active", now + 86400))
-            db.execute("INSERT INTO codex_turns VALUES (?, ?, ?, ?, ?, ?)", (turn, session, *values))
+                      else (turn, turn, "active", now + 86400))
+            db.execute("INSERT INTO codex_turns VALUES (?, ?, ?, ?, ?, ?, ?)", (turn, session, *values, project))
             return {}
 
         if not row or row["state"] == "closed":
             return {}
-        if row["state"] == "reminded" and name == "Stop" and not event.get("stop_hook_active"):
+        reply = event.get("last_assistant_message")
+        if isinstance(reply, str) and (_STOP_OPTOUT.search(reply)
+                                       or policy.blocked_message(vault_dir, config, reply)):
+            policy.revoke_turn(db, row)
+            return {}
+        skip = (plan or name == "Interrupt" or row["project"] != project
+                or (reply is not None and not safe_reply(reply)))
+        if not skip and row["state"] == "reminded" and not event.get("stop_hook_active"):
             return {}
         db.execute("UPDATE codex_turns SET state='closed' WHERE turn=?", (turn,))
-        if plan or name == "Interrupt":
+        if skip:
             return {}
         receipt = row["receipt"]
-        status = task_status(vault_dir, receipt)
-        reply = event.get("last_assistant_message")
+        job = db.execute("SELECT stage, source_id FROM recordings WHERE task=?", (receipt,)).fetchone()
+        status = job["stage"] if job else None
+        if status in ("pending", "saved"):
+            try:
+                origin = policy.recorded(db, job["source_id"])
+                origin.check(config)
+            except policy.Denied:
+                return {}
+            if origin.session != session or origin.turn != row["task"] or origin.projects != projects:
+                return {}
         if (status is None and not event.get("stop_hook_active")
                 and isinstance(reply, str) and _COMPLETED.search(_NO_RESULT.sub("", reply))):
             db.execute("UPDATE codex_turns SET state='reminded', expires=? WHERE turn=?",

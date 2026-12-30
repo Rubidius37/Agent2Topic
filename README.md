@@ -191,6 +191,22 @@ a2t recover --task-id test-42 --json
 
 #### Optional Codex recording check
 
+Enable protection per workspace. Run the following from the project directory, using the same `--vault-dir` before every subcommand for a shared workspace. Create the topic in the rules first.
+
+```bash
+a2t policy status --json
+a2t policy allow --project . --path "Projects/Sample Project"
+a2t policy block-topic --path "Projects/Sample Project/Planning"
+# During a new work turn with the hooks below
+a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
+```
+
+- Standalone workspaces keep the original manual CLI until a policy is set or the first prompt hook runs. The hook starts with an empty allow list. In protected mode, automatic recording requires an allowed project and topic, a matching live Codex turn and the same resolved working directory as the hook. Other agents without a trusted binding are skipped. Human entries respect pauses and blocks.
+- Check for `"allowed": true` before drafting. Send only a short work result through UTF-8 `--stdin` with relative file names. Protected entries use existing topics and dated Markdown logs. Session overrides, embedded classification directives and `--create-rule` are refused. Use the manual CLI to manage rules. A skipped write returns `status=skipped` with exit code zero. Do not retry it.
+- Use `policy skip-turn`, `policy block-session`, `policy block-project --project .`, `policy block-topic --path PATH` or `policy pause`. Project and topic blocks cover descendants. Use the matching `unblock-*` action or `policy resume` for future turns. Blocks override allows, discard matching queued bodies and stop retries. Existing Markdown and previously indexed history are retained.
+- Before upgrading, finish old jobs with `recover`. Unknown pending jobs from older releases are held on activation (`policy status` shows `held`). A pause or block discards those unverified bodies. Protect the entire local `scripts/.runtime/recordings/` directory. It holds the policy and opaque source associations. Removing it loses the policy.
+- The local filters can miss sensitive data or skip genuine work. Never submit personal information, secrets or transcripts. The policy only governs A2T. It cannot control the host agent's transcript, shell history or direct file access.
+
 Merge the event handlers in [hooks.json](https://github.com/Rubidius37/Agent2Topic/blob/main/examples/codex/hooks.json) into your Codex `hooks.json`. Replace `WORKSPACE_PATH` with the absolute path of an initialized workspace and use a trusted, absolute executable path. Use the same workspace for every append. Review the new commands in [Codex Hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) before use.
 
 - `UserPromptSubmit` associates one task with the turn. An append from that session inherits the key through `CODEX_THREAD_ID` or `CODEX_SESSION_ID`. Use explicit keys for multiple independent events. `Interrupt` closes the association.
@@ -223,6 +239,7 @@ Opens `http://127.0.0.1:8000` with folder tree navigation, real-time filtering, 
 | `status` | `a2t status [--compact] [--json]` | Show indexed counts and pending recordings. Full JSON includes records needing review. |
 | `recover` | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | Inspect or retry incomplete keyed recordings. |
 | `codex-hook` | `a2t codex-hook` | Read a Codex event on stdin and return JSON. |
+| `policy` | `a2t policy check --path "Projects/Alpha" --json` | Check automatic recording eligibility before drafting a summary. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |

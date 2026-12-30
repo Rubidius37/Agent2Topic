@@ -11,6 +11,7 @@ import sys
 import urllib.error
 import urllib.request
 
+import collection_policy as policy
 import recording_queue
 from atomic_io import StateFileError, atomic_write_text, filesystem_path
 from document_utils import (
@@ -20,6 +21,7 @@ from hierarchical_classifier import (
     ANY_UNIT_HEADING_RE,
     CATEGORY_LEVELS,
     HEADING_RE,
+    SourceUnit,
     classify_unit,
     is_meaningless_content,
     iter_active_source_id_matches,
@@ -41,7 +43,6 @@ from process_lock import (
     LOCK_BUSY_EXIT_CODE,
     ProcessLockUnavailable,
     VaultProcessLock,
-    command_text,
     print_lock_error,
 )
 from review_ops import (
@@ -385,6 +386,80 @@ def _log_target(vault_dir, log_file, date_str):
     return target_path
 
 
+def _read_body():
+    """Keep piped Korean Markdown intact on Windows consoles."""
+    if hasattr(sys.stdin, "buffer") and not sys.stdin.isatty():
+        return sys.stdin.buffer.read().decode("utf-8-sig")
+    return sys.stdin.read()
+
+
+def _entry_body(body, files, kind, commit, agent, session, state, supersedes):
+    normalized_files = parse_file_list(files)
+    normalized_kind = str(kind or "").strip().lower() or None
+    normalized_commit = str(commit or "").strip() or None
+    normalized_agent = str(agent or "").strip() or None
+    normalized_session = str(session or "").strip() or None
+
+    meta_lines = []
+    if normalized_kind:
+        meta_lines.append(f"**Kind**: {normalized_kind}")
+    if normalized_files:
+        formatted_files = ", ".join(f"`{f}`" for f in normalized_files)
+        meta_lines.append(f"**Files**: {formatted_files}")
+    if normalized_commit:
+        meta_lines.append(f"**Commit**: `{normalized_commit}`")
+    if normalized_agent:
+        meta_lines.append(f"**Agent**: `{normalized_agent}`")
+    if normalized_session:
+        meta_lines.append(f"**Session**: `{normalized_session}`")
+    if state:
+        meta_lines.append(f"**State**: {state}")
+    if supersedes:
+        meta_lines.append(f"**Supersedes**: `{supersedes}`")
+    if any(len(line.splitlines()) != 1 for line in meta_lines):
+        raise ValueError("Entry metadata must use single-line values.")
+    if meta_lines:
+        body = "\n".join(meta_lines) + "\n\n" + body
+    return (body, meta_lines, normalized_files, normalized_kind, normalized_commit,
+            normalized_agent, normalized_session)
+
+
+def _screen_topics(origin, config, rules_path, request, task_id):
+    """Use the same heading, metadata and body that the classifier will see."""
+    if origin is None:
+        if config is not None:
+            raise policy.Denied()
+        return
+    origin.check(config)
+    policy.inspect_fields(origin, request, task_id)
+    try:
+        tree = parse_rules_from_markdown(rules_path)
+    except (OSError, ValueError):
+        raise policy.Denied() from None
+    if tree.errors:
+        raise policy.Denied()
+    resolved = tree.resolve_manual_path(split_category_path(request["raw_category_path"]))
+    if not resolved:
+        raise policy.Denied()
+    title = (request["title"] or "").strip() or resolved[-1]
+    body, *_ = _entry_body(
+        sanitize_agent_body_headings((request["content"] or "").strip()),
+        *(request[k] for k in ("files", "kind", "commit", "agent", "session", "state", "supersedes"))
+    )
+    unit = SourceUnit(title, [f"###### {title}", "", body], tuple(resolved), tuple(resolved), 1)
+    _screen_unit(origin, config, tree, unit)
+
+
+def _screen_unit(origin, config, tree, unit):
+    if policy.mentions_blocked(config, tree, unit.content):
+        raise policy.Denied()
+    for path in [unit.category_path, *classify_unit(unit, tree)["paths"]]:
+        ref = policy.topic(path)
+        if ref not in origin.topics:
+            origin.topics.append(ref)
+    origin.check(config)
+
+
 def append_log_entry(
     vault_dir,
     rules_path,
@@ -404,6 +479,7 @@ def append_log_entry(
     state=None,
     supersedes=None,
     source_id=None,
+    guard=None,
 ):
     body = str(content or "").strip()
     if not body:
@@ -438,32 +514,10 @@ def append_log_entry(
 
     target_path = _log_target(vault_dir, log_file, date_str)
 
-    normalized_files = parse_file_list(files)
-    normalized_kind = str(kind or "").strip().lower() or None
-    normalized_commit = str(commit or "").strip() or None
-    normalized_agent = str(agent or "").strip() or None
-    normalized_session = str(session or "").strip() or None
-
-    meta_lines = []
-    if normalized_kind:
-        meta_lines.append(f"**Kind**: {normalized_kind}")
-    if normalized_files:
-        formatted_files = ", ".join(f"`{f}`" for f in normalized_files)
-        meta_lines.append(f"**Files**: {formatted_files}")
-    if normalized_commit:
-        meta_lines.append(f"**Commit**: `{normalized_commit}`")
-    if normalized_agent:
-        meta_lines.append(f"**Agent**: `{normalized_agent}`")
-    if normalized_session:
-        meta_lines.append(f"**Session**: `{normalized_session}`")
-    if state:
-        meta_lines.append(f"**State**: {state}")
-    if supersedes:
-        meta_lines.append(f"**Supersedes**: `{supersedes}`")
-    if any(len(line.splitlines()) != 1 for line in meta_lines):
-        raise ValueError("Entry metadata must use single-line values.")
-    if meta_lines:
-        body = "\n".join(meta_lines) + "\n\n" + body
+    (body, meta_lines, normalized_files, normalized_kind, normalized_commit,
+     normalized_agent, normalized_session) = _entry_body(
+        body, files, kind, commit, agent, session, state, supersedes
+    )
 
     heading_lines, reused_topic_headings = _determine_headings_to_emit(
         target_path, tree, resolved, merge_same_topic=merge_same_topic
@@ -500,6 +554,15 @@ def append_log_entry(
         for u in reversed(units[:-1])
     ):
         raise ValueError("Entry is inside an unclosed code fence. Close it before appending.")
+    if guard:
+        # Verify the actual parsed entry, including any inherited headings in this file.
+        origin, config = guard
+        unit = units[-2]
+        if unit.title != entry_title or not any(
+            m.group(1) == source_id for m in iter_active_source_id_matches(unit.content)
+        ):
+            raise policy.Denied()
+        _screen_unit(origin, config, tree, unit)
     atomic_write_text(target_path, updated)
     rel_log_path = normalize_rel_path(
         os.path.relpath(target_path, os.path.realpath(vault_dir))
@@ -863,8 +926,17 @@ def check_remote_version(repo=None, timeout=5):
         }
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally interpolates the rejected argument into stderr.
+        if (self.prog.endswith((" append", " policy", " rule-add", " classify", " codex-hook"))
+                or message.startswith("unrecognized arguments:")):
+            message = "Invalid arguments. See --help."
+        super().error(message)
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="agent2topic",
         description="Agent2Topic (a2t) — Deterministic Markdown work-history compiler & viewer for AI agents and humans.",
     )
@@ -909,6 +981,15 @@ def build_parser():
     p_rule_add.add_argument("--keywords", default="", help="Comma-separated supplemental keywords.")
     p_rule_add.add_argument("--no-update", action="store_true", help="Do not run local classifier after updating rules.")
     p_rule_add.add_argument("--json", action="store_true")
+
+    p_policy = sub.add_parser("policy", help="Control local work recording for this vault.")
+    p_policy.add_argument("action", choices=(
+        "status", "check", "allow", "pause", "resume", "skip-turn", "block-session", "unblock-session",
+        "block-project", "unblock-project", "block-topic", "unblock-topic",
+    ))
+    p_policy.add_argument("--project", help="Working directory for a project rule.")
+    p_policy.add_argument("--path", help="Topic prefix for an allow rule, block or check.")
+    p_policy.add_argument("--json", action="store_true")
 
     p_append = sub.add_parser("append", help="Append a structured work event Entry to Daily_Logs and compile.")
     p_append.add_argument("--path", required=True, help="Category path (e.g. 'Projects/Alpha/Testing').")
@@ -1051,43 +1132,107 @@ def _existing_receipt(vault_dir, rules_path, request, source_id):
                 **{k: request[k] for k in ("state", "supersedes", "kind", "commit", "agent", "session")})
 
 
-def _record(vault_dir, rules_path, metadata_path, task_id, request=None, *, no_update=False, new=False):
-    """Called under the vault lock. A saved receipt never goes back to append."""
-    result = source_id = stage = None
+def _stage(vault_dir, rules_path, task_id, request, origin):
+    """Authorize and reserve in one transaction. Never stage rejected content."""
+    with recording_queue.transaction(vault_dir) as db:
+        current, _ = policy.current(db, request["raw_category_path"])
+        if current != origin:
+            raise policy.Denied()
+        config = policy.read(db)
+        _screen_topics(current, config, rules_path, request, task_id)
+        _log_target(vault_dir, request["log_file"], request["date_str"])
+        ensure_workspace_initialized(vault_dir)
+        if not task_id:
+            return None, False, None
+        source_id, new, stage = recording_queue.reserve(
+            vault_dir, task_id, request, date.today().isoformat(), db=db, origin=current
+        )
+        if not new and config:
+            saved = policy.recorded(db, source_id)
+            saved.check(config)
+            if (stage in ("held", "blocked") or saved.session != current.session
+                    or saved.projects != current.projects or saved.turn != current.turn):
+                raise policy.Denied()
+        if current and current.session:
+            db.execute("UPDATE codex_turns SET receipt=? WHERE task=? AND state IN ('active','reminded')",
+                       (task_id, current.turn))
+        return source_id, new, stage
+
+
+def _save(db, vault_dir, rules_path, metadata_path, task_id, request):
+    """Re-evaluate the original scope, including changes in classification rules."""
+    config = policy.read(db)
+    result = source_id = stage = origin = None
     if task_id:
-        stage, source_id, data = recording_queue.load_job(vault_dir, task_id)
+        if not db.execute("SELECT 1 FROM recordings WHERE task=?", (task_id,)).fetchone():
+            raise policy.Denied()
+        stage, source_id, data = recording_queue.load_job(vault_dir, task_id, db=db)
+        if config:
+            origin = policy.recorded(db, source_id)
+            origin.check(config)
         if stage in ("saved", "done"):
             result = data
-            *_, unit = locate_source_unit(vault_dir, parse_rules_from_markdown(rules_path), source_id,
-                                          {"source_path": result["log_path"]})
+            tree = parse_rules_from_markdown(rules_path)
+            if config and tree.errors:
+                raise policy.Denied()
+            *_, unit = locate_source_unit(vault_dir, tree, source_id, {"source_path": result["log_path"]})
+            if origin:
+                _screen_unit(origin, config, tree, unit)
             if stage == "done":
                 prior = (_indexed_entries(metadata_path).get(source_id, {})
                          if os.path.isfile(filesystem_path(metadata_path)) else {})
                 if (prior.get("source_path") == result["log_path"]
                         and prior.get("source_fingerprint") == source_unit_fingerprint(unit)):
-                    return dict(data, duplicate=True), None
-                recording_queue.mark_saved(vault_dir, task_id, result)
+                    return dict(data, duplicate=True)
         elif stage == "pending":
             request = data
-            result = _existing_receipt(vault_dir, rules_path, request, source_id)
         else:
-            raise ValueError("Unknown recording stage.")
+            raise policy.Denied()
+    else:
+        origin, _ = policy.current(db, request["raw_category_path"])
+        if origin and origin.session:
+            raise policy.Denied()
 
     if result is None:
-        try:
-            if request["supersedes"] and not task_id:
-                recording_queue.check_replacement(vault_dir, request["supersedes"])
-            _check_replacement(vault_dir, rules_path, metadata_path, request)
-            result = append_log_entry(vault_dir, rules_path, **request, source_id=source_id)
-        except (ValueError, ReviewError):
-            if new:
-                recording_queue.reject_invalid(vault_dir, task_id)
-            raise
-    if no_update:
+        _screen_topics(origin, config, rules_path, request, task_id)
+        if task_id:
+            result = _existing_receipt(vault_dir, rules_path, request, source_id)
+    if result is None:
+        if request["supersedes"] and not task_id:
+            recording_queue.check_replacement(vault_dir, request["supersedes"], db=db)
+        _check_replacement(vault_dir, rules_path, metadata_path, request)
+        result = append_log_entry(vault_dir, rules_path, **request, source_id=source_id,
+                                  guard=(origin, config) if origin else None)
+    if task_id:
+        if origin:
+            db.execute("UPDATE collection_origins SET data=? WHERE source_id=?", (origin.encode(), source_id))
+        recording_queue.mark_saved(vault_dir, task_id, result, db=db)
+    return result
+
+
+def _record(vault_dir, rules_path, metadata_path, task_id, request=None, *, no_update=False, new=False):
+    """Called under the vault lock. A saved receipt never goes back to append."""
+    try:
+        with recording_queue.transaction(vault_dir) as db:
+            try:
+                result = _save(db, vault_dir, rules_path, metadata_path, task_id, request)
+            except policy.Denied:
+                if task_id and policy.read(db):
+                    recording_queue.cancel(db, task_id)
+                result = None
+    except (ValueError, ReviewError):
+        if new:
+            recording_queue.reject_invalid(vault_dir, task_id)
+        raise
+    if result is None:
+        raise policy.Denied()
+    if no_update or result.get("duplicate"):
         return result, None
-    if task_id and stage == "pending":
-        recording_queue.mark_saved(vault_dir, task_id, result)
+    if task_id and recording_queue.task_status(vault_dir, task_id) != "saved":
+        raise policy.Denied()
     rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True, extra_args=("--incremental",))
+    if task_id and recording_queue.task_status(vault_dir, task_id) == "blocked":
+        raise policy.Denied()
     if not rebuild["ok"]:
         return result, rebuild.get("output") or "Classification failed."
     entry = (_indexed_entries(metadata_path).get(result["source_id"])
@@ -1103,6 +1248,7 @@ def _record(vault_dir, rules_path, metadata_path, task_id, request=None, *, no_u
 def _recover(vault_dir, rules_path, metadata_path, task_id, limit=1, dry_run=False):
     if not 1 <= limit <= 100:
         raise ValueError("Use --limit between 1 and 100.")
+    guarded = policy.status(vault_dir)["protected"]
     count, jobs = recording_queue.pending(vault_dir, limit, task_id)
     results = []
     if dry_run:
@@ -1111,10 +1257,14 @@ def _recover(vault_dir, rules_path, metadata_path, task_id, limit=1, dry_run=Fal
         try:
             with VaultProcessLock(vault_dir, "agent-recover", command="a2t recover"):
                 _, error = _record(vault_dir, rules_path, metadata_path, job["task_id"])
+        except policy.Denied:
+            continue
         except ProcessLockUnavailable:
             raise
         except (ValueError, ReviewError, RuntimeError, OSError) as exc:
             error = str(exc)
+        if guarded and error:
+            error = "Recording unavailable. Check the policy and existing source."
         results.append(dict(job, status="error" if error else "ok", **({"message": error} if error else {})))
     remaining, _ = recording_queue.pending(vault_dir, task_id=task_id)
     status = "error" if any(job["status"] == "error" for job in results) else "ok"
@@ -1131,6 +1281,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     reserved_id = None
+    origin = None
     if hasattr(args, "compact"):
         if args.max_chars is None:
             if args.compact:
@@ -1268,9 +1419,15 @@ def main(argv=None):
             return 0 if not tree.errors else 2
 
         if args.subcommand == "rule-add":
-            ensure_workspace_initialized(vault_dir)
-            with VaultProcessLock(vault_dir, "agent-rule-add", command=command_text(__file__, argv)):
-                res = add_rule_to_markdown(rules_path, args.path, args.keywords)
+            origin, _ = policy.preflight(vault_dir, args.path)
+            if origin and (origin.session or policy.sensitive(args.keywords)):
+                raise policy.Denied()
+            with VaultProcessLock(vault_dir, "agent-rule-add", command="a2t rule-add"):
+                with recording_queue.transaction(vault_dir) as db:
+                    if policy.current(db, args.path)[0] != origin:
+                        raise policy.Denied()
+                    ensure_workspace_initialized(vault_dir)
+                    res = add_rule_to_markdown(rules_path, args.path, args.keywords)
                 daily_dir = os.path.join(vault_dir, "Daily_Logs")
                 rebuilt = False
                 if not args.no_update and count_daily_markdown_files(daily_dir):
@@ -1282,14 +1439,35 @@ def main(argv=None):
             _emit(payload, args.json, [f"Rule ready: {' > '.join(res['path'])}"])
             return 0
 
+        if args.subcommand == "policy":
+            if args.action == "check":
+                try:
+                    policy.preflight(vault_dir, args.path, automatic=True)
+                    tree = parse_rules_from_markdown(rules_path)
+                    allowed = not tree.errors and bool(tree.resolve_manual_path(split_category_path(args.path)))
+                except (policy.Denied, OSError, ValueError):
+                    allowed = False
+                info = dict(allowed=allowed)
+            else:
+                if args.action != "status":
+                    policy.configure(vault_dir, args.action, args.project, args.path)
+                info = policy.status(vault_dir)
+            _emit(dict(status="ok", **info), args.json, [f"{k}: {v}" for k, v in info.items()])
+            return 0
+
         if args.subcommand == "codex-hook":
             from codex_hooks import handle_event
 
             # Hook payloads are UTF-8 even when the Windows console is not.
             raw = getattr(sys.stdin, "buffer", sys.stdin).read()
-            event = json.loads(raw)
-            if not isinstance(event, dict) or not os.path.isfile(rules_path):
-                raise ValueError("Expected a Codex event and an initialized workspace.")
+            try:
+                event = json.loads(raw)
+            except (ValueError, RecursionError):
+                policy.close_turn(vault_dir)
+                raise ValueError("Expected a Codex event.") from None
+            if not isinstance(event, dict):
+                policy.close_turn(vault_dir)
+                raise ValueError("Expected a Codex event.")
 
             def retry_current(key):
                 recovered = _recover(vault_dir, rules_path, metadata_path, key)
@@ -1309,10 +1487,12 @@ def main(argv=None):
             return 0 if payload["status"] == "ok" else 1
 
         if args.subcommand == "append":
-            from codex_hooks import active_task_id, associate_task
-
-            active = active_task_id(vault_dir)
+            origin, active = policy.preflight(vault_dir, args.path)
             task_id = args.task_id if args.task_id is not None else active
+            if origin and (args.session or args.create_rule or args.no_escape_headings
+                           or (args.agent and not origin.session)
+                           or (task_id is not None and policy.sensitive(task_id))):
+                raise policy.Denied()
             if task_id is not None:
                 recording_queue.validate_task_id(task_id)
                 if args.no_update:
@@ -1325,7 +1505,7 @@ def main(argv=None):
                 args.state = "active"
                 args.supersedes = args.supersedes.strip().lower()
             request = dict(
-                raw_category_path=args.path, content=sys.stdin.read() if args.stdin else args.content,
+                raw_category_path=args.path, content=_read_body() if args.stdin else args.content,
                 title=args.title, date_str=args.date, log_file=args.log_file,
                 auto_create_rule=args.create_rule, escape_headings=not args.no_escape_headings,
                 files=args.files, kind=args.kind, merge_same_topic=not args.no_merge,
@@ -1336,21 +1516,15 @@ def main(argv=None):
                          or os.environ.get("PAGENT_SESSION_ID", "").strip() or None),
                 state=args.state, supersedes=args.supersedes,
             )
-            _log_target(vault_dir, args.log_file, args.date)
-            ensure_workspace_initialized(vault_dir)
-            new = False
-            if task_id:
-                reserved_id, new, reserved_stage = recording_queue.reserve(
-                    vault_dir, task_id, request, date.today().isoformat()
-                )
-                if active and active != task_id:
-                    associate_task(vault_dir, task_id, expected_turn=active)
+            reserved_id, new, reserved_stage = _stage(vault_dir, rules_path, task_id, request, origin)
             with VaultProcessLock(vault_dir, "agent-append", command="a2t append"):
                 res, error = _record(vault_dir, rules_path, metadata_path, task_id, request,
                                      no_update=args.no_update, new=new)
             if task_id:
                 res["task_id"] = task_id
             if error:
+                if origin:
+                    error = "Check the collection policy and saved source."
                 payload = {
                     "status": "error", "message": "Entry appended, but classification update failed.",
                     "details": error, **res,
@@ -1482,7 +1656,13 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "classify":
-            with VaultProcessLock(vault_dir, "agent-classify", command=command_text(__file__, argv)):
+            if not args.path and policy.status(vault_dir)["protected"] and policy.agent_environment():
+                raise policy.Denied()
+            for path in args.path or []:
+                origin, _ = policy.preflight(vault_dir, path)
+                if origin and origin.session:
+                    raise policy.Denied()
+            with VaultProcessLock(vault_dir, "agent-classify", command="a2t classify"):
                 metadata = load_metadata(metadata_path)
                 entry = metadata.get("entries", {}).get(args.source_id)
                 if not isinstance(entry, dict):
@@ -1492,17 +1672,25 @@ def main(argv=None):
                     vault_dir, tree, args.source_id, entry
                 )
                 fingerprint = source_unit_fingerprint(unit)
-                if args.clear_manual:
-                    edit_res = remove_manual_categories(
-                        args.source_id, fingerprint, vault_dir, metadata_path, rules_path
-                    )
-                else:
-                    if not args.path:
-                        raise ValueError("Specify at least one --path or --clear-manual.")
-                    raw_paths = [list(split_category_path(p)) for p in args.path]
-                    edit_res = apply_manual_categories(
-                        args.source_id, raw_paths, fingerprint, vault_dir, metadata_path, rules_path
-                    )
+                with recording_queue.transaction(vault_dir) as db:
+                    if policy.read(db):
+                        if args.source_id in policy.suspended_sources(db):
+                            raise policy.Denied()
+                        for path in [unit.category_path, *(args.path or [])]:
+                            origin, _ = policy.current(db, path)
+                            if origin.session:
+                                raise policy.Denied()
+                    if args.clear_manual:
+                        edit_res = remove_manual_categories(
+                            args.source_id, fingerprint, vault_dir, metadata_path, rules_path
+                        )
+                    else:
+                        if not args.path:
+                            raise ValueError("Specify at least one --path or --clear-manual.")
+                        raw_paths = [list(split_category_path(p)) for p in args.path]
+                        edit_res = apply_manual_categories(
+                            args.source_id, raw_paths, fingerprint, vault_dir, metadata_path, rules_path
+                        )
                 rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True)
             if not rebuild.get("ok", True):
                 raise RuntimeError(f"Classifier rebuild failed: {rebuild.get('output', '')}")
@@ -1554,6 +1742,17 @@ def main(argv=None):
                 view_argv.append("--refresh")
             return workspace_viewer.main(view_argv)
 
+    except policy.Denied:
+        if args.subcommand == "codex-hook":
+            print("{}")
+            return 0
+        if args.subcommand in ("append", "rule-add", "classify"):
+            policy.close_turn(vault_dir)
+            _emit(dict(status="skipped", reason="collection_policy"), args.json, ["Recording skipped."])
+            return 0
+        _emit(dict(status="error", message="Collection policy unavailable."), args.json,
+              ["Collection policy unavailable."])
+        return 1
     except ProcessLockUnavailable as exc:
         if args.subcommand == "codex-hook":
             print("{}")
@@ -1571,6 +1770,8 @@ def main(argv=None):
             print_lock_error(exc)
         return LOCK_BUSY_EXIT_CODE
     except (ValueError, ReviewError, StateFileError, RuntimeError, OSError) as exc:
+        if origin or args.subcommand == "policy":
+            exc = ValueError("Recording or collection settings unavailable.")
         if args.subcommand == "codex-hook":
             # Never leak the prompt or technical diagnostics into model context.
             print("{}")
