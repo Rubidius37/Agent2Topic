@@ -85,7 +85,8 @@ def cues(stats):
 
 def scene_names(report):
     """Personal HTML only. Do not feed titles, notes or names to the video encoder."""
-    return [[topic.removeprefix("Projects/") for topic in story.get("topics", ())][:4]
+    # The board derives the icon from the complete topic, before shortening its label.
+    return [list(story.get("topics", ()))[:4]
             for story in report.get("wrapped_stories", ())]
 
 

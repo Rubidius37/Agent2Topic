@@ -50,7 +50,7 @@ def inspect(version, wheel, source):
         expected = {p.relative_to("scripts").as_posix() for p in Path("scripts").glob("*.py")}
         expected.update("viewer_ui/" + name for name in
                         ("index.html", "viewer.css", "viewer.js", "recap.css", "recap.js",
-                         "wrapped.css", "wrapped.js", "story_player.css", "story_player.js",
+                         "wrapped.css", "wrapped.js", "story_player.css", "story_player.js", "story_art.js",
                          "pulse.mp3", "prism.mp3", "orbit.mp3",
                          "a2t.svg", "__init__.py"))
         require(packaged_skill in payload and archive.read(packaged_skill) == Path(skill).read_bytes(),

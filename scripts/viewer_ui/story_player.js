@@ -20,17 +20,24 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
   panel.setAttribute("role", "group");
   feedback.setAttribute("role", "status");
   let active, frame, timeout, fading, automatic = false;
+  let holding = false, lastResult = -1;
+  const waiting = () => Boolean(active || holding);
+  const hasResults = captions.length > 2;
+  const marks = labels.some(list => list.length) ? createProjectMarks() : null;
+  const displayName = topic => topic.replace(/^Projects\//, "");
   const seen = new Set();
   const names = english
     ? ["Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review"]
     : ["실험", "측정", "기능 추가", "버그 수정", "의사 결정", "배포", "검토"];
   const projects = (time) => labels[Math.floor(time / 4) - 1] || [];
   const namesBox = add(stage, "div", "story-names");
+  const pins = add(stage, "div", "story-pins");
+  pins.setAttribute("aria-hidden", "true");
   const fx = add(stage, "div", "story-fx");
   fx.setAttribute("aria-hidden", "true");
   const starter = add(stage, "button", "story-start", t("▶  이야기 시작", "▶  Play story"));
   const track = stage.querySelector("audio");
-  let enabled = true, context, scene = -1, revealed = -1, printed = "";
+  let enabled = true, context, scene = -1, revealed = -1, printed = -1;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const embedded = window.parent && window.parent !== window;
   const cinematic = document.body?.classList.contains("wide") || document.body?.classList.contains("portrait");
@@ -38,6 +45,8 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
   const hasControls = !cinematic;
   stage.classList.add("cover");
   if (track?.dataset?.title) add(tools, "span", "story-track", track.dataset.title);
+  const next = add(tools, "button", "story-next", t("다음 이야기 →", "Next story →"));
+  next.hidden = true;
   // Only fixed, local paths are used for the icons. Track titles stay plain text.
   function control(cls, label, on, off) {
     const button = add(tools, "button", cls);
@@ -92,17 +101,17 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
   function pauseTrack() {
     if (track?.src) track.pause();
   }
-  // Holding a prompt pauses and seeks the picture only. The loop keeps its own clock.
+  // Waiting suspends the film timeline, leaving the music and scene motion independent.
   function interrupted() {
-    if (!active) pauseTrack();
+    if (!waiting()) pauseTrack();
   }
   function startTrack() {
     if (document.hidden || video.ended || !enabled || !track?.src || !track.paused) return;
-    if (!active && (video.paused || video.seeking)) return;
+    if (!waiting() && (video.paused || video.seeking)) return;
     track.volume = .45;
     setTrackRate();
     track.play().catch(error => {
-      if (error.name !== "AbortError" && enabled && (active || !video.paused)) {
+      if (error.name !== "AbortError" && enabled && (waiting() || !video.paused)) {
         enabled = false;
         soundLabel();
       }
@@ -124,8 +133,32 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     unlock();
     video.play().then(() => hit("tap")).catch(() => { starter.hidden = false; });
   };
+  function setHold(on) {
+    stopMotion();
+    holding = on;
+    next.hidden = !on;
+    if (!on) return;
+    lastResult = scene;
+    clearTimeout(timeout);
+    feedback.hidden = true;
+    fx.replaceChildren();
+    starter.hidden = true;
+    video.setAttribute("aria-label", next.textContent);
+    video.pause();
+    if (!reduced) motionFrame = requestAnimationFrame(moveResult);
+    startTrack();
+  }
+  function advance() {
+    if (!holding) return;
+    if (document.activeElement === next && next.matches(":focus-visible")) video.focus({preventScroll:true});
+    setHold(false);
+    unlock();
+    video.play().catch(() => setHold(true));
+  }
+  next.onclick = advance;
   function togglePlayback() {
     if (active || !cinematic) return;
+    if (holding) return advance();
     if (video.paused) starter.onclick();
     else video.pause();
   }
@@ -141,7 +174,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     if (automaticIntro && event.source === window.parent && event.data === "a2t:toggle") togglePlayback();
   }
   function paused() {
-    if (active) return;
+    if (waiting()) return;
     pauseTrack();
     if (!cinematic || video.ended) return;
     starter.textContent = t("▶  이어 보기", "▶  Resume");
@@ -170,16 +203,51 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       dot.style.setProperty("--turn", i * 71 + "deg");
     }
   }
+  function projectIcon(parent, topic) {
+    const id = marks.identity(topic);
+    marks.tone(parent, id);
+    marks.mark(parent, id);
+  }
   function paintLabels(time) {
-    const tick = time % 4;
+    const index = Math.floor(time / 4);
+    if (printed === index) return;
+    printed = index;
     const list = projects(time);
-    const race = cues.some(c => c.kind === "overtake" && Math.floor(c.at/4) === Math.floor(time/4));
-    const value = tick >= .46 ? list.map((label, i) => (race ? "AB"[i] + "  " : "") + label).join("   ·   ") : "";
-    if (printed === value) return;
-    printed = value;
+    const race = captions[index]?.kind === "overtake";
     namesBox.replaceChildren();
-    namesBox.classList.toggle("many", value.length > 34);
-    if (value) add(namesBox, "span", "", value);
+    pins.replaceChildren();
+    pins.classList.toggle("cluster", list.length > 2);
+    namesBox.classList.toggle("many", list.length > 2);
+    namesBox.classList.toggle("pair", list.length === 2);
+    namesBox.classList.toggle("race", race);
+    for (const topic of list) {
+      const item = add(namesBox, "span", "story-project");
+      projectIcon(item, topic);
+      add(item, "span", "project-name", displayName(topic));
+      if (captions[index]?.values && !race) projectIcon(add(pins, "span", "story-pin"), topic);
+    }
+  }
+  // Keep the final data fixed but integrate motion while the story clock waits.
+  // Resume at that same phase through the dissolve, then reset on chapter change.
+  const drawArt = copy ? createStoryArt(copy, pins, document.body.classList.contains("wide")) : null;
+  let motionFrame, previousTime, motionOffset = 0;
+  function stopMotion() {
+    cancelAnimationFrame(motionFrame);
+    previousTime = undefined;
+  }
+  function moveResult(now) {
+    if (!holding || document.hidden || reduced) return;
+    if (previousTime !== undefined) {
+      motionOffset += Math.min(now - previousTime, 100) / 1000;
+    }
+    previousTime = now;
+    const tick = video.currentTime % 4;
+    drawArt(captions[scene], tick, tick + motionOffset, 1);
+    motionFrame = requestAnimationFrame(moveResult);
+  }
+  function smooth(value) {
+    const u = Math.max(0, Math.min(1, value));
+    return u * u * (3 - 2 * u);
   }
   let captionIndex = -1;
   function paintCaptions(time) {
@@ -188,6 +256,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     const cue = captions[index];
     const tick = time - index * 4;
     if (index !== captionIndex) {
+      motionOffset = 0;
       captionIndex = index;
       copy.replaceChildren();
       copy.className = "story-copy chapter-" + cue.kind;
@@ -199,12 +268,27 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       add(copy, "span", "story-detail", cue.detail);
       cue.bars?.forEach((value, i) => {
         const bar = add(copy, "span", "story-bar-label");
-        add(bar, "strong", "", "AB"[i]).style.color = i ? cue.accent : cue.primary;
+        const topic = projects(time)[i];
+        if (topic) projectIcon(bar, topic);
+        else add(bar, "strong", "", "AB"[i]).style.color = i ? cue.accent : cue.primary;
         add(bar, "span", "", value);
       });
     }
-    copy.hidden = index > 0 && tick < .22;
-    copy.classList.toggle("revealed", cue.kind === "title" || cue.kind === "closing" || tick > 1.32);
+    // Reveals use film time. Only the decorative motion advances while reading a result.
+    const bookend = cue.kind === "title" || cue.kind === "closing";
+    const entrance = index ? smooth(tick / .48) : 1;
+    const exit = index === captions.length - 1 ? 1 : smooth((4 - tick) / .46);
+    drawArt(cue, tick, tick + motionOffset, smooth((tick - 1.22) / .45) * exit);
+    const reveal = bookend ? 1 : smooth((tick - 1.32) / .38);
+    copy.classList.toggle("revealed", reveal > 0);
+    copy.style.opacity = entrance * exit;
+    copy.style.setProperty("--answer-opacity", reveal);
+    namesBox.style.opacity = exit * (cue.kind === "overtake" ? reveal : smooth((tick - .12) / .46));
+    if (!reduced) {
+      copy.style.transform = "translateY(" + ((exit - entrance) * 1.4) + "cqw)";
+      copy.style.setProperty("--rise", (1 - reveal) * 1.2 + "cqw");
+      namesBox.style.transform = copy.style.transform;
+    }
   }
   paintCaptions(0);
   function animate() {
@@ -241,10 +325,10 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       panel.hidden = true;
       video.controls = hasControls;
     };
-    if (!automatic && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!automatic && !reduced) {
       panel.classList.add("answered");
       picked?.classList.add("picked");
-      fading = setTimeout(finish, 675);
+      fading = setTimeout(finish, 650);
     } else finish();
     if (focused) video.focus({preventScroll:true});
     if (text) {
@@ -262,8 +346,8 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     starter.hidden = true;
     video.pause();
     video.controls = false;
-    // Lock on a clean frame after the transition and before the reveal.
-    video.currentTime = cue.at;
+    // The question window is already clear. Avoid a decoder seek for a few ms of drift.
+    if (!copy || video.currentTime - cue.at > .12) video.currentTime = cue.at;
     startTrack();
     panel.replaceChildren();
     panel.className = "story-prompt prompt-" + cue.kind;
@@ -293,7 +377,10 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       for (const [i, count] of [left, right].entries()) {
         const option = add(bars, "button", "");
         option.style.setProperty("--amount", 100 * count / Math.max(left, right) + "%");
-        add(option, "b", "", projects(cue.at)[i] || "AB"[i]);
+        const topic = projects(cue.at)[i];
+        const name = add(option, "b", "");
+        if (topic) projectIcon(name, topic);
+        add(name, "em", "", topic ? displayName(topic) : "AB"[i]);
         add(option, "span", "", t((month-1) + "월 · " + count.toLocaleString() + "건",
                                  "Month " + (month-1) + " · " + count.toLocaleString()));
         option.onclick = () => {
@@ -303,7 +390,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
             bar.querySelector("span").textContent = t(month + "월 · " + n.toLocaleString() + "건",
               "Month " + month + " · " + n.toLocaleString());
           });
-          const winner = projects(cue.at)[1] || "B";
+          const winner = displayName(projects(cue.at)[1] || "B");
           answer((i === 1 ? t("맞혔어요! ", "Correct! ") : t("반전이에요! ", "A twist! ")) +
             winner + t(" 1위", " took the lead"), option);
         };
@@ -320,15 +407,18 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     if (stage.contains(document.activeElement)) panel.querySelector("button").focus({preventScroll:true});
   }
   function check() {
-    if (active || video.seeking || video.paused || video.ended) return;
+    if (waiting() || video.seeking || video.paused || video.ended) return;
     animate();
     if (automatic) {
       frame = requestAnimationFrame(check);
       return;
     }
     const cue = cues.find(c => !seen.has(c.at) && video.currentTime >= c.at && video.currentTime < c.at + 0.55);
-    if (cue) ask(cue);
-    else frame = requestAnimationFrame(check);
+    if (cue) return ask(cue);
+    // The final artwork is complete before the dissolve begins. No seek on resume.
+    if (scene > 0 && scene < captions.length - 1 && scene !== lastResult &&
+        video.currentTime % 4 >= 3.28) return setHold(true);
+    frame = requestAnimationFrame(check);
   }
   function play() {
     cancelAnimationFrame(frame);
@@ -336,11 +426,15 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       starter.hidden = true;
       if (cinematic) video.setAttribute("aria-label", t("일시정지", "Pause"));
     }
-    if (active) video.pause();
+    if (waiting()) video.pause();
     else check();
   }
   function seeked() {
     feedback.hidden = true;
+    if (holding) {
+      setHold(false);
+      if (video.paused) paused();
+    }
     paintLabels(video.currentTime);
     paintCaptions(video.currentTime);
     if (active && Math.abs(video.currentTime - active.at) > 0.1) {
@@ -351,17 +445,26 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     }
     if (video.currentTime < 0.2) {
       seen.clear();
+      lastResult = revealed = -1;
       if (track?.src) track.currentTime = 0;
     }
     play();
   }
   function visibility() {
     if (document.hidden) {
+      stopMotion();
       pauseTrack();
       video.pause();
-    } else if (active) startTrack();
+    } else if (waiting()) {
+      if (holding && !reduced) {
+        stopMotion();
+        motionFrame = requestAnimationFrame(moveResult);
+      }
+      startTrack();
+    }
   }
   function ended() {
+    setHold(false);
     pauseTrack();
     paintCaptions(video.currentTime);
     namesBox.replaceChildren();
@@ -374,13 +477,14 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     toggle.title = automatic ? t("참여하며 보기", "Make interactive") : t("쭉 이어 보기", "Play straight through");
     toggle.setAttribute("aria-pressed", String(!automatic));
   }
-  toggle.hidden = !cues.length;
+  toggle.hidden = !cues.length && !hasResults;
   updateToggle();
   toggle.onclick = () => {
     unlock();
     automatic = !automatic;
     updateToggle();
     if (active) answer();
+    else if (holding) advance();
     else if (automatic && video.paused) video.play().catch(() => {});
     else play();
   };
@@ -407,6 +511,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     } else video.play().catch(() => { starter.hidden = false; });
   }
   return () => {
+    stopMotion();
     cancelAnimationFrame(frame);
     clearTimeout(timeout);
     clearTimeout(fading);

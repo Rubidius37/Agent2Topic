@@ -361,12 +361,15 @@ Choose **Year in review** on Home to open the private film before the annual pag
 
 Three original instrumental themes ship with the viewer. A project with at least 70% of candidates selects **In Orbit**. Otherwise a project streak of at least 14 days selects **Day by Day**. With at least three projects and a leading share below 60%, the remaining years use **Crossfade**. The fallback is **Day by Day**. Track selection runs locally. The private HTML includes the selected theme and shows its name below the film.
 
-The private annual movie can pause for a calendar tap, a prediction on a bar chart or an activity choice.
-The browser renders headings, numbers and descriptions at the display resolution. Music keeps looping
-while you decide and continues from the same position after you choose. Pausing the film yourself or
-switching tabs pauses the music.
+The private annual movie keeps each result on screen until you advance. The title and figures stay
+in place while the artwork and project icons keep moving. Reduced motion keeps the waiting scene still.
+Click the picture, select **Next story** or press Space to continue. The opening and closing scenes play
+automatically. A calendar tap, a prediction on a bar chart or an activity choice can precede the result.
+Project icons match the recap board. The browser renders headings, numbers and descriptions at the display
+resolution. Music keeps looping during questions and results. Pausing the film yourself or switching tabs
+pauses the music.
 Use the speaker icon below the film to mute or unmute music and effects. Select the hand to play through
-without waiting for a choice. Select the double arrow to participate again at the next question.
+without stopping at questions or results. Select the double arrow to restore the pauses.
 **Save private HTML** keeps the video and interactions in one offline file. Use a JavaScript-enabled browser.
 The file includes personal statistics and stays independent of later privacy changes. Plain MP4 and approved
 portfolio exports play without prompts.

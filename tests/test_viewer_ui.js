@@ -406,13 +406,20 @@ test("annual stories reveal on request, keep evidence private and reset on perio
   assert.doesNotMatch(text(card()), /monthly lead/);
 });
 
-test("private movie waits for a scene choice, resumes, and allows uninterrupted replays", () => {
-  const player = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/story_player.js"), "utf8");
+test("private movie waits for choices and complete results, with uninterrupted music and replay", async () => {
+  const player = ["recap.js", "story_art.js", "story_player.js"].map(file =>
+    fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")).join("\n");
   const stage = new Element("div");
   stage.parentElement = new Element("main");
+  stage.insertBefore = (node, before) => stage.children.splice(stage.children.indexOf(before), 0, node);
+  stage.append = node => { node.parentElement = stage; stage.children.push(node); };
   const document = new Element("document");
+  document.body = new Element("body");
+  document.body.classList.contains = name => name === "wide";
+  document.createElementNS = (_, tag) => new Element(tag);
   document.createElement = tag => {
     const node = new Element(tag);
+    if (tag === "canvas") node.getContext = () => new Proxy({}, { get: () => () => {} });
     node.querySelector = name => node.children.find(c => c.tag === name);
     node.contains = () => false;
     return node;
@@ -428,23 +435,33 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
   };
   stage.querySelector = tag => tag === "audio" ? track : video;
   stage.contains = () => false;
-  const window = {matchMedia: () => ({matches:true})};
+  const window = {matchMedia: () => ({matches:false}), addEventListener() {}};
+  const frames = new Map();
+  let serial = 0;
+  function runFrame(time) {
+    const queued = Array.from(frames.values());
+    frames.clear();
+    for (const fn of queued) fn(time);
+  }
   const cues = [
     {kind:"streak", at:4.625, days:7},
     {kind:"overtake", at:8.625, values:[4,9,4,3,5]},
     {kind:"signature", at:12.625, values:[0,2,4], answer:2},
   ];
-  const captions = [{kind:"title"}, {kind:"streak",answer:"7 days"},
-    {kind:"overtake",bars:["9 → 3", "4 → 5"]}, {kind:"signature"}, {kind:"closing"}];
-  vm.runInNewContext(player + "\nplayStories(stage, cues, true, [], captions);", {
-    document, window, stage, cues, captions, requestAnimationFrame(){}, cancelAnimationFrame(){},
-    setTimeout(){}, clearTimeout(){},
+  const captions = [{kind:"title"}, {kind:"streak",answer:"7 days",values:[7]},
+    {kind:"overtake",bars:["9 → 3", "4 → 5"]}, {kind:"signature"}, {kind:"duet"}, {kind:"closing"}];
+  const labels = [["Projects/A"], ["Projects/A", "Projects/B"], [], ["Projects/B", "Projects/A"]];
+  vm.runInNewContext(player + "\nplayStories(stage, cues, true, labels, captions);", {
+    document, window, stage, cues, captions, labels,
+    requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    setTimeout(fn, delay) { if (delay === 650) fn(); }, clearTimeout(){},
   });
-  const [copy, panel, feedback] = stage.children;
+  const [art, copy, panel, feedback, projects, pins] = stage.children;
   const [tools] = stage.parentElement.children;
-  const [sound, toggle] = tools.children;
+  const [next, sound, toggle] = tools.children;
   assert.equal(tools.className, "story-tools");
-  assert.equal(tools.children.length, 2);
+  assert.equal(next.hidden,true);
   assert.equal(sound.title, "Mute");
   assert.equal(toggle.title, "Play straight through");
   assert.equal(sound["aria-pressed"], "true");
@@ -456,8 +473,15 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
     video.currentTime = seconds;
     video.ontimeupdate();
   }
+  at(3.4);
+  assert.equal(next.hidden,true);
   at(4.66);
-  assert.equal(video.currentTime,4.625);
+  assert.equal(video.currentTime,4.66);
+  const board = await recapPage({ search: "?period=2024-02&view=grid", recap: boardData() });
+  const boardMark = board.board.children[0].children.find(c => c.class === "mark");
+  const compareMark = el => assert.equal(JSON.stringify(el),JSON.stringify(boardMark));
+  compareMark(projects.children[0].children[0]);
+  assert.equal(projects.children[0].children[1].textContent,"A");
   assert.equal(video.controls,false);
   assert.equal(video.paused,true);
   track.currentTime = 4.65;
@@ -491,24 +515,70 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
   video.play();
   video.onplaying();
   assert.equal(track.currentTime,12);
-  assert.ok(video.controls && panel.hidden);
+  assert.ok(!video.controls && panel.hidden);
   at(4.81);
   assert.equal(video.paused,false);
   at(5.6);
   assert.match(copy.className,/revealed/);
   assert.equal(copy.children[2].textContent,"7 days");
+  at(7.3);
+  video.onpause();
+  assert.ok(video.paused && !next.hidden && !track.paused);
+  assert.ok(stage.children.find(n => n.className === "story-start").hidden);
+  assert.equal(art.hidden,false);
+  runFrame(100);
+  const pin = pins.children[0];
+  const initialY = pin.style.top;
+  runFrame(180);
+  assert.notEqual(pin.style.top,initialY);
+  assert.equal(video.currentTime,7.3);
+  assert.equal(copy.children[2].textContent,"7 days");
+  document.hidden = true;
+  document.visibilitychange();
+  assert.equal(frames.size,0);
+  assert.ok(track.paused);
+  document.hidden = false;
+  document.visibilitychange();
+  assert.equal(frames.size,1);
+  const lastY = pin.style.top;
+  runFrame(9000);
+  assert.equal(pin.style.top,lastY);
+  video.onclick();
+  assert.equal(frames.size,0);
+  at(7.3);
+  assert.equal(pin.style.top,lastY);
+  at(7.4);
+  assert.ok(!video.paused && next.hidden);
+  at(7.85);
+  assert.ok(copy.style.opacity > 0 && copy.style.opacity < 1);
   at(8.74);
+  assert.equal(art.hidden,true);
   const bars = panel.children[1];
+  compareMark(bars.children[0].children[0].children[0]);
   assert.match(bars.children[0].children[1].textContent,/Month 3/);
   bars.children[0].onclick();
   assert.match(feedback.textContent,/B took the lead/);
   assert.match(bars.children[0].children[1].textContent,/Month 4/);
   at(10);
   assert.equal(copy.children.at(-1).children[1].textContent,"4 → 5");
+  compareMark(copy.children.at(-2).children[0]);
+  at(11.3);
+  assert.ok(video.paused && !next.hidden && feedback.hidden);
+  next.onclick();
   at(12.69);
   panel.children[1].children[1].onclick();
   assert.match(feedback.textContent,/You got it/);
-  video.currentTime = 20;
+  at(15.35);
+  assert.equal(next.hidden,false);
+  next.onclick();
+  at(19.3);
+  assert.ok(video.paused && !next.hidden);
+  toggle.onclick();
+  assert.ok(!video.paused && next.hidden);
+  toggle.onclick();
+  at(23.4);
+  assert.ok(!video.paused && next.hidden);
+  video.currentTime = 24;
   video.onended();
   assert.match(copy.className,/chapter-closing revealed/);
   assert.equal(track.paused,true);
@@ -522,6 +592,8 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
   assert.equal(toggle["aria-pressed"], "false");
   at(8.7);
   assert.ok(panel.hidden && !video.paused);
+  at(11.38);
+  assert.ok(next.hidden && !video.paused);
   document.hidden = true;
   document.visibilitychange();
   assert.ok(video.paused);

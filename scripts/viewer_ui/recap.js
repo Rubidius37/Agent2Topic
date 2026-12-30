@@ -1,6 +1,177 @@
+/* Shared by the viewer and the self-contained personal film. */
+function createProjectMarks() {
+  function svg(parent, name, attrs) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+    parent.append(n);
+    return n;
+  }
+  const themes = [
+    ["#e0ebff", "#2551db", "#739bff"],
+    ["#d5f4ed", "#00695c", "#23b69c"],
+    ["#ede6ff", "#6441c2", "#aa87ff"],
+    ["#ffe9d5", "#ab4510", "#ff945b"],
+    ["#ffe3ec", "#ad315c", "#fb739f"],
+    ["#e5f2ce", "#436519", "#8abc32"],
+    ["#fceccb", "#915810", "#f1b54b"],
+    ["#def2fc", "#12638a", "#53b9dd"],
+    ["#f5e6fb", "#8236a0", "#ce85ea"],
+    ["#fce6e1", "#a74029", "#ef8a74"],
+    ["#e6eaff", "#4746ad", "#8f90ed"],
+    ["#dbf1e2", "#196744", "#55b985"],
+  ];
+  // Two independent dimensions keep projects recognizable without storing paths or names.
+  function identity(topic) {
+    let seed = 2166136261;
+    for (const ch of topic.normalize("NFC")) seed = Math.imul(seed ^ ch.codePointAt(0), 16777619) >>> 0;
+    return { color: (seed >>> 8) % themes.length, shape: seed % 12 };
+  }
+  function tone(node, g) {
+    const [bg, ink, mid] = themes[g.color];
+    node.style.setProperty("--paper", bg);
+    node.style.setProperty("--ink", ink);
+    node.style.setProperty("--mid", mid);
+  }
+  // Geometry is decorative. No inferred project types or performance scores.
+  function mark(inside, g) {
+    const art = svg(inside, "svg", { viewBox: "0 0 92 92", class: "mark", "aria-hidden": true });
+    const [, ink, mid] = themes[g.color];
+    const each = (n, fn) => {
+      for (let i = 0; i < n; i++) fn(i);
+    };
+    switch (g.shape) {
+      case 0:
+        each(12, (i) =>
+          svg(art, "ellipse", {
+            cx: 46,
+            cy: 46,
+            rx: 40,
+            ry: 14,
+            fill: "none",
+            stroke: i % 3 === 1 ? ink : mid,
+            "stroke-width": 2.2,
+            transform: "rotate(" + 15 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 1:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M46 6 85 22 46 39 7 22Z",
+            fill: i % 2 ? mid : ink,
+            transform: "translate(0 " + (46 - i * 9) + ")",
+          }),
+        );
+        break;
+      case 2:
+        each(18, (i) =>
+          svg(art, "path", {
+            d: "M42 5h8l-2 27h-4Z",
+            fill: i % 2 ? mid : ink,
+            transform: "rotate(" + 20 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 3:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M8 44C20 18 30 19 47 31S73 43 85 17",
+            transform: "translate(0 " + (i * 7 - 4) + ")",
+            fill: "none",
+            stroke: i % 2 ? mid : ink,
+            "stroke-width": 4.2,
+          }),
+        );
+        break;
+      case 4:
+        each(8, (i) =>
+          svg(art, "path", {
+            d: "M46 46C40 18 44-2 62 11Q76 25 46 46Z",
+            fill: i % 2 ? mid : ink,
+            transform: "rotate(" + i * 45 + " 46 46)",
+          }),
+        );
+        break;
+      case 5:
+        each(16, (i) =>
+          svg(art, "rect", {
+            x: 7 + (i % 4) * 20,
+            y: 7 + Math.floor(i / 4) * 20,
+            width: 17,
+            height: 17,
+            rx: i % 3 ? 9 : 1,
+            fill: (i + Math.floor(i / 4)) % 2 ? mid : ink,
+          }),
+        );
+        break;
+      case 6:
+        each(5, (i) => svg(art, "circle", { cx: 46, cy: 46, r: 39 - i * 8, fill: i % 2 ? ink : mid }));
+        break;
+      case 7:
+        each(4, (i) =>
+          svg(art, "rect", {
+            x: 9 + i * 18,
+            y: 30 - i * 4,
+            width: 14,
+            height: 49,
+            fill: i % 2 ? mid : ink,
+            rx: 7,
+            transform: "rotate(25 46 46)",
+          }),
+        );
+        break;
+      case 8:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M46 46 39 8 52 8 60 23Z",
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 60 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 9:
+        each(4, (i) =>
+          svg(art, "path", {
+            d: "M12 44 46 12V44Z",
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 90 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 10:
+        each(6, (i) =>
+          svg(art, "circle", {
+            cx: 46,
+            cy: 22,
+            r: 13,
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 60 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 11:
+        each(3, (i) =>
+          svg(art, "rect", {
+            x: 11 + i * 10,
+            y: 11 + i * 10,
+            width: 70 - i * 20,
+            height: 70 - i * 20,
+            rx: 17,
+            fill: "none",
+            stroke: i % 2 ? ink : mid,
+            "stroke-width": 6,
+          }),
+        );
+    }
+  }
+  return { svg, identity, tone, mark };
+}
+// End of shared project marks.
+
 /* Read-only recap boards. No network or storage outside the local viewer. */
 function createRecap(host) {
   "use strict";
+  const { svg, identity, tone, mark } = createProjectMarks();
   const $ = (id) => document.getElementById(id);
   const paths = {
     play: "M6 3 20 12 6 21Z",
@@ -35,12 +206,6 @@ function createRecap(host) {
     if (parent) parent.append(n);
     return n;
   }
-  function svg(parent, name, attrs) {
-    const n = document.createElementNS("http://www.w3.org/2000/svg", name);
-    for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
-    parent.append(n);
-    return n;
-  }
   function icon(parent, key) {
     const n = svg(parent, "svg", {
       viewBox: "0 0 24 24",
@@ -58,20 +223,6 @@ function createRecap(host) {
   $("recap")
     .querySelectorAll("[data-icon]")
     .forEach((i) => icon(i, i.dataset.icon));
-  const themes = [
-    ["#e0ebff", "#2551db", "#739bff"],
-    ["#d5f4ed", "#00695c", "#23b69c"],
-    ["#ede6ff", "#6441c2", "#aa87ff"],
-    ["#ffe9d5", "#ab4510", "#ff945b"],
-    ["#ffe3ec", "#ad315c", "#fb739f"],
-    ["#e5f2ce", "#436519", "#8abc32"],
-    ["#fceccb", "#915810", "#f1b54b"],
-    ["#def2fc", "#12638a", "#53b9dd"],
-    ["#f5e6fb", "#8236a0", "#ce85ea"],
-    ["#fce6e1", "#a74029", "#ef8a74"],
-    ["#e6eaff", "#4746ad", "#8f90ed"],
-    ["#dbf1e2", "#196744", "#55b985"],
-  ];
   const kinds = {
     release: ["배포", "launch"],
     deployment: ["배포", "launch"],
@@ -455,12 +606,6 @@ function createRecap(host) {
     $("time").textContent =
       info + " · " + data.as_of.slice(0, 16).replace("T", " ") + " (" + data.timezone + ")";
   }
-  // Two independent dimensions keep projects recognizable without storing paths or names.
-  function identity(topic) {
-    let seed = 2166136261;
-    for (const ch of topic.normalize("NFC")) seed = Math.imul(seed ^ ch.codePointAt(0), 16777619) >>> 0;
-    return { color: (seed >>> 8) % themes.length, shape: seed % 12 };
-  }
   function organize() {
     const buckets = new Map();
     for (const r of data.entries) {
@@ -535,144 +680,6 @@ function createRecap(host) {
       el("div", "fill", null, line).style.width = v + "%";
       if (full) el("span", "", number(g.series[i]) + units(), row);
       el("strong", "", pct(v), row);
-    }
-  }
-  function tone(node, g) {
-    const [bg, ink, mid] = themes[g.color];
-    node.style.setProperty("--paper", bg);
-    node.style.setProperty("--ink", ink);
-    node.style.setProperty("--mid", mid);
-  }
-  // Geometry is decorative. No inferred project types or performance scores.
-  function mark(inside, g) {
-    const art = svg(inside, "svg", { viewBox: "0 0 92 92", class: "mark", "aria-hidden": true });
-    const [, ink, mid] = themes[g.color];
-    const each = (n, fn) => {
-      for (let i = 0; i < n; i++) fn(i);
-    };
-    switch (g.shape) {
-      case 0:
-        each(12, (i) =>
-          svg(art, "ellipse", {
-            cx: 46,
-            cy: 46,
-            rx: 40,
-            ry: 14,
-            fill: "none",
-            stroke: i % 3 === 1 ? ink : mid,
-            "stroke-width": 2.2,
-            transform: "rotate(" + 15 * i + " 46 46)",
-          }),
-        );
-        break;
-      case 1:
-        each(6, (i) =>
-          svg(art, "path", {
-            d: "M46 6 85 22 46 39 7 22Z",
-            fill: i % 2 ? mid : ink,
-            transform: "translate(0 " + (46 - i * 9) + ")",
-          }),
-        );
-        break;
-      case 2:
-        each(18, (i) =>
-          svg(art, "path", {
-            d: "M42 5h8l-2 27h-4Z",
-            fill: i % 2 ? mid : ink,
-            transform: "rotate(" + 20 * i + " 46 46)",
-          }),
-        );
-        break;
-      case 3:
-        each(6, (i) =>
-          svg(art, "path", {
-            d: "M8 44C20 18 30 19 47 31S73 43 85 17",
-            transform: "translate(0 " + (i * 7 - 4) + ")",
-            fill: "none",
-            stroke: i % 2 ? mid : ink,
-            "stroke-width": 4.2,
-          }),
-        );
-        break;
-      case 4:
-        each(8, (i) =>
-          svg(art, "path", {
-            d: "M46 46C40 18 44-2 62 11Q76 25 46 46Z",
-            fill: i % 2 ? mid : ink,
-            transform: "rotate(" + i * 45 + " 46 46)",
-          }),
-        );
-        break;
-      case 5:
-        each(16, (i) =>
-          svg(art, "rect", {
-            x: 7 + (i % 4) * 20,
-            y: 7 + Math.floor(i / 4) * 20,
-            width: 17,
-            height: 17,
-            rx: i % 3 ? 9 : 1,
-            fill: (i + Math.floor(i / 4)) % 2 ? mid : ink,
-          }),
-        );
-        break;
-      case 6:
-        each(5, (i) => svg(art, "circle", { cx: 46, cy: 46, r: 39 - i * 8, fill: i % 2 ? ink : mid }));
-        break;
-      case 7:
-        each(4, (i) =>
-          svg(art, "rect", {
-            x: 9 + i * 18,
-            y: 30 - i * 4,
-            width: 14,
-            height: 49,
-            fill: i % 2 ? mid : ink,
-            rx: 7,
-            transform: "rotate(25 46 46)",
-          }),
-        );
-        break;
-      case 8:
-        each(6, (i) =>
-          svg(art, "path", {
-            d: "M46 46 39 8 52 8 60 23Z",
-            fill: i % 2 ? ink : mid,
-            transform: "rotate(" + 60 * i + " 46 46)",
-          }),
-        );
-        break;
-      case 9:
-        each(4, (i) =>
-          svg(art, "path", {
-            d: "M12 44 46 12V44Z",
-            fill: i % 2 ? ink : mid,
-            transform: "rotate(" + 90 * i + " 46 46)",
-          }),
-        );
-        break;
-      case 10:
-        each(6, (i) =>
-          svg(art, "circle", {
-            cx: 46,
-            cy: 22,
-            r: 13,
-            fill: i % 2 ? ink : mid,
-            transform: "rotate(" + 60 * i + " 46 46)",
-          }),
-        );
-        break;
-      case 11:
-        each(3, (i) =>
-          svg(art, "rect", {
-            x: 11 + i * 10,
-            y: 11 + i * 10,
-            width: 70 - i * 20,
-            height: 70 - i * 20,
-            rx: 17,
-            fill: "none",
-            stroke: i % 2 ? ink : mid,
-            "stroke-width": 6,
-          }),
-        );
     }
   }
   function decorate(parent, row) {

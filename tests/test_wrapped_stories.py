@@ -133,6 +133,28 @@ class SelectionTests(unittest.TestCase):
 
 
 class MusicTests(unittest.TestCase):
+    def test_project_marks_follow_the_film_only_in_personal_html(self):
+        import annual_movie
+        stats = dict(period="2026", months=[60], days=9, stories=[
+            ("streak", (6,)), ("duet", (5, 6)), ("crossroads", (6, 2)), ("signature", (1, 5, 9))])
+        topics = ["Projects/One", "Knowledge/Two", "Projects/Three", "Projects/Four"]
+        labels = recap_activity.scene_names(dict(wrapped_stories=[
+            dict(topics=topics[:n], title="Excluded prose") for n in (1, 2, 4, 0)]))
+        self.assertEqual(labels[2], topics)
+        scenes = annual_movie.captions(stats)
+        self.assertEqual([scene["values"] for scene in scenes[1:-1]], [v for _, v in stats["stories"]])
+        self.assertNotIn("Projects/One", json.dumps(scenes))
+        for layout in ("wide", "portrait"):
+            html = recap_activity.interactive(stats, b"x", layout=layout, names=labels)
+            self.assertIn(b"function createStoryArt(", html)
+            self.assertIn(b"function createProjectMarks()", html)
+            self.assertIn(b"Projects/One", html)
+            self.assertNotRegex(html, rb"Excluded prose|function createRecap|fetch\(|localStorage")
+            anonymous = recap_activity.interactive(stats, b"x", layout=layout)
+            self.assertIn(b"function createStoryArt(", anonymous)
+            self.assertNotIn(b"function createProjectMarks()", anonymous)
+            self.assertNotIn(b"Projects/One", anonymous)
+
     def test_themes_are_local_and_based_on_counts_before_names(self):
         stats = dict(period="2026", projects=[70, 20, 10], stories=[("streak", (14,))])
         for projects, stories, key in (

@@ -30,6 +30,15 @@ def player(period, video, *, cues=(), names=None, music=None, layout=None, track
         assets = Path(__file__).parent / "viewer_ui"
         css = (assets / "story_player.css").read_text(encoding="utf-8")
         code = (assets / "story_player.js").read_text(encoding="utf-8")
+        if captions:
+            code = (assets / "story_art.js").read_text(encoding="utf-8") + "\n" + code
+        if names and any(names):
+            # Include only the offline icon factory, never the rest of the viewer.
+            board = (assets / "recap.js").read_text(encoding="utf-8")
+            marks, separator, _ = board.partition("// End of shared project marks.")
+            if not separator:
+                raise ValueError("Missing project marks in the viewer.")
+            code = marks + "\n" + code
         args = json.dumps([cues, False, names or [], captions], separators=(",", ":")).replace("<", r"\u003c")
         code += f'\nplayStories(document.querySelector(".story-stage"),...{args});'
         if music:
