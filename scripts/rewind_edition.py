@@ -60,6 +60,26 @@ def remember(vault, year, revision):
         visibility.put(db, "rewind_opened", dates)
 
 
+def _contents(eligible, entries, leaders):
+    """Count each eligible record once, without journal titles or identifiers."""
+    chapters = {name: defaultdict(list) for name in leaders}
+    for row in eligible:
+        topic = row["topic"]
+        if topic not in chapters:
+            continue
+        path = entries[row["source_id"]]["primary_category"]
+        branch = " / ".join(path[2:]) if "/".join(path[:2]) == topic else ""
+        chapters[topic][branch].append(row["date"])
+    return {topic: [
+        dict(branch=key, records=len(dates), days=len(set(dates)), start=min(dates), end=max(dates))
+        for key, dates in sorted(parts.items(), key=lambda item: (-len(item[1]), item[0].casefold(), item[0]))
+    ] for topic, parts in chapters.items()}
+
+
+def _leaders(days, counts):
+    return sorted(days, key=lambda topic: (-days[topic], -counts[topic], topic.casefold(), topic))[:4]
+
+
 def attach(report, rows, entries):
     """Separate the film, theme and highlights from the full calendar portfolio."""
     year = report["period"]
@@ -89,10 +109,12 @@ def attach(report, rows, entries):
     activity = defaultdict(set)
     for row in eligible:
         activity[row["topic"]].add(row["date"])
+    counts = dict(Counter(row["topic"] for row in eligible))
+    days = {k: len(v) for k, v in activity.items()}
     report["rewind_counts"] = dict(period=year, active_days=len(calendar),
-        calendar_days=calendar, project_days={k: len(v) for k, v in activity.items()},
+        calendar_days=calendar, project_days=days,
         month_counts={m: months[m] for m in report["month_counts"]},
-        project_counts=dict(Counter(row["topic"] for row in eligible)),
+        project_counts=counts, book_pages=_contents(eligible, entries, _leaders(days, counts)),
         highlight_count=highlights)
 
 
@@ -100,7 +122,7 @@ def personal_edition(report):
     """Project aggregate facts into the private player. Never pass rows or evidence IDs."""
     days = report["project_days"]
     counts = report["project_counts"]
-    leaders = sorted(days, key=lambda topic: (-days[topic], -counts[topic], topic.casefold(), topic))
+    leaders = _leaders(days, counts)
     stories = []
     for fact in report["wrapped_stories"]:
         evidence = {key: fact[key] for key in (
@@ -115,5 +137,6 @@ def personal_edition(report):
         stories.append(dict(kind=fact["kind"], topics=topics, evidence=evidence))
     return dict(period=report["period"], topic_count=len(days), active_days=report["active_days"],
                 record_count=sum(counts.values()), calendar_days=report["calendar_days"],
-                leaders=[dict(topic=k, active_days=days[k], record_count=counts[k]) for k in leaders[:4]],
+                leaders=[dict(topic=k, active_days=days[k], record_count=counts[k]) for k in leaders],
+                book_pages=report.get("book_pages", {}),
                 stories=stories)

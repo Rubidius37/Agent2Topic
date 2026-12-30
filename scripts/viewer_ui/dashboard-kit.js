@@ -226,6 +226,12 @@ function presentEdition(edition, ko, open) {
   button.hidden = locked;
   button.textContent = replay ? t("다시 보기","Replay") : t("연말 결산 열기","Open Rewind");
   button.onclick = locked ? null : () => open(year);
+  // The illustration shares the button's eligibility and in-flight guard.
+  const letter = el("edition").querySelector(".letter");
+  if (letter) {
+    letter.style.cursor = locked ? "" : "pointer";
+    letter.onclick = locked ? null : () => button.click();
+  }
   const archive = el("archive");
   const years = edition.opened_years.filter(y => y !== year);
   archive.replaceChildren();

@@ -367,9 +367,13 @@ Dates describe journal entries. They cannot establish hours worked, project star
 Choose **Reveal** to pause and inspect sample records. When no pattern qualifies, the regular recap plays.
 The viewer recalculates stories when it loads the year and leaves saved drafts unchanged.
 
-Choose **Open Rewind** on the dashboard. The annual edition fills the browser and adapts when you rotate the screen. Each long tick on the ring marks one date with eligible activity. Select the number to see monthly totals of active days, pull a book to see a project's record count, or flip the streak pass. The four books are ranked by active days, then record count. Titles and icons match the dashboard.
+Select an available envelope or **Open Rewind** on the dashboard. The seal lifts and the letter unfolds into the calendar. In a saved HTML file, press the seal to begin. Choose **Skip intro** to go straight to the calendar.
 
-Use the arrows to advance or go back. Each scene waits for you unless you turn on automatic playback. The music loops and the graphics keep moving while you wait. Reduced motion keeps the scene still. Use the note and sparkle buttons to control music and effects separately. The card icon opens the evidence view. Closing Rewind returns to annual statistics.
+The annual edition fills the browser and adapts when you rotate the screen. Each long tick on the ring marks one date with eligible activity. Select the number to see monthly totals of active days, pull a book to see a project's record count, or flip the streak pass. The four books are ranked by active days, then record count. Titles and icons match the dashboard.
+
+Inside each book, browse subcategory names, record counts, date ranges and active days. Reading one book is enough to continue. The saved HTML includes those details.
+
+**Next →** appears when the result is fully visible. Press the right arrow to perform the suggested action, then press it again to continue. The left arrow returns to your previous result. Each scene waits for you unless you turn on automatic playback. The music loops and the graphics keep moving while you wait. Reduced motion keeps the scene still. Use the note and sparkle buttons to control music and effects separately. The card icon opens the evidence view. Closing Rewind returns to annual statistics.
 
 Three instrumental themes ship with the viewer. A project with at least 70% of candidates selects **In Orbit**. Otherwise a project streak of at least 14 days selects **Day by Day**. With at least three projects and a leading share below 60%, the remaining years use **Crossfade**. The fallback is **Day by Day**. Selection runs locally.
 

@@ -22,6 +22,10 @@
           <circle r="378" fill="#004639" stroke="#a3d886" stroke-width="2" />
           <circle r="327" fill="#005042" stroke="#baff8e" stroke-dasharray="2 5" stroke-width="2" />
           <g id="ticks"></g>
+          <g class="sweep">
+            <circle r="412" fill="none" stroke="#fffcd0" stroke-width="5" stroke-linecap="round" stroke-dasharray="124 2465"/>
+            <circle r="13" cx="393.5" cy="122" fill="#fffcd0"/>
+          </g>
           <g id="letters"></g>
         </svg>
         <button class="hit">
@@ -41,7 +45,7 @@
             </g></svg
           ><span class="sub"></span>
         </button>
-        <button class="calendar"><b></b><svg viewBox="0 0 500 274"></svg><span></span></button>
+        <div class="calendar"><b></b><svg viewBox="0 0 500 274"></svg><span></span></div>
         <svg class="star a" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
         <svg class="star b" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
       </div>
@@ -154,7 +158,7 @@
     <nav>
       <button id="prev">
         <svg viewBox="0 0 24 24"><path d="M20 12H4l7-7m-7 7 7 7" /></svg></button
-      ><button id="next">
+      ><button id="next" hidden><span></span>
         <svg viewBox="0 0 24 24"><path d="M4 12H20l-7-7m7 7-7 7" /></svg>
       </button>
     </nav>
@@ -165,7 +169,35 @@
     aria-live="polite"
   ></div>
   <div id="cover" hidden>
-    <button id="launch"><span></span><b>Rewind</b><strong></strong></button>
+    <div class="sky" aria-hidden="true"></div>
+    <button id="launch">
+      <span class="postmark"></span>
+      <span class="mail" aria-hidden="true">
+        <span class="wallet">
+          <span class="flap"></span>
+          <span class="sheet">
+            <span class="fold north">
+              <span class="face"><span class="stamp-year"></span></span><span class="reverse"></span>
+            </span>
+            <span class="fold message"><b>Rewind</b></span>
+            <span class="fold south"><span class="face"></span><span class="reverse"></span></span>
+          </span>
+          <span class="pocket"></span>
+          <span class="wax">
+            <svg viewBox="-50 -50 100 100" fill="none">
+              <circle r="44" stroke="#ffa168" stroke-width="2" stroke-dasharray="1 4" />
+              <circle r="37" stroke="#9c1a15" stroke-width="3" />
+              <circle r="35" stroke="#ff9353" stroke-width="2" />
+              <path d="M0 -30Q4 -5 28 0Q5 4 0 30Q-4 5 -28 0Q-5 -4 0 -30Z" fill="#ffe49b"/>
+              <path d="m-21 -14 7 1 -2 7 -6 -2zM16 12l7 1 -2 7 -6 -2z" fill="#ffbe67"/>
+            </svg>
+          </span>
+        </span>
+      </span>
+      <strong></strong>
+    </button>
+    <button id="skip"></button>
+    <div class="grain"></div>
   </div>
 </main>
 <noscript>Rewind requires JavaScript.</noscript>

@@ -1,0 +1,145 @@
+// Optional browser regression test. Run with node --test tests/test_rewind_motion.js
+// with Playwright and Chromium installed. All inputs are synthetic and local.
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+
+let chromium;
+try {
+  ({ chromium } = require("playwright"));
+} catch (error) {
+  if (error.code !== "MODULE_NOT_FOUND") throw error;
+}
+
+const assets = path.join(__dirname, "../scripts/viewer_ui");
+const read = file => fs.readFileSync(path.join(assets, file), "utf8");
+const edition = {
+  product: "Agent2Topic", period: "2024", calendar_days: ["2024-01-02"],
+  active_days: 1, record_count: 6, topic_count: 2, leaders: [
+    {topic: "Alpha", active_days: 1, record_count: 4},
+    {topic: "Beta", active_days: 1, record_count: 2},
+  ],
+  book_pages: {Alpha: [{start: "2024-01-02", end: "2024-01-02", days: 1,
+    branch: "Chapter <one>", records: 4, alongside: ["Art/Ink"]}]},
+  stories: [
+    {kind: "overtake", topics: ["Alpha", "Beta"],
+      evidence: {month: 2, before: [3, 1], after: [1, 4]}},
+    {kind: "duet", topics: ["Alpha", "Beta"], evidence: {shared_days: 1, active_days: [1, 1]}},
+    {kind: "signature", topics: [], evidence: {activity: "feature", days: 3, total: 4}},
+  ],
+};
+const html = `<!doctype html><html lang="en"><style>${read("rewind-player.css")}</style>
+  <body>${read("rewind-player.html")}<script>${read("dashboard-kit.js")}
+  ${read("offline.js")}
+  playRewind(${JSON.stringify(edition)});
+  </script></body></html>`;
+
+test("Rewind waits for the seal, finishes each gesture, and resets on replay", {
+  skip: !chromium && "Install Playwright to exercise the browser player",
+}, async t => {
+  const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
+  t.after(() => browser.close());
+  const page = await browser.newPage({reducedMotion: "no-preference"});
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.setContent(html);
+  const click = selector => page.locator(selector).evaluate(node => node.click());
+  assert.equal(await page.locator(".active").count(), 0);
+  const timeline = await page.evaluate(() => {
+    document.querySelector("#launch").click();
+    return document.querySelector("#cover").getAnimations({subtree: true}).map(a => a.animationName);
+  });
+  for (const name of ["peel", "lift-flap", "pull", "unfold-top", "unfold-bottom", "iris"]) {
+    assert.ok(timeline.includes(name), name);
+  }
+  await page.waitForSelector("#cover", {state: "hidden"});
+  await page.waitForSelector("#year.active");
+  assert.equal(await page.locator("#auto").getAttribute("aria-pressed"), "false");
+  const phase = value => page.waitForFunction(
+    state => document.querySelector("main").dataset.phase === state, value);
+  const hidden = () => page.locator("#next").isHidden();
+  const next = async (state = "choose") => {
+    await phase("ready");
+    assert.equal(await hidden(), false);
+    await click("#next");
+    await phase(state);
+  };
+  await phase("choose");
+  assert.ok(await hidden());
+  await click("#next");
+  assert.ok(await page.locator("#year").isVisible());
+  await page.keyboard.press("ArrowRight");
+  await phase("playing");
+  assert.ok(await hidden());
+  await next();
+  await click(".spine:first-of-type");
+  assert.ok(await hidden());
+  await phase("ready");
+  assert.equal(await page.locator(".lines strong").textContent(), "4 records");
+  assert.match(await page.locator(".lines").textContent(), /Chapter <one>/);
+  await click(".volume:nth-child(2)");
+  assert.ok(await hidden());
+  await phase("ready");
+  assert.equal(await page.locator(".endpaper h3").textContent(), "Beta");
+  await next();
+  const answer = () => page.locator("section.race .winner b").textContent();
+  assert.equal(await answer(), "Alpha");
+  await click("section.race .tile:nth-child(2)");
+  assert.equal(await answer(), "Alpha");
+  await page.waitForSelector("[data-verdict=correct] .prize");
+  assert.ok(await hidden(), "leave time for the verdict, including the burst");
+  await phase("ready");
+  assert.equal(await answer(), "Beta");
+  await click("section.race .tile:first-child");
+  assert.equal(await answer(), "Beta");
+  assert.equal(await page.locator(".verdict").count(), 1);
+  await next();
+  await click("section.duet .tile:first-child");
+  assert.ok(await hidden());
+  assert.match(await page.locator("#help").textContent(), /other/);
+  await click("section.duet .tile:nth-child(2)");
+  await phase("ready");
+  assert.equal(await page.locator(".joint").textContent(), "1 day");
+  await next();
+  await click(".key:first-child");
+  await phase("ready");
+  await page.waitForSelector("[data-verdict=missed] .evidence");
+  assert.match(await page.locator("section.keys .evidence").textContent(), /75%/);
+  await click("#prev");
+  await phase("ready");
+  assert.equal(await page.locator("section.duet.active.joined").count(), 1);
+  await next("ready");
+  await next("ready");
+  await click("#next");
+  await click("#skip");
+  await phase("choose");
+  assert.equal(await answer(), "Alpha");
+  assert.equal(await page.locator(".joined, .verdict, .reading").count(), 0);
+  await page.goto("about:blank");
+  await page.setContent(html);
+  await click("#launch");
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await page.waitForSelector("#cover", {state: "hidden"});
+  for (let i = 0; i < 3; i++) {
+    await phase("choose");
+    await click("#help");
+    await phase("ready");
+    if (i < 2) await click("#next");
+  }
+  assert.equal(await answer(), "Beta");
+  assert.equal(await page.locator("[data-verdict=answer]").count(), 1);
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  // Turning on auto at a completed result must leave its verdict intact.
+  await click("#auto");
+  await phase("ready");
+  assert.equal(await page.locator("section.race").getAttribute("data-verdict"), "answer");
+  await page.waitForSelector("section.duet.active");
+  await click("#auto");
+  assert.equal(await page.locator("#auto").getAttribute("aria-pressed"), "false");
+  await click("#help");
+  await phase("ready");
+  assert.equal(await page.locator(".joint").textContent(), "1 day");
+  assert.deepEqual(errors, []);
+});

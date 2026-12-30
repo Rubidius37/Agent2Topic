@@ -64,9 +64,9 @@ function playRewind(data) {
   $("#date").textContent = data.period + t(" · 12월 20일까지", " · Through Dec 20");
   const topicCount = number(data.topic_count) + (a ? t("개 프로젝트", " projects") : t("개 주제", " topics"));
   const pages = [];
-  function register(page, title, help, action, auto = action) {
+  function register(page, title, help, action, auto = action, reset = null) {
     page.setAttribute("aria-label", title);
-    pages.push({ page, title, help, action, auto });
+    pages.push({ page, title, help, action, auto, reset, done: false });
   }
   const first = Date.parse(data.period + "-01-01");
   const length = 1 + (Date.parse(data.period + "-12-20") - first) / 86400000;
@@ -85,19 +85,25 @@ function playRewind(data) {
   }
   $(".calendar b").textContent = t("기록이 가장 잦았던 달은?", "Your busiest month");
   label($(".hit"), days(data.active_days) + " · " + showMonths);
-  label($(".calendar"), t("월별 기록 닫기", "Close monthly view"));
+  label($(".calendar"), t("월별 기록일 수", "Active days by month"));
   const showCalendar = () => {
-    const open = $("#year").classList.toggle("show");
-    $("#help span").textContent = open ? t("다시 원으로 보기", "Back to the year") : showMonths;
-    $(open ? ".calendar" : ".hit").focus({ preventScroll: true });
+    $("#year").classList.add("show");
+    $(".calendar").inert = false;
+    $(".hit").inert = true;
   };
-  $(".hit").onclick = $(".calendar").onclick = showCalendar;
+  $(".calendar").inert = true;
+  $(".hit").onclick = showCalendar;
   register(
     $("#year"),
     yearPrompt,
-    () => ($("#year").classList.contains("show") ? t("다시 원으로 보기", "Back to the year") : showMonths),
+    showMonths,
     showCalendar,
-    null,
+    showCalendar,
+    () => {
+      $("#year").classList.remove("show");
+      $(".calendar").inert = true;
+      $(".hit").inert = false;
+    },
   );
   const counts = Array(12).fill(0);
   $(".rays").innerHTML = range(
@@ -159,7 +165,7 @@ function playRewind(data) {
     (i) =>
       '<g transform="translate(' +
       (i * 41 + 20) +
-      ' 0)"><rect fill="' +
+      ' 0)" style="--arrive:' + (300 + 46 * i) + 'ms"><rect fill="' +
       (counts[i] === peak ? "#ff8a63" : "#dcff60") +
       '" width="31" height="' +
       counts[i] * scale +
@@ -176,6 +182,7 @@ function playRewind(data) {
   const peaks = counts.flatMap((n, i) => (n === peak ? [month(i + 1)] : []));
   $(".calendar span").textContent =
     peaks.slice(0, 3).join(" · ") + (peaks.length > 3 ? " …" : "") + "  /  " + days(peak);
+  add($(".calendar"), "small", "year-sum", days(data.active_days) + "  ·  " + records(data.record_count));
   const flare = '<path d="M0 -98C7 -20 15 -12 93 0C15 9 10 16 0 98C-9 16 -14 11 -92 0C-13 -9 -7 -16 0 -98Z"/>';
   all(".star").forEach(
     (s) =>
@@ -229,6 +236,8 @@ function playRewind(data) {
         (-16 + i * 4) +
         '" stroke-width="1.6"/>',
     );
+  $("#bands").insertAdjacentHTML("beforeend",
+    '<use href="#wire" class="trail" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none"/>');
   $("#shine").innerHTML = [
     [170, 405, 0.48],
     [1250, 295, 0.92],
@@ -260,8 +269,8 @@ function playRewind(data) {
     $(".seal textPath").textContent = ("REWIND ✶ " + data.period + " ✶ ").repeat(2);
     $(".stack").style.setProperty("--size", books.length);
     $("#caption").textContent = name(books[0].topic) + " · " + days(books[0].active_days);
-    let picked = -1;
-    books.forEach(({ topic, active_days, record_count }, i) => {
+    let picked = -1, resizePages;
+    books.forEach(({ topic, active_days }, i) => {
       const [cloth, text, x, y, w, h] = colors[i];
       const el = add($(".stack"), "button", "spine");
       el.style.cssText =
@@ -294,21 +303,173 @@ function playRewind(data) {
       add(el, "em", "", active_days);
       add(el, "small", "", t("일", active_days === 1 ? "day" : "days"));
       el.style.setProperty("--label", "#fffdf2");
-      label(el, topic + " · " + days(active_days));
-      el.setAttribute("aria-pressed", false);
-      el.onclick = () => {
-        picked = i;
-        all(".spine").forEach((v, j) => {
-          v.classList.toggle("open", i === j);
-          v.setAttribute("aria-pressed", i === j);
-          v.style.zIndex = i === j ? 6 : 4 - j;
-        });
-        $("#caption").textContent = topic + " · " + days(active_days) + " · " + records(record_count);
-      };
     });
-    register($("#shelf"), title, t("책을 꺼내 기록 수 보기", "Pull a book to see counts"), () =>
-      all(".spine")[(picked + 1) % books.length].click(),
-    );
+    const shelf = $("#shelf");
+    const book = add(shelf, "article", "book");
+    const spread = add(book, "div", "spread");
+    const front = add(spread, "div", "front-board");
+    const liner = add(spread, "div", "endpaper");
+    const right = add(spread, "div", "chapter");
+    const controls = add(book, "div", "volumes");
+    const volumes = books.map((entry, index) => {
+      const button = add(controls, "button", "reading-control volume");
+      button.style.setProperty("--binding", colors[index][0]);
+      icon(button, entry.topic);
+      add(button, "span", "", pad(index + 1));
+      label(button, name(entry.topic));
+      button.onclick = () => read(index);
+      return button;
+    });
+    const back = add(controls, "button", "reading-control stack-link", t("책장으로", "Bookshelf"));
+    back.onclick = () => {
+      reset();
+      phase("playing");
+      afterMotion(pages[position], () => phase("ready"));
+    };
+    function read(index) {
+      if (index === picked) return;
+      const item = books[index];
+      resizePages?.disconnect();
+      const parts = data.book_pages?.[item.topic] || [];
+      const spine = all(".spine")[index];
+      const bounds = spine.getBoundingClientRect();
+      const change = picked >= 0;
+      picked = index;
+      book.hidden = false;
+      shelf.classList.add("reading");
+      $(".library").inert = true;
+      const [cloth, ink] = colors[index];
+      book.style.setProperty("--binding", cloth);
+      book.style.setProperty("--type", ink);
+      const rect = spread.getBoundingClientRect();
+      book.style.setProperty("--from", (bounds.top + bounds.height / 2 - rect.top - rect.height / 2) + "px");
+      all(".spine").forEach((v, i) => {
+        v.classList.toggle("open", index === i);
+        v.setAttribute("aria-pressed", index === i);
+        volumes[i].setAttribute("aria-pressed", index === i);
+      });
+      const path = item.topic.split("/");
+      const heading = name(item.topic);
+      const series = "VOL. " + pad(index + 1) + "   /   " + data.period;
+      front.replaceChildren();
+      add(front, "small", "", series);
+      icon(front, item.topic);
+      add(front, "b", "", heading);
+      liner.replaceChildren();
+      add(liner, "small", "", series);
+      icon(liner, item.topic);
+      add(liner, "h3", "", path.at(-1));
+      add(liner, "p", "", path.slice(0, -1).join(" / "));
+      add(liner, "strong", "", days(item.active_days));
+      add(liner, "span", "", records(item.record_count));
+      right.replaceChildren();
+      const head = add(right, "div", "chapter-title");
+      add(head, "b", "", a ? t("세부 기록", "Chapters") : t("기록한 날", "Journal dates"));
+      add(head, "small", "", data.period + "  ✳  " + pad(index + 1));
+      const list = add(right, "ol", "lines");
+      list.tabIndex = 0;
+      list.setAttribute("aria-label", item.topic);
+      for (const [j, part] of parts.entries()) {
+        const row = add(list, "li", "");
+        row.style.setProperty("--order", Math.min(j, 4));
+        const dates = short(part.start) + (part.end && part.start !== part.end ? " – " + short(part.end) : "");
+        if (a) {
+          const path = part.branch.split(" / ");
+          add(row, "b", "", path.pop() || t("프로젝트 공통", "General"));
+          add(row, "small", "", [...path, dates + "  ·  " + days(part.days)].join("  /  "));
+        } else {
+          add(row, "b", "", dates + "   " + weekdays[new Date(part.start).getUTCDay()]);
+          const others = part.alongside.map(p => p.split("/").pop());
+          if (others.length) add(row, "small", "", t("같은 날  ", "Also that day  ") + others.join(" · "));
+        }
+        add(row, "strong", "", records(part.records));
+      }
+      if (!parts.length) add(list, "li", "", item.topic + " · " + records(item.record_count));
+      const foot = add(right, "div", "chapter-foot");
+      add(foot, "span", "", a ? t("기록 수 순", "By record count") : t("날짜순", "By date"));
+      const pagination = add(foot, "div", "pagination");
+      const earlier = add(pagination, "button", "reading-control", "‹");
+      const counter = add(pagination, "span", "");
+      const later = add(pagination, "button", "reading-control", "›");
+      label(earlier, t("앞쪽 읽기", "Previous page"));
+      label(later, t("뒷쪽 읽기", "Next page"));
+      counter.setAttribute("aria-live", "polite");
+      const rows = [...list.children];
+      let starts, current;
+      function display(n) {
+        current = n;
+        const until = starts[n + 1] ?? rows.length;
+        rows.forEach((row, j) => {
+          row.hidden = j < starts[n] || j >= until;
+          row.style.setProperty("--order", Math.min(j - starts[n], 4));
+        });
+        list.scrollTop = 0;
+        counter.textContent = (n + 1) + " / " + starts.length;
+        earlier.hidden = n === 0;
+        later.hidden = n === starts.length - 1;
+      }
+      function turn(n) {
+        if (n < 0 || n >= starts.length) return;
+        book.classList.remove("browse", "unfold");
+        void book.offsetWidth;
+        book.classList.add("browse");
+        display(n);
+        phase("playing");
+        afterMotion(pages[position], () => phase("ready"));
+      }
+      earlier.onclick = () => turn(current - 1);
+      later.onclick = () => turn(current + 1);
+      // Measure in layout space, independent of perspective and the cover rotation.
+      let lastSize;
+      const paginate = () => {
+        const size = [list.clientWidth, list.clientHeight].join("/");
+        if (size === lastSize || !list.clientHeight) return;
+        lastSize = size;
+        const first = starts?.[current] || 0;
+        rows.forEach(row => row.hidden = false);
+        starts = [0];
+        let height = 0;
+        rows.forEach((row, j) => {
+          if (height && height + row.offsetHeight > list.clientHeight - 2) {
+            starts.push(j);
+            height = 0;
+          }
+          height += row.offsetHeight;
+        });
+        display(starts.filter(i => i <= first).length - 1);
+      };
+      book.classList.remove("browse", "unfold");
+      void book.offsetWidth;
+      book.classList.add(change ? "browse" : "unfold");
+      paginate();
+      resizePages = new ResizeObserver(paginate);
+      resizePages.observe(list);
+      if (change || pages[position].done) {
+        phase("playing");
+        afterMotion(pages[position], () => phase("ready"));
+      }
+    }
+    const weekdays = ko ? [..."일월화수목금토"].map(d => d + "요일") :
+      ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const reset = () => {
+      resizePages?.disconnect();
+      book.hidden = true;
+      shelf.classList.remove("reading");
+      $(".library").inert = false;
+      picked = -1;
+      all(".spine").forEach(v => {
+        v.classList.remove("open");
+        v.setAttribute("aria-pressed", false);
+      });
+    };
+    book.hidden = true;
+    books.forEach((item, i) => {
+      const button = all(".spine")[i];
+      button.onclick = () => read(i);
+      label(button, item.topic + " · " + days(item.active_days));
+    });
+    const pull = () => read(0);
+    register(shelf, title, t("한 권 골라 펼치기", "Choose a book"), pull, pull, reset);
   }
 
   function pass(story) {
@@ -333,21 +494,27 @@ function playRewind(data) {
     icon($(".back b"), path);
     $(".back b").prepend($(".back .mark"));
     const grid = $(".stamps");
-    grid.style.setProperty("--n", Math.min(e.days, 10));
+    const columns = e.days <= 30 ? Math.min(e.days, 10) : e.days <= 60 ? 12 : 28;
+    grid.style.setProperty("--n", columns);
+    grid.style.setProperty("--rows", Math.ceil(e.days / columns));
     grid.classList.toggle("dense", e.days > 10);
-    if (e.days > 30) grid.classList.add("dots");
+    if (e.days > 60) grid.classList.add("dots");
+    if (e.days > 30) grid.classList.add("compact");
     for (let i = 0; i < e.days; i++) {
       const day = dayAt(e.start, i);
-      const stamp = add(grid, "span", "", e.days <= 30 ? day.slice(-2) : "");
+      const stamp = add(grid, "span", "", e.days <= 60 ? day.slice(-2) : "");
+      if (i === 0 || day.endsWith("-01")) stamp.classList.add("new-month");
       stamp.title = day;
+      stamp.style.setProperty("--arrive", 490 + Math.round(810 * i / e.days) + "ms");
       stamp.style.rotate = [2, -6, 3, -1, 6, -4, 0, -6, 4][i % 9] + "deg";
     }
     $(".back .serial").textContent = path
       ? days(e.active_days) + " · " + records(e.record_count)
       : e.start + " → " + e.end;
     $(".tagline").textContent = (path ? path + " · " : "") + e.start + " → " + e.end;
-    b.onclick = () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
-    register($("#run"), title, flip, () => b.click());
+    b.onclick = () => b.setAttribute("aria-pressed", true);
+    const turn = () => b.click();
+    register($("#run"), title, flip, turn, turn, () => b.setAttribute("aria-pressed", false));
   }
 
   // Editorial scenes built from the same approved facts as the calendars and passes.
@@ -363,11 +530,12 @@ function playRewind(data) {
     const subject = topics[0],
       subjectName = subject ? name(subject) : "";
     add(page, "div", "grain");
+    let reset;
     function finish(skin, title, hint, action, auto = action) {
       page.classList.add(skin);
       heading.textContent = title;
       kicker.textContent = data.period + "   /   " + skin.toUpperCase();
-      register(page, title, hint, action, auto);
+      register(page, title, hint, action, auto, reset);
     }
     function tile(path, index) {
       const button = add(object, "button", "tile");
@@ -377,16 +545,54 @@ function playRewind(data) {
       add(button, "b", "", name(path));
       return button;
     }
-    function flip(b, update) {
-      b.setAttribute("aria-pressed", false);
-      b.onclick = () => {
-        const on = b.getAttribute("aria-pressed") !== "true";
-        b.setAttribute("aria-pressed", on);
-        page.classList.toggle("turned", on);
-        update(on);
+    function flip(b, delay, update) {
+      reset = () => {
+        b.setAttribute("aria-pressed", false);
+        page.classList.remove("turned");
+        update(false);
       };
-      update(false);
+      b.onclick = () => {
+        b.setAttribute("aria-pressed", true);
+        page.classList.add("turned");
+        revealAt(page, delay, () => update(true));
+      };
+      reset();
       return () => b.click();
+    }
+    // A guess and a neutral reveal have distinct endings. The score is the
+    // actual measure behind the answer; the celebration never alters it.
+    function verdict(choice, winner, answer, fact, ratio) {
+      const state = choice == null ? "answer" : choice === winner ? "correct" : "missed";
+      page.dataset.verdict = state;
+      const ticket = add(art, "div", "verdict");
+      ticket.setAttribute("role", "status");
+      const badge = add(ticket, "div", "prize");
+      const ribbon = state === "correct" ? t("정답!", "YES!") : state === "missed"
+        ? t("아깝다!", "OOPS!") : t("정답은", "REVEAL");
+      add(badge, "b", "", ribbon);
+      const copy = add(ticket, "div", "evidence");
+      add(copy, "b", "", answer);
+      add(copy, "span", "", fact);
+      if (ratio != null) {
+        const meter = add(copy, "div", "measure");
+        add(meter, "i", "").style.width = 100 * ratio + "%";
+      }
+      const foam = add(page, "div", "streamers");
+      foam.setAttribute("aria-hidden", "true");
+      const amount = state === "correct" ? 38 : 14;
+      for (let i = 0; i < amount; i++) {
+        const flake = add(foam, "i", "");
+        const theta = i * 2 * Math.PI / amount;
+        flake.style.setProperty("--dx", Math.cos(theta) * (39 + i % 7 * 4) + "vw");
+        flake.style.setProperty("--dy", Math.sin(theta) * (30 + i % 5 * 7) + "vh");
+        flake.style.setProperty("--lag", (i % 5) * 42 + "ms");
+      }
+      if (choice != null) tap();
+    }
+    function clearVerdict() {
+      delete page.dataset.verdict;
+      page.querySelector(".verdict")?.remove();
+      page.querySelector(".streamers")?.remove();
     }
     if (kind === "first_page" || kind === "discovery" || kind === "debut") {
       const opening = kind === "first_page",
@@ -396,15 +602,18 @@ function playRewind(data) {
       icon(scene, subject);
       const date = add(scene, "strong", "", short(when));
       add(b, "span", "tape");
+      const imprint = add(b, "span", "photo-stamp");
+      add(imprint, "small", "", opening ? "NO. 01" : "DEBUT");
+      add(imprint, "strong", "", short(when));
       const hint = t("사진을 눌러 기록 보기", "Tap the print to reveal");
       label(b, hint);
-      const action = flip(b, (on) => {
+      const action = flip(b, 540, (on) => {
         date.textContent = on && !opening ? days(e.active_days || e.days) : short(when);
         b.querySelector("b").textContent = on ? subjectName : when;
         detail.textContent = on
           ? opening
-            ? subject
-            : days(e.active_days || e.days) + (e.count ? " · " + records(e.count) : "")
+            ? t("첫날 기록한 대표 주제 " + e.primary_topics + "개 중 하나", "One of " + e.primary_topics + " primary topics on day one")
+            : t(short(when) + " 첫 등장", "First seen " + short(when)) + (e.count ? " · " + records(e.count) : "")
           : t("이 날짜에 어떤 기록이 있었을까요?", "What did you record that day?");
       });
       finish(
@@ -423,12 +632,23 @@ function playRewind(data) {
         ? t("올해의 관심사", "A recurring interest")
         : t("나의 기록 지도", "Your topic map");
       const hint = t("레코드를 눌러 펼치기", "Spin the record");
+      const sound = add(object, "div", "soundwave");
+      sound.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < 43; i++) {
+        const bar = add(sound, "i", "");
+        bar.style.setProperty("--h", 7 + ((i + 3) * 17 % 31) + "vmin");
+        bar.style.setProperty("--beat", i % 7 * -97 + "ms");
+        bar.style.setProperty("--sweep", Math.abs(i - 21) * 28 + "ms");
+      }
       const disc = add(object, "button", "vinyl");
       label(disc, hint);
       const sleeve = add(disc, "span", "sleeve");
       for (const item of interest ? [{ topic: subject }] : data.leaders || []) icon(sleeve, item.topic);
       const stat = add(disc, "strong", "");
-      const action = flip(disc, (on) => {
+      const track = add(disc, "span", "single");
+      add(track, "b", "", interest ? Math.round(100 * e.active_days / e.total_days) + "%" : number(e.topic_count));
+      add(track, "small", "", interest ? t("전체 기록일 중", "of active days") : t("전체 주제", "total topics"));
+      const action = flip(disc, 460, (on) => {
         stat.textContent = interest
           ? on
             ? days(e.active_days)
@@ -453,29 +673,37 @@ function playRewind(data) {
         const b = tile(path, i);
         b.setAttribute("aria-pressed", false);
         b.onclick = () => {
-          if (page.classList.contains("joined")) {
-            page.classList.remove("joined");
-            buttons.forEach((x) => x.setAttribute("aria-pressed", false));
-            detail.textContent = join;
-            total.textContent = "+";
-            return;
-          }
+          if (b.getAttribute("aria-pressed") === "true") return;
           b.setAttribute("aria-pressed", true);
           detail.textContent = path + (e.active_days ? " · " + days(e.active_days[i]) : "");
           if (buttons.every((x) => x.getAttribute("aria-pressed") === "true")) {
             page.classList.add("joined");
-            total.textContent = days(shared);
-            detail.textContent = t("함께 기록한 날", "Days recorded together") + " · " + days(shared);
+            revealAt(page, 550, () => {
+              total.textContent = days(shared);
+              const base = e.days ?? Math.min(...e.active_days || [0]);
+              detail.textContent = base
+                ? t("더 적게 기록한 쪽의 " + days(base) + " 중 " + days(shared) + "을 함께했어요.",
+                    days(shared) + " together out of " + days(base) + " for the less frequent topic.")
+                : t("함께 기록한 날", "Days recorded together") + " · " + days(shared);
+            });
           }
         };
         return b;
       });
       const total = add(object, "strong", "joint", "+");
+      const pair = add(object, "div", "pairing");
+      pair.setAttribute("aria-hidden", "true");
+      for (const angle of [-24, 24]) {
+        add(pair, "i", "").style.rotate = angle + "deg";
+      }
       detail.textContent = join;
-      const connect = () => {
-        if (!page.classList.contains("joined")) buttons.forEach((x) => x.click());
-        else buttons[0].click();
+      reset = () => {
+        page.classList.remove("joined");
+        buttons.forEach((x) => x.setAttribute("aria-pressed", false));
+        detail.textContent = join;
+        total.textContent = "+";
       };
+      const connect = () => buttons.filter(b => b.getAttribute("aria-pressed") !== "true").forEach(b => b.click());
       finish("duet", t("올해의 단짝", "Better together"), t("두 기록 연결하기", "Connect the pair"), connect);
     } else if (kind === "overtake" || kind === "reversal") {
       const to = e.month || Number(e.end.slice(-2));
@@ -484,32 +712,49 @@ function playRewind(data) {
         add(b, "strong", "");
         return b;
       });
-      const hint = t("다음 달 1위 맞히기", "Pick next month’s leader");
+      const unit = a ? records : days;
+      const winner = e.after[1] > e.after[0] ? 1 : 0;
       let after = false;
       function turn(choice) {
-        after = !after;
-        update(choice);
+        pending?.();
+        after = true;
+        update(choice, true);
       }
-      function update(choice) {
+      function update(choice, moving = false) {
         const counts = after ? e.after : e.before;
         racers.forEach((b, i) => {
           b.onclick = () => turn(i);
           b.style.setProperty("--progress", (100 * counts[i]) / Math.max(...counts) + "%");
-          b.classList.toggle("winner", counts[i] === Math.max(...counts));
-          b.querySelector("strong").textContent = a ? records(counts[i]) : days(counts[i]);
           b.setAttribute("aria-pressed", after && choice === i);
         });
-        heading.textContent = month(after ? to : to - 1) + t("의 선두", " in the lead");
-        detail.textContent = after
-          ? (choice === 1 ? t("맞혔어요! ", "Correct! ") : "") +
-            name(topics[1]) +
-            t(" · 새로운 1위", " · New leader")
-          : month(to) + t("에는 어느 쪽이 1위일까요?", " — who takes over?");
+        page.classList.toggle("turned", after);
+        const showResult = () => {
+          racers.forEach((b, i) => {
+            b.classList.toggle("winner", counts[i] === Math.max(...counts));
+            b.querySelector("strong").textContent = a ? records(counts[i]) : days(counts[i]);
+          });
+          heading.textContent = month(after ? to : to - 1) + t("의 선두", " in the lead");
+          if (after) {
+            const count = e.after[winner], margin = count - e.after[1 - winner];
+            const comparison = unit(e.before[winner]) + " → " + unit(count);
+            verdict(choice, winner, name(topics[winner]), comparison + "   ·   " +
+              t(unit(margin) + " 차이로 1위", "Won by " + unit(margin)), null);
+          } else {
+            detail.textContent = t(month(to) + "에는 어느 쪽이 1위일까요?", "Who leads in " + month(to) + "?");
+          }
+        };
+        if (moving) revealAt(page, 770, showResult);
+        else showResult();
       }
+      reset = () => {
+        clearVerdict();
+        after = false;
+        update();
+      };
       finish(
         "race",
         t("순위가 바뀐 순간", "A change in the lead"),
-        () => (after ? t("이전 달 보기", "Previous month") : hint),
+        t("정답 보기", "Reveal answer"),
         () => turn(),
         () => {
           if (!after) turn();
@@ -526,10 +771,18 @@ function playRewind(data) {
       icon(left, subject);
       add(right, "em", "", short(e.end));
       icon(right, subject);
+      const timecode = add(object, "div", "timecode");
+      timecode.setAttribute("aria-hidden", "true");
+      add(timecode, "span", "", short(e.start));
+      const line = add(timecode, "i", "");
+      line.setAttribute("aria-hidden", "true");
+      add(timecode, "span", "", short(e.end));
       const hint = t("필름을 눌러 날짜 보기", "Develop the film");
       label(b, hint);
-      const action = flip(b, (on) => {
-        detail.textContent = on ? short(e.start) + " → " + short(e.end) + " · " + subject : subject;
+      const action = flip(b, 750, (on) => {
+        detail.textContent = !on ? subject : subject + " · " + (memory
+          ? t("첫 기록부터 마지막까지 " + days(gap), days(gap) + " from first to last")
+          : t(days(gap) + " 동안 기록이 없다가 다시 등장했어요", days(gap) + " without a note"));
         middle.textContent = on ? days(gap) : "?";
       });
       finish(
@@ -550,20 +803,34 @@ function playRewind(data) {
         ? ["실험", "측정", "기능 추가", "버그 수정", "의사 결정", "배포", "검토"]
         : ["Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review"];
       const buttons = [];
-      const hint = t("하나를 골라 확인하기", "Pick one to reveal");
       function reveal(choice) {
+        pending?.();
+        buttons.forEach((button, i) => {
+          button.classList.remove("match", "miss");
+          button.classList.toggle("picked", i === choice);
+          button.style.setProperty("--arrive", ((i - (choice ?? 0) + options.length) % options.length) * 55 + "ms");
+        });
+        page.classList.remove("scanning");
+        void object.offsetWidth;
+        page.classList.add("scanning");
+        revealAt(page, 260 + options.length * 55, () => {
+          page.classList.remove("scanning");
+          answerKey(choice);
+        });
+      }
+      function answerKey(choice) {
         buttons.forEach((b, i) => {
           b.classList.toggle("match", options[i] === answer);
           b.classList.toggle("miss", choice === i && options[i] !== answer);
         });
-        const prefix = choice != null && options[choice] === answer ? t("맞혔어요! ", "Correct! ") : "";
-        detail.textContent =
-          prefix +
-          buttons[options.indexOf(answer)].textContent +
-          " · " +
-          days(signature ? e.days : e.month_days) +
-          " / " +
-          days(signature ? e.total : e.active_days);
+        const count = signature ? e.days : e.month_days;
+        const total = signature ? e.total : e.active_days;
+        const score = count / total;
+        const index = options.indexOf(answer);
+        const result = buttons[index].textContent;
+        const fact = t("기록한 " + days(total) + " 중 " + days(count),
+          count + " of " + total + " active days") + "   ·   " + Math.round(score * 100) + "%";
+        verdict(choice, index, signature ? result : result + "  ·  " + subjectName, fact, score);
       }
       options.forEach((value, i) => {
         const b = add(object, "button", "key", signature ? labels[i] : month(value));
@@ -573,6 +840,12 @@ function playRewind(data) {
       detail.textContent = signature
         ? t("기록한 날이 가장 많은 활동", "Most days with this activity")
         : subject;
+      const question = detail.textContent;
+      reset = () => {
+        clearVerdict();
+        buttons.forEach((button) => button.classList.remove("match", "miss", "picked"));
+        detail.textContent = question;
+      };
       finish(
         "keys",
         signature
@@ -592,13 +865,23 @@ function playRewind(data) {
       icon(front, subject);
       const total = add(b, "strong", "");
       const note = agenda ? short(e.day || e.start) : t("하위 주제", "Subtopics");
-      const sample = topics.map(name).join(" · ");
+      const samples = agenda ? topics : (e.children || []).map(child => subject + "/" + child);
+      for (const [i, path] of samples.entries()) {
+        const tag = add(object, "div", "pennant");
+        tag.style.setProperty("--side", i % 2 ? 1 : -1);
+        tag.style.setProperty("--row", (i < 2 && samples.length > 2) ? -1 : i >= 2 ? 1 : 0);
+        tag.style.setProperty("--lag", 550 + i * 160 + "ms");
+        icon(tag, path);
+        add(tag, "b", "", name(path));
+        tag.title = path;
+      }
       const result = agenda
-        ? note + " · " + (amount > topics.length ? t("일부 · ", "Including · ") : "") + sample
-        : subjectName + " · " + t("이틀 이상 기록한 하위 주제", "Subtopics on two or more days");
+        ? note + " · " + (a ? t("프로젝트", "Projects") : t("주제", "Topics")) +
+          (amount > samples.length ? t(" " + amount + "개 중 " + samples.length + "개", " · " + samples.length + " of " + amount) : "")
+        : subjectName + " · " + t("각각 이틀 이상 기록한 하위 주제", "Subtopics on two or more days");
       const hint = t("배지를 눌러 펼치기", "Open the badge");
       label(b, hint);
-      const action = flip(b, (on) => {
+      const action = flip(b, 530, (on) => {
         total.textContent = on ? number(amount) + t("개", "") : note;
         detail.textContent = on
           ? result
@@ -616,13 +899,28 @@ function playRewind(data) {
     else drawStory(story);
   }
   const end = add(root, "section", "poster finale");
+  const paper = add(end, "div", "confetti");
+  paper.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 30; i++) {
+    const fleck = add(paper, "i", "");
+    fleck.style.left = ((i * 37) % 100) + "%";
+    fleck.style.setProperty("--fall", 3.8 + (i % 9) * .45 + "s");
+    fleck.style.setProperty("--drift", (i % 2 ? -1 : 1) * (3 + i % 7) + "vw");
+    fleck.style.setProperty("--wait", .83 + (i % 13) * .19 + "s");
+  }
   const receipt = add(end, "div", "receipt");
   add(receipt, "small", "", data.product + "    /    " + data.period);
   add(receipt, "h2", "", t("기록으로 남은 한 해", "A year on the record"));
   add(receipt, "b", "total", records(data.record_count));
   add(receipt, "p", "", days(data.active_days) + " · " + topicCount);
   const logos = add(receipt, "div", "logos");
-  for (const item of data.leaders || []) icon(logos, item.topic);
+  for (const [i, item] of (data.leaders || []).entries()) {
+    const row = add(logos, "div", "line-item");
+    row.style.setProperty("--lag", 1.19 + .15 * i + "s");
+    icon(row, item.topic);
+    add(row, "b", "", name(item.topic)).title = item.topic;
+    add(row, "span", "", days(item.active_days));
+  }
   add(receipt, "small", "until", $("#date").textContent);
   add(end, "div", "grain");
   register(
@@ -641,6 +939,32 @@ function playRewind(data) {
     ctx,
     started = false;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  // A reveal belongs to its scene. Settle the previous one on navigation or
+  // another choice so the card is always consistent when revisited.
+  let pending;
+  function revealAt(page, delay, paint) {
+    pending?.();
+    if (reduced.matches || !page.classList.contains("active")) return paint();
+    const line = page.querySelector(".detail, #caption");
+    const exit = line.animate(
+      [{ opacity: 1 }, { opacity: 0, transform: "translateY(12px)" }],
+      { duration: 180, delay: delay - 180, fill: "forwards" },
+    );
+    const settle = () => {
+      if (pending !== settle) return;
+      pending = null;
+      exit.cancel();
+      paint();
+    };
+    pending = settle;
+    exit.finished.then(() => {
+      if (pending !== settle) return;
+      settle();
+      line.animate([{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }],
+        { duration: 380, easing: "ease-out" });
+      tap();
+    }, settle);
+  }
   const parentMessage = (msg) => {
     if (embedded) parent.postMessage(msg, "*");
   };
@@ -668,7 +992,7 @@ function playRewind(data) {
   }
   // A very short filtered paper rustle. The independent local theme keeps looping while held.
   function tap() {
-    if (!fx || muted || ctx?.state !== "running") return;
+    if (!fx || muted || document.hidden || ctx?.state !== "running") return;
     const n = ctx.createBufferSource(),
       gain = ctx.createGain(),
       filter = ctx.createBiquadFilter();
@@ -710,40 +1034,94 @@ function playRewind(data) {
   label($("#close"), t("연간 통계로 이동", "Exit to yearly stats"));
   $("#close").onclick = close;
 
-  function schedule(reveal = false) {
+  // Only finite motion gates progress. Ambient loops never keep a scene open.
+  let transition = 0;
+  function afterMotion(scene, step) {
+    const ticket = ++transition;
+    const finish = () => {
+      if (ticket === transition && scene === pages[position]) step();
+    };
+    if (reduced.matches) return finish();
+    const inspect = () => {
+      if (ticket !== transition) return;
+      // A result may create a second round of animations (text, award, page rows).
+      const animations = scene.page.getAnimations({subtree: true}).filter(motion =>
+        motion.playState === "running" && Number.isFinite(motion.effect?.getComputedTiming().endTime));
+      if (!animations.length) return finish();
+      Promise.allSettled(animations.map(motion => motion.finished)).then(inspect);
+    };
+    inspect();
+  }
+  function schedule() {
     clearTimeout(timer);
-    if (!automatic || document.hidden || position === pages.length - 1) return;
-    const current = pages[position];
-    if (reveal && current.auto) {
+    if (!automatic || document.hidden || opening || position < 0 || position === pages.length - 1) return;
+    const scene = pages[position];
+    if (root.dataset.phase === "ready") {
+      timer = setTimeout(() => render(position + 1), 5500);
+    } else if (root.dataset.phase === "choose" && scene.auto) {
       timer = setTimeout(() => {
-        current.auto();
-        tap();
-        hint();
-        schedule();
-      }, 2350);
-    } else timer = setTimeout(() => render(position + 1), 6500);
+        scene.auto();
+        interact();
+      }, 2100);
+    }
   }
   function setAuto(on) {
     automatic = on;
     $("#auto").textContent = on ? "Ⅱ" : "▷";
     label($("#auto"), on ? t("자동 재생 멈춤", "Pause auto play") : t("자동 재생", "Auto play"));
     $("#auto").setAttribute("aria-pressed", automatic);
-    schedule(true);
+    schedule();
   }
   $("#auto").onclick = () => setAuto(!automatic);
-  function hint() {
-    const action = pages[position].help;
-    $("#help span").textContent = typeof action === "function" ? action() : action;
+  function phase(value) {
+    const scene = pages[position], page = scene.page;
+    const done = value === "ready", choose = value === "choose";
+    const last = position === pages.length - 1;
+    const next = $("#next"), help = $("#help");
+    root.dataset.phase = value;
+    next.disabled = next.hidden = !done;
+    help.hidden = !choose;
+    if (choose) {
+      $("#help span").textContent = page.matches(".duet") && page.querySelector("[aria-pressed=true]")
+        ? t("남은 아이콘 연결하기", "Connect the other one") : scene.help;
+      $("#live").textContent = scene.title + " · " + $("#help span").textContent;
+    }
+    if (done) {
+      scene.done = true;
+      next.querySelector("span").textContent = last ? scene.help : t("다음 이야기", "Next");
+      $("#live").textContent = scene.title + " · " + next.querySelector("span").textContent;
+    }
+    // Display the answer in place. Only optional reading controls remain interactive.
+    for (const button of page.querySelectorAll("button:not(.reading-control)")) {
+      const browse = done && page.id === "shelf" && !page.classList.contains("reading");
+      button.disabled = !(choose || browse) || (page.matches(".duet") && button.getAttribute("aria-pressed") === "true");
+    }
+    for (const button of page.querySelectorAll(".reading-control")) {
+      button.disabled = !done;
+    }
+    schedule();
+  }
+  function interact() {
+    if (root.dataset.phase !== "choose") return;
+    const scene = pages[position];
+    if (scene.page.matches(".duet:not(.joined)")) return phase("choose");
+    phase("playing");
+    afterMotion(scene, () => phase("ready"));
   }
   function render(i) {
     if (i < 0 || i >= pages.length || i === position) return;
+    pending?.();
     clearTimeout(timer);
+    if (root.dataset.phase === "playing") pages[position].done = true;
     const prev = pages[position]?.page;
-    const { page, title } = pages[i];
+    const scene = pages[i];
+    const { page, title } = scene;
+    root.dataset.direction = i > position ? "next" : "back";
     position = i;
     const last = i === pages.length - 1;
     root.dataset.i = page.id === "shelf" ? 1 : page.id === "run" ? 2 : 0;
-    root.className = page.classList.contains("poster") ? page.classList[1] : "";
+    // Scene styles must stay local while the previous poster is still leaving.
+    root.dataset.skin = page.classList.contains("poster") ? page.classList[1] : "";
     $("#pos").textContent = pad(i + 1) + " / " + pad(pages.length);
     $("#live").textContent = title;
     $("#prev").disabled = !i;
@@ -761,57 +1139,111 @@ function playRewind(data) {
       section.inert = section !== page;
       section.style.zIndex = section === page ? 3 : section === prev ? 2 : 1;
       if (section !== prev) section.classList.toggle("active", section === page);
-      section.style.animation = "none";
+      section.classList.remove("arriving", "departing");
     }
-    if (prev && !reduced.matches) {
+    if (prev && !opening && !reduced.matches) {
       void page.offsetWidth;
-      page.style.animation = "reveal .55s cubic-bezier(.4,0,.1,1) both";
-      setTimeout(() => {
-        if (prev.inert) prev.classList.remove("active");
-      }, 580);
+      page.classList.add("arriving");
+      prev.classList.add("departing");
     } else prev?.classList.remove("active");
-    hint();
     if (last) setAuto(false);
-    else schedule(true);
+    phase("entering");
+    afterMotion(scene, () => {
+      prev?.classList.remove("active", "departing");
+      phase(scene.done || last ? "ready" : "choose");
+    });
     tap();
   }
   function finish() {
-    if (embedded) close();
-    else render(0);
+    if (embedded) return close();
+    for (const scene of pages) {
+      scene.done = false;
+      scene.reset?.();
+    }
+    controls.forEach((node) => (node.inert = true));
+    cover.hidden = false;
+    begin();
   }
   $("#help").onclick = () => {
+    if (position < 0 || root.dataset.phase !== "choose") return;
     pages[position].action();
-    hint();
+    interact();
   };
-  $("#next").onclick = () => (position === pages.length - 1 ? finish() : render(position + 1));
+  $("#next").onclick = () => {
+    if (opening) return land();
+    if (position === pages.length - 1) finish();
+    else render(position + 1);
+  };
   $("#prev").onclick = () => render(position - 1);
   document.addEventListener("click", (event) => {
-    if (event.target.closest("section,#help")) {
+    if (!opening && position >= 0 && event.target.closest("section.active:not([inert]) button,#help")) {
       tap();
-      hint();
-      schedule();
+      if (event.target.closest(".reading-control")) schedule();
+      else interact();
     }
   });
+  const cover = $("#cover"), launch = $("#launch"), skip = $("#skip");
+  const controls = all("header, footer");
+  let opening = false;
+  let openingId = 0;
+  function land() {
+    if (!opening) return;
+    ++openingId;
+    opening = false;
+    cover.hidden = true;
+    cover.classList.remove("opening");
+    controls.forEach((node) => (node.inert = false));
+    render(0);
+    $("#year").inert = false;
+    schedule();
+  }
   function begin() {
-    $("#cover").hidden = true;
+    if (opening) return;
+    const ticket = ++openingId;
+    opening = true;
     started = true;
     resume();
-    render(0);
-    if (!embedded) $("#next").focus({ preventScroll: true });
+    if (reduced.matches) return land();
+    tap();
+    cover.classList.add("opening");
+    launch.inert = true;
+    skip.focus({ preventScroll: true });
+    // CSS is the clock, including when animations are disabled mid-flight.
+    const iris = cover.getAnimations?.().find((animation) => animation.animationName === "iris");
+    if (!iris) return land();
+    const done = () => { if (ticket === openingId) land(); };
+    iris.finished.then(done, done);
   }
+  cover.addEventListener("animationstart", (event) => {
+    if (opening && event.animationName === "iris") {
+      render(0);
+      $("#year").inert = true;
+    }
+  });
+  reduced.addEventListener("change", () => {
+    if (!reduced.matches) return;
+    pending?.();
+    land();
+  });
+  const advance = () => $(root.dataset.phase === "choose" ? "#help" : "#next").click();
   document.addEventListener("keydown", (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     if (e.key === "Escape" && embedded) close();
     if (!started) return;
+    if (opening && (e.key === "ArrowRight" || e.key === " ")) {
+      e.preventDefault();
+      return land();
+    }
+    if (opening) return;
     if (e.key === " " && !e.target.closest?.("button")) {
       e.preventDefault();
-      $("#next").click();
+      advance();
     }
     if (e.key === "ArrowLeft") $("#prev").click();
-    if (e.key === "ArrowRight") $("#next").click();
+    if (e.key === "ArrowRight") advance();
   });
   window.addEventListener("message", (e) => {
-    if (embedded && e.source === parent && e.data === "a2t:toggle") $("#next").click();
+    if (embedded && e.source === parent && e.data === "a2t:toggle" && started && !opening) advance();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) audio?.pause();
@@ -825,12 +1257,14 @@ function playRewind(data) {
     ctx = null;
   });
   setAuto(false);
+  controls.forEach((node) => (node.inert = true));
+  $("#launch .postmark").textContent = data.product + "   /   " + data.period;
+  $(".stamp-year").textContent = data.period;
+  $(".south .face").textContent = t("기록을 남긴 날은?", "How many days did you record?");
+  $("#launch strong").textContent = t("밀랍을 눌러 열기", "Break the seal");
+  skip.textContent = t("건너뛰기", "Skip intro");
+  skip.onclick = land;
+  launch.onclick = begin;
+  cover.hidden = false;
   if (embedded) begin();
-  else {
-    $("#launch span").textContent = data.product + "   /   " + data.period;
-    $("#launch strong").textContent = t("이야기 시작하기", "Play my year") + "   →";
-    $("#launch").onclick = begin;
-    $("#cover").hidden = false;
-    $("#launch").focus({ preventScroll: true });
-  }
 }

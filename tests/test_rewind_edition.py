@@ -38,6 +38,20 @@ class EditionTests(MonthlyVault):
     def report(self, opening=False):
         return career_cases.show(self.root, self.index, "2024", all_rows=True, viewer=True, opening=opening)
 
+    def test_book_contents_only_include_eligible_project_metadata(self):
+        topic = "Projects/Atlas"
+        rows = [dict(topic=topic, source_id=str(i), date="2024-04-" + day)
+                for i, day in enumerate(("03", "01", "01", "02"))]
+        entries = {str(i): dict(primary_category=["Projects", "Atlas", "Test", "Print"],
+                                title="private title") for i in range(3)}
+        entries["3"] = dict(primary_category=["Projects", "Other", "Unrelated"])
+        entries["4"] = dict(primary_category=["Projects", "Atlas", "Blocked"])
+        result = rewind_edition._contents(rows, entries, [topic])
+        self.assertEqual(result, {topic: [
+            dict(branch="Test / Print", records=3, days=2, start="2024-04-01", end="2024-04-03"),
+            dict(branch="", records=1, days=1, start="2024-04-02", end="2024-04-02"),
+        ]})
+
     def test_window_archive_and_malformed_history(self):
         def status(day, year="2024"):
             return rewind_edition.state(self.root, year, today=day)["status"]
