@@ -59,13 +59,14 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   };
   const fetch = async url => ({
     ok: true,
-    json: async () => url === "/api/version" ? release : url === "/api/visibility"
+    json: async () => url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
+      : url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
       ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0 }
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = ["recap.js", "viewer.js"].map(
+  const js = ["wrapped.js", "recap.js", "viewer.js"].map(
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
@@ -76,7 +77,11 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     window.location.pathname = url.split("?")[0];
   } };
   window.setInterval = (check) => { privacy.check = check; };
-  vm.runInNewContext(js, { document, fetch, window, URLSearchParams });
+  if (privacy.playback) window.matchMedia = () => ({matches:!!privacy.reduce});
+  vm.runInNewContext(js, { document, fetch, window, URLSearchParams,
+    setTimeout(callback) { privacy.tick=callback; return 1; },
+    clearTimeout() { privacy.tick=null; }
+  });
   await nextFrame();
   return elements;
 }
@@ -249,6 +254,90 @@ test("quarterly portfolio drawer separates credited cases and changed evidence",
   ui.close.onclick();
   await ui.documents.onclick();
   assert.equal(ui.portfolio.children.length, 0);
+});
+
+test("medium heatmap tiles keep the project artwork, name and share together", async () => {
+  const data = boardData("2024-Q1");
+  const ui = await recapPage({search: "?period=2024-Q1", recap:data});
+  ui.map.getBoundingClientRect = () => ({width: 166, height: 180});
+  ui["map-mode"].onclick();
+  const tile = ui.map.children[0];
+  assert.equal(tile.className,"tile mini");
+  assert.equal(tile.children[0].tag,"svg");
+  assert.equal(tile.children[1].textContent,"A");
+  assert.match(tile.children[2].textContent,/%$/);
+  assert.equal(JSON.stringify(tile.children[0]),JSON.stringify(ui.list.children[0].querySelector(".badge").children[0]));
+});
+
+test("Wrapped supports keyboard navigation, private evidence and scope switches", async () => {
+  const ui = await recapPage({search:"?period=2024-02", recap:url=>{
+    const data=boardData(url.split("=")[1]);
+    data.entries[0].title="긴 제목 ".repeat(40);
+    return data;
+  }});
+  const text = n => [n.textContent, ...n.children.flatMap(text)].join(" ");
+  const keys = key => ui.wrapped.onkeydown({key,preventDefault(){}});
+  const content=()=>text(ui["w-body"]);
+  ui["wrapped-open"].onclick();
+  assert.equal(ui.wrapped.open,true);
+  assert.match(content(),/Days in the journal/);
+  keys("ArrowRight");
+  assert.match(content(),/Most candidates/);
+  keys("ArrowRight");
+  assert.match(content(),/긴 제목/);
+  assert.match(content(),/Evidence/);
+  keys("Home");
+  assert.match(content(),/Days in the journal/);
+  keys("End");
+  assert.match(content(),/Evidence/);
+  await ui["w-range"].children[1].onclick();
+  assert.equal(ui.period.value,"2024-Q1");
+  await ui["w-range"].children[2].onclick();
+  assert.equal(ui.period.value,"2024");
+  await ui["w-range"].children[0].onclick();
+  assert.equal(ui.period.value,"2024-02");
+  await ui["w-nav"].children.at(-1).onclick();
+  assert.match(content(),/No current approvals/);
+  assert.doesNotMatch(content(),/긴 제목/);
+  ui.wrapped.oncancel();
+  assert.equal(ui.wrapped.open,false);
+  assert.equal(ui["w-body"].children.length,0);
+});
+
+test("Wrapped pauses, advances on a timer, observes reduced motion and stops on close", async () => {
+  const options = {route:"/recap",search:"?period=2024-02",recap:boardData(), playback:true};
+  const ui=await viewer("Example",[],undefined,{},options);
+  const play=()=>ui["w-nav"].children[0].children[0];
+  ui["wrapped-open"].onclick();
+  assert.equal(play().title,"Pause");
+  options.tick();
+  assert.equal(ui["w-nav"].children[0].children[2].textContent,"02 / 04");
+  play().onclick();
+  assert.equal(options.tick,null);
+  assert.equal(play().title,"Play");
+  play().onclick();
+  ui["w-close"].onclick();
+  assert.equal(options.tick,null);
+  options.reduce=true;
+  ui["wrapped-open"].onclick();
+  assert.equal(play().title,"Play");
+  assert.equal(options.tick,null);
+});
+
+test("empty Wrapped stays navigable and public preview only uses server projections", async () => {
+  const data=boardData();
+  Object.assign(data,{entries:[],candidate_count:0,record_count:0,month_counts:{"2024-02":0}});
+  const ui=await recapPage({search:"?period=2024-02",recap:data,
+    publicView:{visibility:0,cases:[{title:"Reviewed",role:"Role",result:"Result",evidence:"Evidence"}]}});
+  ui["wrapped-open"].onclick();
+  const text=n=>[n.textContent,...n.children.flatMap(text)].join(" ");
+  assert.match(text(ui["w-body"]),/No records in scope/);
+  assert.equal(ui["w-nav"].children[0].children.at(-1).disabled,true);
+  await ui["w-nav"].children.at(-1).onclick();
+  assert.match(text(ui["w-body"]),/Reviewed/);
+  assert.match(text(ui["w-nav"]),/HTML PDF/);
+  ui.documents.onclick();
+  assert.equal(ui.wrapped.open,false);
 });
 
 test("tiny tiles use the same artwork as the ranked list, with an accessible project label", async () => {

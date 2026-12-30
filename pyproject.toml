@@ -11,6 +11,9 @@ requires-python = ">=3.10"
 license = "GPL-3.0-only"
 dependencies = []
 
+[project.optional-dependencies]
+export = ["reportlab>=4.2", "Pillow>=10", "pypdf>=5"]
+
 [project.urls]
 Repository = "https://github.com/Rubidius37/Agent2Topic"
 Issues = "https://github.com/Rubidius37/Agent2Topic/issues"
@@ -30,6 +33,10 @@ py-modules = [
     "atomic_io",
     "career_cases",
     "annual_recap",
+    "recap_export",
+    "recap_print",
+    "recap_video",
+    "recap_activity",
     "portfolio",
     "codex_hooks",
     "collection_content",

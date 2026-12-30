@@ -67,7 +67,7 @@ def _case(batch, case, period):
     if prior and prior["sources"].keys() <= dates.keys() and not batch.blocked_text(prior["fields"]):
         previous = prior["fields"]
     new_refs = [ref for ref in additions if not prior or ref not in prior["sources"]]
-    visible = {k: v for k, v in fields.items() if k != "public_copy"}
+    visible = {k: v for k, v in fields.items() if not k.startswith("public_")}
     item = dict(case_id=sid, source_id=sid, topic="/".join(entry["primary_category"][:2]),
                 title=entry["source_heading"], revision=case["revision"], review_state=status,
                 origin_period=origin, credit_period=credit, credit_quarter=credited,

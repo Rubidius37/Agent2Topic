@@ -502,6 +502,47 @@ a2t recap refresh --period 2025
   - 직접 지정한 내용은 초안이 무효화돼도 `Career/private/annotations/`에 별도로 보존함.
   - 차단·제외한 주제의 증빙은 결산 조회에서 숨김.
 
+### Wrapped 회고와 포트폴리오 출력
+
+- **내 결산 → Wrapped**에서 월간·분기·연간 회고 카드를 재생함.
+  - 6초마다 카드가 바뀌며 방향키와 처음·끝 키로 이동할 수 있음.
+  - 근거를 펼치거나 브라우저 탭을 벗어나면 자동으로 멈춤.
+  - 동작 줄이기를 설정한 환경에서는 재생 버튼으로 시작함.
+  - **영상 보기**는 이름과 본문을 빼고 집계 숫자만으로 비공개 무음 영상을 만듦.
+  - **공개본 미리보기**에는 별도로 승인한 유효한 버전만 표시함.
+- 카드 재생과 제출용 HTML은 기본 설치로 사용할 수 있음.
+  - PDF와 PNG는 `python -m pip install "agent2topic[export]"`와 한글을 지원하는 TrueType 글꼴이 필요함.
+  - Windows의 기본 글꼴은 맑은 고딕임.
+  - 명령줄에서는 `--font`로 문서에 포함할 수 있는 글꼴을 지정할 수 있음.
+  - 영상 생성에는 `PATH`에 등록된 FFmpeg와 libx264 인코더도 필요함.
+
+#### 공개할 내용 검토
+
+1. 사례 검토 시 역할과 결과를 확인하고 귀속 월을 지정함.
+   - 공개용 제목(`public_title`, 50자), 역할(`public_role`, 100자), 결과(`public_copy`, 160자), 증빙 요약(`public_evidence`, 100자)을 따로 작성함.
+   - 경로, 주소, 원문 식별자와 개인 정보를 넣지 않음.
+2. `approve`로 해당 버전의 공개 문장만 미리 확인함.
+   - 지표, 변경 전후 값, 단위, 비교 대상, 조건과 선택한 표본·제외 범위까지 공개하려면 미리보기와 승인에 모두 `--include-metric`을 붙임.
+   - 미리보기에서 이름과 사내 식별자를 직접 확인하고 승인할 때만 반환된 `confirm` 값을 사용함.
+3. `export`로 전체 승인 목록을 다시 확인함.
+   - 뷰어에서 다운로드하거나 전체 목록의 `confirm` 값으로 작업공간 밖의 새 폴더에 저장함.
+   - 공개 승인 버전이 없으면 출력하지 않음.
+
+```sh
+printf '%s' '{"my_role":"시험 설계","outcome":"반복 검증 완료","credit_period":"2025-04","public_title":"빌드 검증","public_role":"테스트 설계","public_copy":"오류 조건 재현","public_evidence":"반복 시험 결과"}' | a2t recap review --period 2025 --id ID --revision 0 --state confirmed --stdin
+a2t recap approve --period 2025 --id ID --revision 1
+a2t recap approve --period 2025 --id ID --revision 1 --confirm CASE_TOKEN
+a2t recap export --period 2025
+a2t recap export --period 2025 --confirm EXPORT_TOKEN --output ./portfolio-2025 --format all
+a2t recap revoke --period 2025 --id ID --revision 1
+```
+
+- `--format`에서 `html`(기본), `pdf`, `cards`(PNG), `mp4`, `movie`(영상 내장 HTML), `all`을 선택함.
+  - 영상 내장 HTML은 네트워크 연결 없이 화면 폭에 맞춰 재생할 수 있음.
+  - 사례 수정, 근거 변경, 공개 승인 취소와 결산 범위 변경은 이후 출력에 반영함.
+  - 이미 내려받은 파일은 자동으로 회수되지 않음.
+  - 자동 예약은 공개를 승인하거나 파일을 외부로 전송하지 않음.
+
 ### Windows 월말·분기말·연말 예약
 
 ```sh

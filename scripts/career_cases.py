@@ -9,6 +9,7 @@ import re
 import sys
 
 import annual_recap
+import recap_export
 from atomic_io import atomic_write_json, load_json_state
 from collection_content import safe_reply
 import collection_policy as policy
@@ -27,11 +28,12 @@ MONTHLY_FIELDS = ("problem", "my_role", "team_role", "ai_role", "outcome", "evid
                   "public_copy", "work_period", "verified_on", "credit_period", "verification",
                   "before", "after", "unit", "baseline", "sample_size", "conditions", "exclusions")
 FIELDS = (*MONTHLY_FIELDS, "constraints", "decision", "action", "turning_point", "career_statement",
-          "metric", "aggregation")
+          "metric", "aggregation", "public_title", "public_role", "public_evidence")
 STATES = ("draft", "confirmed", "excluded")
 
 
 def parser(actions):
+    recap_export.parser(actions)
     for name, help_text in (
         ("refresh", "Save a private calendar draft without changing the schedule."),
         ("show", "Read monthly candidates, a quarterly portfolio or an annual recap."),
@@ -563,6 +565,8 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
 def execute(vault, metadata_path, args):
     period = recap.Period.parse(args.month)
     label = period.label
+    if args.recap_action in ("approve", "revoke", "export"):
+        return recap_export.execute(vault, metadata_path, period, args, Monthly, _private)
     if args.recap_action == "show":
         return show(vault, metadata_path, label, project=args.project, sid=args.id,
                     all_rows=args.all, focus=args.focus)
@@ -596,3 +600,23 @@ def execute(vault, metadata_path, args):
                                 args.add_id, args.remove_id)
         return dict(status="ok", drafts=refresh(vault, metadata_path, db, [label],
                                                datetime.now().astimezone(), "local"))
+
+
+def publication(vault, metadata_path, label, fmt, token=None, index=0):
+    """Read-only viewer preview and downloads, always using fresh case and policy checks."""
+    period = recap.Period.parse(label)
+    with queue._database(vault) as db:
+        if db is not None:
+            db.execute("BEGIN")
+        batch = Monthly(vault, metadata_path, db)
+        view = recap_export.preview(batch, period, _private)
+        if fmt == "preview":
+            return dict(**view, visibility=batch.access.revision + batch.access.choices_version +
+                        batch.access.cases_version)
+        recap_export.check_preview(view, token)
+        output = recap_export.render(view, fmt, index=index)
+        batch.check()
+    # Rendering can take time. A revocation or exclusion must also cancel an in-flight download.
+    latest = publication(vault, metadata_path, label, "preview")
+    recap_export.check_preview(latest, token)
+    return output

@@ -3,6 +3,9 @@ function createRecap(host) {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const paths = {
+    play: "M6 3 20 12 6 21Z",
+    pause: "M8 4v16m8-16v16",
+    sparkles: "M10 3c0 6-3 9-8 9 5 0 8 3 8 9 0-6 3-9 8-9-5 0-8-3-8-9ZM19 2v6m-3-3h6",
     book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
     refresh: "M20 12a8 8 0 1 1-2-5l2 2m0-6v6h-6",
     tiles: "M3 4h8v16H3z M14 4h7v7h-7z M14 14h7v6h-7z",
@@ -135,6 +138,9 @@ function createRecap(host) {
     aggregation: "집계 방식",
     turning_point: "판단이 바뀐 계기",
     career_statement: "커리어 문장",
+    public_title: "공개용 제목",
+    public_role: "공개용 역할",
+    public_evidence: "공개용 검증 근거",
   };
 
   const englishReasons = {
@@ -1163,14 +1169,15 @@ function createRecap(host) {
     }
     if (w < 174 || h < 113) {
       b.classList.add("mini");
+      mark(b, g);
       const font = Math.min(
         16,
         (w - 15) / Array.from(short).reduce((n, s) => n + (s.charCodeAt(0) > 255 ? 1 : 0.6), 0),
       );
       if (font >= 10.5) el("strong", "short", short, b).style.fontSize = font + "px";
       else return symbolTile(b, g);
-      if (h > 50) el("span", "", pct(g.share), b);
-      if (h > 95 && w > 100) el("small", "", number(g.count) + units(), b);
+      if (h >= 76) el("span", "", pct(g.share), b);
+      if (h >= 105 && w > 100) el("small", "", number(g.count) + units(), b);
       return;
     }
     const wide = w >= 247 && h >= 202;
@@ -1179,7 +1186,7 @@ function createRecap(host) {
     const title = el("h3", "", short, head);
     const font = Math.min(wide ? 25 : 18, Math.max(15, (w - (wide ? 92 : 24)) / (short.length * 0.57)));
     title.style.fontSize = font + "px";
-    if (wide && w >= 270) mark(head, g);
+    mark(head, g);
     const info = el("div", "map-info", null, b);
     el("strong", "", pct(g.share), info);
     el("span", "", number(g.count) + units(), info);
@@ -1281,7 +1288,27 @@ function createRecap(host) {
     if (mode === "map" && dayMode()) params.set("area", "days");
     window.history.replaceState(null, "", "/recap?" + params);
   }
+  const wrapped = createWrapped({
+    $,
+    el,
+    t,
+    icon,
+    mark,
+    tone,
+    identity,
+    number,
+    label,
+    fullLabel,
+    report: () => data,
+    groups: () => groups,
+    check: host.check,
+    change: async (period) => {
+      await load(period);
+      return data?.period === period;
+    },
+  });
   function clearResults() {
+    wrapped.clear();
     if ($("drawer").open) $("drawer").close();
     hilite(null);
     data = null;

@@ -331,7 +331,7 @@ class CareerTests(MonthlyVault):
         with urlopen(f"http://127.0.0.1:{server.server_port}/recap?period=2024-02", timeout=4) as resp:
             page = resp.read()
             self.assertIn(b'<div id="recap"', page)
-            for asset in ("a2t.svg", "recap.js", "recap.css"):
+            for asset in ("a2t.svg", "recap.js", "recap.css", "wrapped.js", "wrapped.css"):
                 self.assertIn(("/" + asset).encode(), page)
                 with urlopen(f"http://127.0.0.1:{server.server_port}/" + asset, timeout=4) as resource:
                     self.assertEqual(resource.read(), (Path(workspace_viewer.STATIC_DIR) / asset).read_bytes())

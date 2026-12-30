@@ -6,6 +6,7 @@
   <title>Agent2Topic Viewer</title>
   <link rel="stylesheet" href="/viewer.css">
   <link rel="stylesheet" href="/recap.css">
+  <link rel="stylesheet" href="/wrapped.css">
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
@@ -90,7 +91,7 @@
       <div id="waiting" role="status">결산 기록을 확인하고 있습니다.</div>
       <div id="screen" hidden>
         <section class="hero" aria-labelledby="headline">
-          <div><h1 id="headline"></h1><div id="metrics"></div></div>
+          <div><div class="hero-line"><h1 id="headline"></h1><button id="wrapped-open" aria-haspopup="dialog"><i data-icon="sparkles"></i>Wrapped</button></div><div id="metrics"></div></div>
           <div id="activity"></div>
         </section>
         <section id="year-flow" hidden></section>
@@ -121,12 +122,18 @@
         <footer><span id="caption"></span><span id="time"></span></footer>
       </div>
     </main>
+    <dialog id="wrapped" aria-label="Wrapped">
+      <div class="w-head"><strong>Wrapped</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+      <div id="w-body" aria-live="polite"></div>
+      <div id="w-nav"></div>
+    </dialog>
     <dialog id="drawer" aria-labelledby="drawer-title">
       <header><div><div id="drawer-label"></div><h2 id="drawer-title"></h2></div><button class="ic" id="close" aria-label="상세 닫기"><i data-icon="close"></i></button></header>
       <div id="entries"></div>
     </dialog>
     <div id="tip" role="tooltip" hidden></div>
   </div>
+  <script src="/wrapped.js"></script>
   <script src="/recap.js"></script>
   <script src="/viewer.js"></script>
 </body>

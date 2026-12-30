@@ -1159,6 +1159,15 @@
     gap: 4px;
     padding: 0 2px;
   }
+  .tile.mini .mark {
+    position: static;
+    width: min(32px, 33%);
+    height: min(32px, 33%);
+    flex: none;
+  }
+  .tile.mid .map-head .mark {
+    width: 30px;
+  }
   .tile.mini span,
   .tile.mini small {
     font-size: 12px;

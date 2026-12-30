@@ -344,6 +344,27 @@ a2t recap refresh --period 2025
 
 Generated drafts live under `Career/private/annual/`. User annotations stay separately under `Career/private/annotations/` when drafts are invalidated. Excluded references are hidden when rereading the year.
 
+### Wrapped and offline portfolios
+
+Open **My recaps → Wrapped** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Playback advances every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. **Video** renders a silent, private activity summary from counts only. **Public preview** is separate and lists only current approvals.
+
+The interactive cards and portfolio HTML require no extra packages. For PDF and PNG, install `python -m pip install "agent2topic[export]"` and a Korean-capable TrueType font such as Malgun Gothic or NanumGothic. The CLI accepts an embeddable font via `--font`. Video also requires FFmpeg with libx264 on PATH.
+
+1. Confirm a case and assign a credit month. Supply separate public text for the title (50 characters), role (100), result (160) and evidence summary (100). Omit private identifiers, source IDs, paths and links.
+2. Preview that revision with `approve`. To include the comparison use `--include-metric` on both approval commands. This includes the metric, before and after values, unit, baseline, conditions and any sample size and exclusions. Check every field for names and internal details before using the returned `confirm` value.
+3. Preview the approved collection with `export`. Download from the viewer or use the collection's own `confirm` value to create a new directory outside the vault. No eligible approvals means no public files.
+
+```sh
+printf '%s' '{"my_role":"Designed the test","outcome":"Verified the fix","credit_period":"2025-04","public_title":"Build checks","public_role":"Test design","public_copy":"Reproduced a build failure","public_evidence":"Repeated test runs"}' | a2t recap review --period 2025 --id ID --revision 0 --state confirmed --stdin
+a2t recap approve --period 2025 --id ID --revision 1
+a2t recap approve --period 2025 --id ID --revision 1 --confirm CASE_TOKEN
+a2t recap export --period 2025
+a2t recap export --period 2025 --confirm EXPORT_TOKEN --output ./portfolio-2025 --format all
+a2t recap revoke --period 2025 --id ID --revision 1
+```
+
+Choose `html` (default), `pdf`, `cards` (PNG), `mp4`, `movie` (responsive offline HTML with embedded MP4) or `all`. Case edits, evidence changes, revocation or scope changes invalidate prior approvals for future output. Files you already saved remain independent. Scheduling never authorizes publication. No uploads are performed.
+
 ### Optional Windows scheduling
 
 Choose any combination of cycles. Monthly is the default. Use `--cycle quarterly` or `--cycle annual` to enable, pause, resume, disable or inspect each schedule independently. Quarters close on the last day of March, June, September and December. Annual drafts run on December 31 at the configured local time. One Windows trigger per workspace runs the earliest deadline. A shared `run` checks all enabled cycles and sends at most one optional notice.

@@ -427,9 +427,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path in {"/viewer.css", "/recap.css"}:
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
-            elif path in {"/viewer.js", "/recap.js"}:
+            elif path in {"/viewer.js", "/recap.js", "/wrapped.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
             elif path == "/a2t.svg":
                 self.send_static("a2t.svg", "image/svg+xml")
@@ -484,6 +484,67 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 ReviewError(f"Server error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
             )
 
+    def send_activity(self):
+        # Only aggregate counts are rendered. No approval or persistent export is created.
+        import recap_activity
+        try:
+            payload = self.read_json_payload()
+            period = payload.get("period")
+            revision = payload.get("visibility")
+            if not isinstance(period, str) or type(revision) is not int:
+                raise ValueError()
+            index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
+                                 "organizer_metadata.json")
+            def read():
+                report = career_cases.show(self.vault_dir, index, period, viewer=True)
+                if report["visibility"] != revision:
+                    raise ValueError()
+                return recap_activity.counts(report)
+            stats = read()
+            movie = recap_activity.movie(stats)
+            if read() != stats:
+                raise ValueError()
+        except ReviewError as exc:
+            return self.send_error_json(exc)
+        except (ValueError, RuntimeError, OSError):
+            return self.send_error_json(ReviewError("Check activity, font and video support.", HTTPStatus.CONFLICT))
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(movie)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(movie)
+
+    def send_publication(self):
+        try:
+            data = self.read_json_payload()
+            label, fmt, pos = data.get("period"), data.get("format"), data.get("index", 0)
+            types = {"html": "text/html; charset=utf-8", "pdf": "application/pdf", "png": "image/png",
+                     "movie": "text/html; charset=utf-8", "mp4": "video/mp4"}
+            if (not isinstance(label, str) or not isinstance(fmt, str)
+                    or fmt not in {*types, "preview"} or type(pos) is not int):
+                raise ValueError()
+            index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
+                                 "organizer_metadata.json")
+            value = career_cases.publication(self.vault_dir, index, label, fmt, data.get("confirm"), pos)
+        except ReviewError as exc:
+            return self.send_error_json(exc)
+        except (ValueError, RuntimeError, OSError):
+            return self.send_error_json(ReviewError("Check approvals, evidence and export support.",
+                                                    HTTPStatus.CONFLICT))
+        if fmt == "preview":
+            return self.send_json(value)
+        name = f"wrapped-{pos + 1:02}" if fmt == "png" else "wrapped" if fmt in ("mp4", "movie") else "portfolio"
+        ext = "html" if fmt == "movie" else fmt
+        self.send_response(200)
+        self.send_header("Content-Type", types[fmt])
+        self.send_header("Content-Disposition", f'attachment; filename="{name}.{ext}"')
+        self.send_header("Content-Length", str(len(value)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(value)
+
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         try:
@@ -491,6 +552,10 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except ReviewError as exc:
             self.send_error_json(exc)
             return
+        if path == "/api/recap/export":
+            return self.send_publication()
+        if path == "/api/recap/activity":
+            return self.send_activity()
         if path not in {"/api/session/open", "/api/session/close"}:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
