@@ -1,0 +1,123 @@
+/* Shared dashboard proportions with the Agent2Topic accent. */
+#recap {
+  font-family:"Segoe UI Variable","Segoe UI","Malgun Gothic",sans-serif;
+  font-variant-numeric:tabular-nums;
+  .wrap {width:min(1240px,92%)}
+  .head-row {min-height:72px;gap:48px}
+  .brand {font-size:21px;letter-spacing:-.04em}
+  .dash-nav,.dash-tools,.period-bar,.segments,.dash-trend-title,#dash-cards article div,.edition-label {
+    display:flex; align-items:center;
+  }
+  .dash-nav {gap:30px;align-self:stretch}
+  .dash-tools {gap:9px;margin-left:auto}
+  .dash-nav :is(button,#switch-section,#documents) {
+    border:0; border-radius:0; padding:0; height:100%; background:transparent; font-size:15px;
+    position:relative; color:var(--muted); font-weight:600; white-space:nowrap;
+  }
+  .dash-nav :is(button,#switch-section,#documents):is([aria-current=page],:hover) {color:var(--blue)}
+  .dash-nav button[aria-current=page]::after {content:"";height:3px;border-radius:4px;position:absolute;inset:auto 0 -1px;background:currentColor}
+  #doc-label,.brand strong {display:inline}
+  .period-bar {justify-content:space-between;gap:12px;margin:27px 0 20px}
+  .period-bar .calendar {margin:0;gap:8px;width:auto}
+  .period-bar .calendar .ic {width:35px;height:35px;border-radius:50%}
+  .period-bar .month i:first-child {display:none}
+  .period-bar .month i:last-child {display:block;right:5px}
+  #period {font-size:23px;font-weight:700;padding:0 27px 0 4px;letter-spacing:-.04em;max-width:320px;
+    width:auto;field-sizing:content;min-height:40px; border:0; background:none}
+  .segments {background:#e8ecf5;border-radius:12px;padding:4px;gap:2px}
+  .segments button {padding:8px 19px;text-align:center;min-width:66px;font-size:14px;font-weight:600;color:var(--muted);border-radius:9px}
+  .segments button[aria-pressed=true] {background:white;color:var(--blue);box-shadow:0 1px 5px #123c3619}
+  #dash-overview {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,27%);gap:18px}
+  &:not(.home) #dash-overview {display:block}
+  &:not(.home) :is(#dash-cards,#dash-trend) {display:none}
+  #dash-cards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+  #dash-cards article,#dash-trend,.edition {min-width:0; background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 4px #132f3104}
+  #dash-cards article {padding:16px 19px}
+  #dash-cards article div {gap:8px;color:var(--muted);font-size:14px;font-weight:600}
+  #dash-cards svg {width:28px;height:28px;padding:5px;background:#e6ecff;color:#315cf4;border-radius:9px}
+  #dash-cards article:nth-child(2) svg {background:#daf3ed;color:#08796b}
+  #dash-cards article:nth-child(3) svg {background:#f2eafa;color:#9560bd}
+  #dash-cards article:nth-child(4) svg {background:#fff0df;color:#cb6928}
+  #dash-cards strong {font-size:32px;line-height:1.2;display:block;margin-top:6px;letter-spacing:-.045em}
+  #dash-trend {grid-column:1;grid-row:2;padding:20px 24px}
+  .dash-trend-title,.edition-label {justify-content:space-between}
+  .dash-trend-title h2 {font-size:19px}
+  #measure {appearance:auto;font-size:13px;border:1px solid var(--line);padding:5px 8px}
+  #dash-plot {margin:24px 8px 34px 38px; position:relative;display:flex;gap:clamp(2px,.4vw,7px);height:130px}
+  .dash-line {position:absolute;width:100%;border-top:1px dashed #e3e9f4;color:var(--muted);text-indent:-38px;line-height:0;font-size:11px}
+  .dash-bar {height:100%;display:flex;align-items:center;justify-content:flex-end;position:relative;flex-direction:column;flex:1;min-width:0}
+  .dash-bar i {background:#98b0ff;max-width:78px;width:100%;min-height:2px;border-radius:5px 5px 1px 1px}
+  .dash-bar i.peak,.dash-bar:hover i,.dash-bar:focus i {background:var(--blue)}
+  .dash-bar small {position:absolute;top:calc(100% + 7px);white-space:nowrap;color:var(--muted)}
+  #peak-day {font-size:13px;color:var(--muted)}
+  #edition-message {padding:12px;margin:10px 0;border-radius:12px;color:#8f4426;background:#ffeddc}
+  .edition {grid-column:2;grid-row:1 / span 2;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+    color:#643b28;background:radial-gradient(ellipse at 50% 10%,#fff8e7,transparent 85%),#ffecd7;border-color:#f1ddc4;padding:20px;gap:8px}
+  .edition-label {align-self:stretch;font-size:13px;font-weight:750;letter-spacing:.15em;color:#a6592f;margin-bottom:auto}
+  .letter {width:100%;max-width:245px;max-height:132px;margin:10px auto 0;overflow:visible}
+  .edition h2 {word-break:keep-all;font-size:22px;line-height:1.3;letter-spacing:-.045em;text-wrap:balance}
+  .edition p {word-break:keep-all;font-size:14px;color:#87583d;margin-bottom:auto;max-width:245px;line-height:1.55;text-wrap:balance}
+  .edition #annual-open {background:#9d4627;margin-top:6px;font-size:14px;padding:10px 16px}
+  .edition #annual-open:hover {background:#7e351c}
+  #archive {display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}
+  #archive button {text-decoration:underline;text-underline-offset:3px;font-weight:600}
+  &:not(.home) .edition {
+    display:flex;flex-direction:row;text-align:left;padding:12px 20px;gap:14px;flex-wrap:wrap;
+    .letter {width:78px;margin:0;position:static;transform:none}
+    .edition-label {flex-direction:column;align-self:center;gap:3px;margin:0}
+    p {max-width:350px;margin:0 auto 0 0;font-size:13px}
+    h2 {font-size:17px}
+    #annual-open {margin:0}
+  }
+  &.home #explore {padding:24px 0 14px}
+  &.home #home-heading {font-size:24px}
+  &.home #crumbs:has(:only-child) {display:none}
+  &.home #home-stats {margin-top:4px}
+  @media(max-width:1080px) {
+    #dash-cards {gap:9px}
+    #dash-cards article {padding:14px 10px}
+    #dash-cards article div {gap:5px;font-size:13px}
+    #dash-overview {gap:14px}
+    .head-row {gap:22px}
+  }
+  @media(max-width:920px) {
+    #dash-overview {grid-template-columns:1fr}
+    #dash-overview .edition {
+      grid-column:1;grid-row:3;position:relative;align-items:flex-start;text-align:left;min-height:157px;
+      padding:18px 22px;gap:6px;flex-direction:column;
+      .edition-label {align-self:auto;gap:12px;flex-direction:row;margin-bottom:6px}
+      p,h2,#archive {max-width:66%}
+      .letter {position:absolute;right:1%;top:50%;transform:translateY(-50%);width:32%;margin:0}
+      #annual-open {margin:4px 0 0}
+    }
+    .dash-nav {gap:18px}
+    .dash-tools .private {display:none}
+    .head-row {gap:22px}
+  }
+  @media(max-width:720px) {
+    .wrap {width:calc(100% - 32px)}
+    .head-row,&.home .head-row {padding:12px 0 0;gap:0;flex-wrap:wrap}
+    .brand {font-size:19px}
+    .brand img {width:28px;height:28px}
+    .dash-nav {order:3;margin-top:6px;gap:22px;width:100%}
+    .dash-nav :is(button,#switch-section,#documents) {padding:12px 0;font-size:14px}
+    .period-bar {margin:18px 0 16px;flex-direction:column}
+    .period-bar .calendar {justify-content:space-between;width:100%}
+    .calendar .month {margin:auto;min-width:0}
+    #period {font-size:19px;max-width:min(220px,59vw)}
+    .segments {width:100%}
+    .segments button {flex:1;padding:8px 4px;min-width:0}
+    #dash-cards {grid-template-columns:repeat(2,1fr)}
+    #dash-cards article {padding:14px}
+    #dash-cards strong {font-size:27px}
+    #dash-trend {padding:17px 15px}
+    #dash-plot {margin-left:29px;height:125px}
+    .dash-line {font-size:10px;text-indent:-30px}
+    .dash-bar small {font-size:10px}
+    #dash-overview .edition {padding:17px 15px}
+    #dash-overview .edition h2 {font-size:19px}
+    #dash-overview .edition p {font-size:13px}
+    .dash-tools {margin-left:auto}
+    .dash-nav #doc-label {display:inline}
+  }
+}

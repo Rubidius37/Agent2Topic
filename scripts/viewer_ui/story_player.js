@@ -62,6 +62,22 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
   const toggle = control("story-toggle", t("참여하며 보기", "Interactive playback"),
     "M7 10V5a1.6 1.6 0 0 1 3.2 0v7-4a1.6 1.6 0 0 1 3.2 0v4-2.5a1.6 1.6 0 0 1 3.2 0V13v-1.6a1.6 1.6 0 0 1 3.2 0V15q0 4-3 6H9l-6-7c-1.5-2 .6-4 2.5-2.2L7 13z",
     "M3 5l9 7-9 7zM12 5l9 7-9 7z");
+  const previous = control("story-previous", t("이전 이야기","Previous story"), "M15 5l-7 7 7 7", "");
+  previous.title = t("이전 이야기","Previous story");
+  previous.hidden = true;
+  previous.onclick = () => {
+    if (!cinematic || scene <= 1 || video.seeking) return;
+    const target = scene - 1;
+    setHold(false);
+    clearTimeout(fading);
+    active = null;
+    panel.hidden = feedback.hidden = true;
+    lastResult = revealed = -1;
+    for (const cue of cues) if (cue.at >= target * 4) seen.delete(cue.at);
+    video.currentTime = target * 4;
+    unlock();
+    video.play().catch(paused);
+  };
   function soundLabel() {
     sound.title = enabled ? t("소리 끄기", "Mute") : t("소리 켜기", "Unmute");
     sound.setAttribute("aria-pressed", String(enabled));
@@ -163,6 +179,9 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     else video.pause();
   }
   function shortcut(event) {
+    if (event.key === "ArrowLeft" && !previous.hidden && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault(); previous.onclick(); return;
+    }
     if (!cinematic || active || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
     if ((event.key === "Enter" && event.target === video) ||
         (event.key === " " && !event.target.closest?.("button,input,label"))) {
@@ -304,6 +323,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
       stage.classList.toggle("cover", index === 0);
       if (scene >= 0 && time % 4 < .35) hit("swipe");
       scene = index;
+      previous.hidden = !cinematic || index <= 1 || index >= captions.length-1;
     }
     if (index && revealed !== index && time % 4 >= 1.36 && !(cinematic && video.duration - time < 4)) {
       revealed = index;

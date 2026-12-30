@@ -1065,8 +1065,12 @@ def build_parser():
     window.add_argument("--offset", type=int, help="Start character of a bounded source window.")
     window.add_argument("--around", help="Show a window around the first literal match.")
 
-    p_view = sub.add_parser("view", help="Open the read-only local web viewer (folder tree + Markdown renderer).")
-    p_view.add_argument("--port", type=int, default=8000, help="Local port (default: 8000).")
+    p_view = sub.add_parser("view", aliases=["dashboard"], help="Open the local dashboard and document reader.")
+    sub.add_parser("tray", help="Start the optional Windows dashboard tray for this workspace.")
+    shortcut = sub.add_parser("shortcut", help="Create a Windows dashboard shortcut for this workspace.")
+    shortcut.add_argument("--output", help="New .lnk path (default: Desktop).")
+    shortcut.add_argument("--tray", action="store_true", help="Launch the tray instead of the dashboard.")
+    p_view.add_argument("--port", type=int, help="Local port (dashboard: automatic, view: 8000).")
     p_view.add_argument("--no-browser", action="store_true", help="Do not open browser automatically.")
     p_view.add_argument("--no-update-check", action="store_true", help="Keep this viewer session offline.")
     p_view.add_argument("--refresh", action="store_true", help="Run classifier update before opening viewer.")
@@ -1754,10 +1758,14 @@ def main(argv=None):
             )
             return 0
 
-        if args.subcommand == "view":
+        if args.subcommand in {"tray", "shortcut"}:
+            import dashboard_launcher
+            return dashboard_launcher.launch(vault_dir, args)
+        if args.subcommand in {"view", "dashboard"}:
             import workspace_viewer
 
-            view_argv = ["--port", str(args.port), "--vault-dir", vault_dir]
+            port = args.port if args.port is not None else (0 if args.subcommand == "dashboard" else 8000)
+            view_argv = ["--port", str(port), "--vault-dir", vault_dir]
             if args.no_browser:
                 view_argv.append("--no-browser")
             if args.no_update_check:

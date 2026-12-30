@@ -112,7 +112,10 @@ function createWrapped({
   }
   $("w-close").onclick = clear;
   dialog.oncancel = clear;
-  $("wrapped-open").onclick = () => open();
+  $("wrapped-open").onclick = () => {
+    const data = report();
+    open(null, !!(data?.annual && data.edition?.status === "opened" && data.rewind_counts?.active_days));
+  };
   function open(anchor, filmFirst = false) {
     const data = report();
     if (!data) return;
@@ -137,7 +140,10 @@ function createWrapped({
       tab.title = fullLabel(p);
       tab.setAttribute("aria-pressed", String(p === data.period));
     }
-    $("w-close").setAttribute("aria-label", t("회고 닫기", "Close Wrapped"));
+    const title = filmFirst || data.wrapped_stories?.length ? "Rewind" : t("회고 카드", "Recap cards");
+    $("card-title").textContent = title;
+    dialog.setAttribute("aria-label", title);
+    $("w-close").setAttribute("aria-label", t("회고 닫기", "Close recap"));
     if (data.wrapped_stories?.length) {
       pages = [intro, ...data.wrapped_stories.map((fact) => (card) => discoveries(card, fact))];
     } else {
@@ -150,7 +156,7 @@ function createWrapped({
     dialog.showModal();
     if (filmFirst) dialog.focus();
     else $("w-close").focus();
-    if (window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start();
+    if (!data.annual && window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start();
   }
   function highlights(data) {
     const cases =
@@ -484,7 +490,7 @@ function createWrapped({
     const progress = el("div", "w-track", null, nav);
     track = el("span", "", null, progress);
     sync();
-    if (report().record_count) button(nav, "w-action w-movie", t("영상 보기", "Video"), () => activity());
+    if (report().annual ? report().rewind_counts?.active_days : report().record_count) button(nav, "w-action w-movie", t("영상 보기", "Video"), () => activity());
     button(nav, "w-action", t("공개본 미리보기", "Public preview"), preview);
     body.scrollTop = 0;
   }
@@ -493,6 +499,7 @@ function createWrapped({
     rendering?.abort();
     rendering = null;
     dialog.classList.remove("cinema");
+    dialog.classList.remove("studio");
     range.hidden = false;
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     videoUrl = null;
@@ -503,8 +510,10 @@ function createWrapped({
     $("wrapped-open").focus({preventScroll:true});
   }
   window.addEventListener("message", (event) => {
-    if (dialog.open && introFrame?.contentWindow && event.source === introFrame.contentWindow &&
-        event.data === "a2t:wrapped-ended") finish();
+    if (!dialog.open || !introFrame?.contentWindow || event.source !== introFrame.contentWindow) return;
+    if (event.data === "a2t:wrapped-ended") finish();
+    if (event.data === "rewind:cards") draw();
+    if (event.data === "rewind:save") nav.querySelector("a[download]")?.click();
   });
   async function activity(filmFirst = false) {
     pause();
@@ -528,7 +537,7 @@ function createWrapped({
     const host = el("div", "w-film", null, body);
     if (annual) {
       const cover = el("div", "w-render", null, host);
-      el("strong", "", data.period + " Wrapped", cover);
+      el("strong", "", data.period + " Rewind", cover);
       el("span", "", t("한 해의 이야기를 준비하고 있어요", "Preparing your year in stories"), cover);
     }
     const info = el(
@@ -545,37 +554,50 @@ function createWrapped({
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true,
-          personal: annual, music: annual, layout }),
+          language: t("ko","en"), personal: annual, music: annual, layout,
+          presentation: annual ? "rewind" : undefined }),
       });
       if (!res.ok) throw Error();
       const blob = await res.blob();
       if (id !== generation || !check(data)) return;
       host.replaceChildren(info);
       const frame = el("iframe", "", null, host);
-      if (filmFirst) introFrame = frame;
-      if (filmFirst) frame.onload = () => {
-        if (introFrame === frame && document.activeElement === dialog) frame.focus();
+      if (annual) introFrame = frame;
+      if (annual) frame.onload = () => {
+        if (introFrame !== frame) return;
+        dialog.classList.add("studio");
+        frame.focus();
       };
       frame.setAttribute("allow", "autoplay");
       frame.setAttribute("sandbox", "allow-scripts");
-      frame.title = t("개인용 Wrapped 영상", "Private Wrapped movie");
+      frame.title = t("개인용 Rewind 영상", "Private Rewind movie");
       videoUrl = URL.createObjectURL(blob);
-      frame.src = videoUrl + (filmFirst ? "#intro" : "");
+      frame.src = videoUrl + (annual ? "#intro" : "");
       info.textContent = (data.annual && data.wrapped_stories?.length
         ? t("개인용 HTML · 프로젝트명 포함", "Private HTML · Includes project names")
         : t("개인용 HTML · 집계만 포함", "Private HTML · Counts only")) +
         (res.headers?.get("X-Wrapped-Music") === "1" ? t(" · 음원 포함", " · Includes music") : "");
       const save = el("a", "w-action", t("개인용 HTML 저장", "Save private HTML"), nav);
       save.href = videoUrl;
-      save.download = "wrapped-private-" + data.period + ".html";
+      save.download = "rewind-private-" + data.period + ".html";
     } catch {
       if (id === generation) {
         host.replaceChildren(info);
-        info.textContent = t(
+        info.textContent = annual ? t("결산을 다시 열어 주세요.", "Please reopen the recap.") : t(
           "기록을 새로고침하세요. 영상은 agent2topic[export], 한글 글꼴과 FFmpeg가 필요합니다.",
           "Refresh the recap. Video requires agent2topic[export], a Korean font and FFmpeg.",
         );
-        if (filmFirst) {
+        if (filmFirst && data.wrapped_stories?.length) {
+          // Revalidate access before falling back to cards when video support is missing.
+          let fresh = false;
+          try {
+            const res = await fetch("/api/visibility", {cache:"no-store"});
+            fresh = res.ok && (await res.json()).visibility === data.visibility;
+          } catch {}
+          if (id !== generation) return;
+          if (fresh && check(data)) draw();
+          else clear();
+        } else if (filmFirst) {
           clear();
           $("notice").hidden = false;
           el("span", "", t("영상을 준비할 수 없어 결산을 바로 열었습니다.", "Movie unavailable. Showing the recap."), $("notice"));
@@ -618,7 +640,7 @@ function createWrapped({
     publicView = true;
     body.replaceChildren();
     nav.replaceChildren();
-    button(nav, "w-action", t("회고로 돌아가기", "Back to Wrapped"), () => {
+    button(nav, "w-action", t("회고로 돌아가기", "Back to recap"), () => {
       draw();
       $("w-close").focus();
     });

@@ -9,7 +9,7 @@ import re
 import sys
 
 import annual_recap
-import wrapped_stories
+import rewind_edition
 import recap_export
 from atomic_io import atomic_write_json, load_json_state
 from collection_content import safe_reply
@@ -519,7 +519,7 @@ def _previous_activity(monthly, period, topics):
                           for name in days if name in topics})
 
 
-def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False, focus=None):
+def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False, focus=None, opening=False):
     period = recap.Period.parse(label)
     if focus and len(period.months) == 1:
         raise ValueError("Role focus applies to quarters and years.")
@@ -542,11 +542,10 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
         if project:
             rows = [r for r in rows if r.get("topic") == project]
         if viewer and len(period.months) == 12:
-            # Never feed the short CLI page or the three portfolio picks into Wrapped.
-            # Keep stories ephemeral, outside signed drafts and public exports.
-            unavailable = {ref for c in result["portfolio"]["cases"] if c["review_state"] == "needs_review"
-                           for ref in c["sources"]}
-            result["wrapped_stories"] = wrapped_stories.select(label, rows, unavailable=unavailable)
+            edition = rewind_edition.edition(db, label, date.today())
+            result["edition"] = edition
+            if edition["status"] == "opened" or (opening and edition["status"] == "ready"):
+                rewind_edition.attach(result, rows, monthly.entries)
         if not viewer and "annual" in result:
             # Global counts describe the year. Filter private text and case links separately.
             annual_recap.select_details(result["annual"], rows, project, sid, all_rows)

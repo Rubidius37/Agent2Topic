@@ -96,7 +96,7 @@
     els.appTitle.textContent = t("title");
     const ko = state.lang === "ko";
     els.recapLabel.textContent = ko ? "내 결산" : "My recaps";
-    document.getElementById("my-home").textContent = ko ? "홈" : "Home";
+    document.getElementById("my-home").textContent = ko ? "대시보드" : "Dashboard";
     renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");

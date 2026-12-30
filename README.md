@@ -20,7 +20,7 @@ While building and using [Log2Topic](https://github.com/Rubidius37/Log2Topic) to
 
 As AI agents (Codex, Claude Code, OpenCode) became a daily part of software engineering and research, the exact same problem surfaced: agents produce diverse records—architectural decisions, root-cause bug analyses, experiments, and refactors—that scatter across chronological sessions. **Just like human research notes, I wanted to gather the diverse records left by AI agents by topic (`Topic`), so both future agent sessions and humans can trace the complete history of any subject at a glance.**
 
-**Agent2Topic** adapts `Log2Topic`'s deterministic 5-level rule engine into an agent-native CLI (`agent2topic` / `a2t`) with discrete H6 work-event (`Entry`) tracking, instant file/commit/kind search, strictly bounded context budgets (`--max-chars`), and a built-in read-only web viewer (`a2t view`).
+**Agent2Topic** adapts `Log2Topic`'s deterministic 5-level rule engine into an agent-native CLI (`agent2topic` / `a2t`) with discrete H6 work-event (`Entry`) tracking, instant file/commit/kind search, strictly bounded context budgets (`--max-chars`), and a local dashboard and document reader (`a2t dashboard`).
 
 ---
 
@@ -231,7 +231,7 @@ Daily logs open **By topic**. The article and outline group repeated H1–H5 pat
 
 ## Manage sessions and topics
 
-Run `a2t privacy` in a terminal to choose a scope and action. The web viewer stays read-only. For scripts, use `a2t privacy list --json` and `a2t privacy inspect --topic "Projects/Alpha" --json`. The list shows direct and inherited settings, visible counts, recap counts and opaque session references. A topic always includes its descendants. Use `--current-session` or `--session-ref REF` for one session. A2T never guesses a session from the date or title.
+Run `a2t privacy` in a terminal to choose a scope and action. The web viewer cannot change privacy settings. For scripts, use `a2t privacy list --json` and `a2t privacy inspect --topic "Projects/Alpha" --json`. The list shows direct and inherited settings, visible counts, recap counts and opaque session references. A topic always includes its descendants. Use `--current-session` or `--session-ref REF` for one session. A2T never guesses a session from the date or title.
 
 | Action | What happens |
 |---|---|
@@ -279,7 +279,7 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-The viewer opens on a project heatmap of all visible records. Filter by period or search titles, topics and dates. Choose a project and subtopic, then open a single verified record from the list. **Documents** opens the folder reader. Recap-only exclusions remain readable on Home. Blocked sessions and topics stay hidden.
+Run `a2t dashboard` to open the local dashboard on an available loopback port, even while Log2Topic is running. `a2t view` keeps its default port of 8000. On Windows the source distribution also includes `Dashboard.bat`. The dashboard opens with four counts, an activity chart and a project heatmap for all visible records. Filter by period or search titles, topics and dates. Choose a project and subtopic, then open a single verified record from the list. **Documents** opens the folder reader. Recap-only exclusions remain readable on Home. Blocked sessions and topics stay hidden.
 
 Open **My recaps** and select a month, quarter or year. All periods start in **Heatmap**. Switch between **Heatmap**, **Cards** and **Kanban** for any period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
 
@@ -346,33 +346,34 @@ a2t recap refresh --period 2025
 
 Generated drafts live under `Career/private/annual/`. User annotations stay separately under `Career/private/annotations/` when drafts are invalidated. Excluded references are hidden when rereading the year.
 
-### Wrapped and offline portfolios
+### Dashboard shortcuts on Windows
 
-Open **My recaps → Wrapped** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Playback advances every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. **Video** renders a private activity summary. Annual stories show project names and omit journal text. **Public preview** lists only current approvals.
+Run `a2t shortcut` once in your project to create a desktop shortcut for its workspace. For an external workspace, put `--vault-dir PATH` before the command. Use `--output PATH.lnk` to choose a new location. Existing files are preserved. The shortcut runs the dashboard without a terminal or an automatic update check. Close all dashboard tabs to stop the local server.
 
-Annual Wrapped looks for up to seven patterns in eligible candidates. These include consecutive days,
+Use `a2t tray` for an optional tray icon or `a2t shortcut --tray` to create a shortcut to it. Double-click the icon or choose **Open dashboard**. **Exit tray** removes the icon. These commands do not enable autostart, classify records or schedule tasks.
+
+### Rewind and offline portfolios
+
+First open an edition using the Rewind envelope from December 20 through 31, local time. Earlier unopened years can be opened in a later December window. An edition needs at least one eligible record. The workspace stores its year and first opening date locally. The dashboard does not edit journal text, permissions or drafts. Replays use the current eligible records through December 20 of that year. Annual statistics and the annual portfolio continue through December 31. Opening the annual dashboard alone never opens an edition.
+
+Private HTML files are standalone snapshots. They can contain project names and music. Subsequent exclusions cannot change a copy you have saved.
+
+Open **My recaps → Recap cards** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Annual cards wait for input. Monthly and quarterly cards advance every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. Monthly and quarterly **Video** renders a private activity summary. Annual stories show project names and omit journal text. **Public preview** lists only current approvals.
+
+Annual Rewind looks for up to seven patterns in eligible candidates. These include consecutive days,
 a change of monthly leader, projects recorded together, recurring activity types, the most projects
 on a single day, a return after at least 14 clear days and a project first seen late in the selected year.
 Dates describe journal entries. They cannot establish hours worked, project start dates or personal impact.
 Choose **Reveal** to pause and inspect sample records. When no pattern qualifies, the regular recap plays.
 The viewer recalculates stories when it loads the year and leaves saved drafts unchanged.
 
-Choose **Year in review** on Home to open the private film before the annual page. All time selects the latest year with records. Landscape uses 1920×1080 and portrait uses 1080×1440 at 30 fps. Click the film or press Space to pause and resume. Use **Play story** if autoplay is unavailable. Finishing or skipping the film reveals the annual page. A saved HTML file ends with replay. If rendering fails, the viewer opens the annual page directly.
+Choose **Open Rewind** on the dashboard. The annual edition fills the browser and adapts when you rotate the screen. Each long tick on the ring marks one date with eligible activity. Select the number to see monthly totals of active days, pull a book to see a project's record count, or flip the streak pass. The four books are ranked by active days, then record count. Titles and icons match the dashboard.
 
-Three original instrumental themes ship with the viewer. A project with at least 70% of candidates selects **In Orbit**. Otherwise a project streak of at least 14 days selects **Day by Day**. With at least three projects and a leading share below 60%, the remaining years use **Crossfade**. The fallback is **Day by Day**. Track selection runs locally. The private HTML includes the selected theme and shows its name below the film.
+Use the arrows to advance or go back. Each scene waits for you unless you turn on automatic playback. The music loops and the graphics keep moving while you wait. Reduced motion keeps the scene still. Use the note and sparkle buttons to control music and effects separately. The card icon opens the evidence view. Closing Rewind returns to annual statistics.
 
-The private annual movie keeps each result on screen until you advance. The title and figures stay
-in place while the artwork and project icons keep moving. Reduced motion keeps the waiting scene still.
-Click the picture, select **Next story** or press Space to continue. The opening and closing scenes play
-automatically. A calendar tap, a prediction on a bar chart or an activity choice can precede the result.
-Project icons match the recap board. The browser renders headings, numbers and descriptions at the display
-resolution. Music keeps looping during questions and results. Pausing the film yourself or switching tabs
-pauses the music.
-Use the speaker icon below the film to mute or unmute music and effects. Select the hand to play through
-without stopping at questions or results. Select the double arrow to restore the pauses.
-**Save private HTML** keeps the video and interactions in one offline file. Use a JavaScript-enabled browser.
-The file includes personal statistics and stays independent of later privacy changes. Plain MP4 and approved
-portfolio exports play without prompts.
+Three instrumental themes ship with the viewer. A project with at least 70% of candidates selects **In Orbit**. Otherwise a project streak of at least 14 days selects **Day by Day**. With at least three projects and a leading share below 60%, the remaining years use **Crossfade**. The fallback is **Day by Day**. Selection runs locally.
+
+The download arrow saves a private HTML file with project names, dates, counts, interactive scenes and the selected music. Open it in a JavaScript-enabled browser. This player works offline without FFmpeg. Public portfolio and MP4 exports remain separate.
 
 The interactive cards and portfolio HTML require no extra packages. For PDF and PNG, install `python -m pip install "agent2topic[export]"` and a Korean-capable TrueType font such as Malgun Gothic or NanumGothic. The CLI accepts an embeddable font via `--font`. Video also requires FFmpeg with libx264 on PATH.
 
@@ -430,7 +431,7 @@ a2t recap schedule disable
 | `recap` | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | Count eligible activity and browse candidates across projects. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
-| `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |
+| `view` | `a2t view [--port 8000] [--refresh]` | Launch the local dashboard and document reader (`http://127.0.0.1:8000`). |
 | `version` | `a2t version [--check] [--json]` | Show installation details. Add `--check` for a fresh release lookup. |
 | `upgrade` | `a2t upgrade [--dry-run] [--version X.Y.Z] [--yes] [--json]` | Preview or install a stable release using the original manager. |
 

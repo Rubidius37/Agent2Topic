@@ -90,13 +90,13 @@ def scene_names(report):
             for story in report.get("wrapped_stories", ())]
 
 
-def interactive(stats, video, *, names=None, music=None, layout=None, track=""):
+def interactive(stats, video, *, names=None, music=None, layout=None, track="", english=False):
     text = ()
     if layout:
         from annual_movie import captions
-        text = captions(stats)
+        text = captions(stats, english=english)
     return player(stats["period"], video, cues=cues(stats), names=names, music=music,
-                  layout=layout, track=track, captions=text)
+                  layout=layout, track=track, captions=text, english=english)
 
 
 def _caption(kind, values):

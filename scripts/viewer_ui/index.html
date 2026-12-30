@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/viewer.css">
   <link rel="stylesheet" href="/recap.css">
   <link rel="stylesheet" href="/wrapped.css">
+  <link rel="stylesheet" href="/dashboard.css">
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
@@ -76,23 +77,63 @@
     <header class="mast">
       <div class="wrap head-row">
         <div class="brand"><img src="/a2t.svg" alt="" width="31" height="31"><strong>Agent2Topic</strong></div>
-        <button class="section" id="switch-section"></button>
-        <button id="annual-open" hidden></button>
-        <span id="period-label">프로젝트 결산</span>
-        <span class="private"><i data-icon="lock"></i><span id="private-label">비공개</span></span>
-        <div class="calendar">
-          <button id="documents" class="ic" aria-label="문서 보기"><i data-icon="book"></i><span id="doc-label">문서</span></button>
+        <nav class="dash-nav">
+          <button id="nav-home"></button>
+          <button id="switch-section"></button>
+          <button id="documents"><span id="doc-label">문서</span></button>
+        </nav>
+        <span id="period-label" hidden></span>
+        <div class="dash-tools">
+          <span class="private"><i data-icon="lock"></i><span id="private-label">비공개</span></span>
           <button class="ic" id="recap-lang" aria-label="Switch language">EN</button>
           <button class="ic" id="recap-refresh" aria-label="새로고침"><i data-icon="refresh"></i></button>
-          <button class="ic" id="prev" aria-label="이전 기간"><i data-icon="left"></i></button>
-          <label class="month"><i data-icon="calendar"></i><select id="period" aria-label="결산 기간"></select><i data-icon="down"></i></label>
-          <button class="ic" id="next" aria-label="다음 기간"><i data-icon="right"></i></button>
         </div>
       </div>
     </header>
     <main class="wrap">
+      <div class="period-bar">
+        <div class="calendar">
+          <button class="ic" id="prev" aria-label="이전 기간"><i data-icon="left"></i></button>
+          <label class="month"><i data-icon="calendar"></i><select id="period" aria-label="결산 기간"></select><i data-icon="down"></i></label>
+          <button class="ic" id="next" aria-label="다음 기간"><i data-icon="right"></i></button>
+        </div>
+        <div class="segments" role="group" id="intervals">
+          <button id="all-time"></button><button id="month-tab"></button>
+          <button id="quarter-tab"></button><button id="year-tab"></button>
+        </div>
+      </div>
+      <div role="status" hidden id="edition-message"></div>
       <div id="waiting" role="status">결산 기록을 확인하고 있습니다.</div>
       <div id="screen" hidden>
+        <div id="dash-overview">
+          <div id="dash-cards"></div>
+          <section id="dash-trend">
+            <div class="dash-trend-title"><h2 id="trend-title"></h2><select id="measure"></select></div>
+            <div id="dash-plot"></div><div id="peak-day"></div>
+          </section>
+      <aside class="edition" id="edition" hidden>
+        <div class="edition-label"><span>REWIND</span><span id="editionYear"></span></div>
+        <svg class="letter" viewBox="0 0 280 155" aria-hidden="true">
+          <ellipse cx="139" cy="134" rx="89" ry="10" fill="#c87c4c" opacity=".12"/>
+          <g transform="rotate(-8 140 80)">
+            <rect x="65" y="29" width="150" height="102" rx="9" fill="#eab683"/>
+            <rect x="65" y="25" width="150" height="103" rx="9" fill="#f9d8ae"/>
+            <path d="M69 125l71-55 71 55q-2 3-7 3H76q-4 0-7-3" fill="#ffedd0"/>
+            <path d="M65 34q0-9 10-9h130q10 0 10 9L148 88q-8 6-16 0Z" fill="#e6ab78"/>
+            <path d="M65 33q0-9 10-9h130q10 0 10 9L148 83q-8 6-16 0Z" fill="#fff6e2"/>
+            <circle cx="140" cy="79" r="19" fill="#b94c32"/><circle cx="140" cy="76" r="19" fill="#ee704b"/>
+            <circle cx="140" cy="76" r="15" fill="none" stroke="#ffac7e" stroke-width="1.6"/>
+            <g id="lockMark" fill="none" stroke="#fff5d9" stroke-width="2.4"><rect x="134" y="75" width="12" height="9" rx="2"/><path d="M136 75v-3a4 4 0 0 1 8 0v3"/></g>
+            <path id="openMark" d="m133 76 5 5 10-11" fill="none" stroke="#fff5d9" stroke-width="3"/>
+          </g>
+          <path fill="#eb8e46" d="M44 36l4 11 11 4-11 4-4 11-4-11-11-4 11-4zM238 82l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM195 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+          <g stroke="#279388" stroke-width="3" stroke-linecap="round"><path d="m222 21 5-8m3 17 11-2M43 96l7 4m-6 12 10-2"/></g>
+        </svg>
+        <h2 id="editionTitle"></h2><p id="editionNote"></p>
+        <button type="button" id="annual-open" class="solid" hidden></button>
+        <div id="archive" hidden></div>
+      </aside>
+        </div>
         <section id="explore" hidden>
           <nav id="crumbs"></nav>
           <div class="find-row">
@@ -102,7 +143,7 @@
           <div id="home-stats"></div>
         </section>
         <section class="hero" aria-labelledby="headline">
-          <div><div class="hero-line"><h1 id="headline"></h1><button id="wrapped-open" aria-haspopup="dialog"><i data-icon="sparkles"></i>Wrapped</button></div><div id="metrics"></div></div>
+          <div><div class="hero-line"><h1 id="headline"></h1><button id="wrapped-open" aria-haspopup="dialog"><i data-icon="sparkles"></i><span id="card-label">회고 카드</span></button></div><div id="metrics"></div></div>
           <div id="activity"></div>
         </section>
         <section id="year-flow" hidden></section>
@@ -134,8 +175,8 @@
         <footer><span id="caption"></span><span id="time"></span></footer>
       </div>
     </main>
-    <dialog id="wrapped" aria-label="Wrapped">
-      <div class="w-head"><strong>Wrapped</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <dialog id="wrapped" aria-label="Rewind">
+      <div class="w-head"><strong id="card-title">Rewind</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
       <div id="w-body" aria-live="polite"></div>
       <div id="w-nav"></div>
     </dialog>
@@ -149,6 +190,8 @@
     </dialog>
     <div id="tip" role="tooltip" hidden></div>
   </div>
+  <script src="/dashboard-kit.js"></script>
+  <script src="/dashboard.js"></script>
   <script src="/wrapped.js"></script>
   <script src="/recap.js"></script>
   <script src="/viewer.js"></script>

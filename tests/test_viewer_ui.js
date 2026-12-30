@@ -60,7 +60,9 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   const fetch = async (url, options) => url === "/api/recap/activity" && privacy.movie
     ? privacy.movie(JSON.parse(options.body)) : ({
     ok: true,
-    json: async () => url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
+    json: async () => url.startsWith("/api/rewind/edition?") ? privacy.edition
+      : url === "/api/rewind/open" ? {status:"opened",year:JSON.parse(options.body).year}
+      : url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
       : url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
       ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0, home: privacy.home }
@@ -68,7 +70,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = ["wrapped.js", "recap.js", "viewer.js"].map(
+  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "recap.js", "viewer.js"].map(
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
@@ -115,8 +117,10 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
   data.annual = {year:"2024", credited_count:0, evidence_count:0, representative_ids:[],
     months:Object.entries(data.month_counts).map(([month,records]) => ({ month, records, status:"unknown", credited:0 }))};
   data.wrapped_stories = [{kind:"streak",topics:["Projects/A"],days:3}];
+  data.edition = {year:"2024",status:"opened",opened_years:["2024"]};
+  data.rewind_counts = {active_days:1};
   const requests = [];
-  const opt = { home: [{date:"2024-01-02", category:["Projects","A"], title:"First"}],
+  const opt = { edition:data.edition,home: [{date:"2024-01-02", category:["Projects","A"], title:"First"}],
     width:390, recap:data, movie: async payload => {
       requests.push(payload);
       return {ok:true,blob:async()=>new Blob(["preview"])};
@@ -126,6 +130,7 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
   await nextFrame();
   assert.equal(ui.wrapped.open, true);
   assert.equal(requests[0].layout,"portrait");
+  assert.equal(requests[0].presentation,"rewind");
   assert.ok(requests[0].personal && requests[0].music);
   const frame = ui["w-body"].children[0].children.at(-1);
   assert.match(frame.src, /#intro$/);
@@ -138,6 +143,8 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
   await ui["recap-refresh"].onclick();
   assert.equal(requests.length,1);
   await ui.period.onchange();
+  assert.equal(requests.length,1);
+  await ui["annual-open"].onclick();
   await nextFrame();
   ui["w-nav"].children[0].onclick();
   assert.equal(ui.wrapped.open, false);
@@ -156,6 +163,15 @@ test("home filters and drills down without opening the entire daily file", async
   } };
   const ui = await viewer("Not selected", [], undefined, {}, opt);
   assert.equal(ui.map.children.length, 2);
+  assert.equal(ui["dash-cards"].children.length, 4);
+  ui["month-tab"].onclick();
+  assert.equal(ui.period.value,"2024-06");
+  ui["quarter-tab"].onclick();
+  assert.equal(ui.period.value,"2024-Q2");
+  ui["year-tab"].onclick();
+  assert.equal(ui.period.value,"2024");
+  ui["all-time"].onclick();
+  assert.equal(ui.period.value,"");
   ui.map.children[0].onclick();
   assert.equal(ui["home-heading"].textContent, "Alpha");
   assert.equal(ui.list.children.length, 2);
@@ -407,7 +423,7 @@ test("annual stories reveal on request, keep evidence private and reset on perio
 });
 
 test("private movie waits for choices and complete results, with uninterrupted music and replay", async () => {
-  const player = ["recap.js", "story_art.js", "story_player.js"].map(file =>
+  const player = ["dashboard-kit.js", "story_art.js", "story_player.js"].map(file =>
     fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")).join("\n");
   const stage = new Element("div");
   stage.parentElement = new Element("main");

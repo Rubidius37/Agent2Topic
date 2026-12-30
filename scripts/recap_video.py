@@ -18,9 +18,9 @@ W, H = 864, 1080
 _BUSY = threading.BoundedSemaphore(1)
 
 
-def player(period, video, *, cues=(), names=None, music=None, layout=None, track="", captions=()):
+def player(period, video, *, cues=(), names=None, music=None, layout=None, track="", captions=(), english=False):
     """Offline playback. Only private activity movies can opt in to interaction."""
-    title = escape(period) + " · Wrapped"
+    title = escape(period) + (" · Rewind" if layout else " · Wrapped")
     src = base64.b64encode(video).decode("ascii")
     css = script = policy = audio = ""
     controls = "controls "
@@ -34,12 +34,12 @@ def player(period, video, *, cues=(), names=None, music=None, layout=None, track
             code = (assets / "story_art.js").read_text(encoding="utf-8") + "\n" + code
         if names and any(names):
             # Include only the offline icon factory, never the rest of the viewer.
-            board = (assets / "recap.js").read_text(encoding="utf-8")
+            board = (assets / "dashboard-kit.js").read_text(encoding="utf-8")
             marks, separator, _ = board.partition("// End of shared project marks.")
             if not separator:
                 raise ValueError("Missing project marks in the viewer.")
             code = marks + "\n" + code
-        args = json.dumps([cues, False, names or [], captions], separators=(",", ":")).replace("<", r"\u003c")
+        args = json.dumps([cues, english, names or [], captions], separators=(",", ":")).replace("<", r"\u003c")
         code += f'\nplayStories(document.querySelector(".story-stage"),...{args});'
         if music:
             mime, raw = music
@@ -49,8 +49,10 @@ def player(period, video, *, cues=(), names=None, music=None, layout=None, track
         policy = f"; script-src 'sha256-{digest}'"
         script = f"<script>{code}</script>"
         if captions:
-            script += "<noscript>연말 영상의 자막과 재생에는 자바스크립트가 필요합니다.</noscript>"
-    return (f'<!doctype html><html lang="ko"><meta charset="utf-8"><title>{title}</title>'
+            warning = "This film requires JavaScript." if english else "연말 영상의 자막과 재생에는 자바스크립트가 필요합니다."
+            script += f"<noscript>{warning}</noscript>"
+    lang = "en" if english else "ko"
+    return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>{title}</title>'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
             f'media-src data:; style-src \'unsafe-inline\'{policy}">'

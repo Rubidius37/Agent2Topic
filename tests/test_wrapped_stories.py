@@ -237,6 +237,9 @@ class ViewerStoryTests(MonthlyVault):
         def show(all_rows=False, label="2024"):
             return career_cases.show(self.root, self.index, label, all_rows=all_rows, viewer=True)
 
+        import recording_queue, visibility
+        with recording_queue.transaction(self.root) as db:
+            visibility.put(db, "rewind_opened", {"2024": "2024-12-20"})
         preview = show()
         self.assertEqual(len(preview["entries"]), 3)
         story, = preview["wrapped_stories"]

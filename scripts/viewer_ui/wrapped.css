@@ -1,4 +1,10 @@
 #recap {
+  #wrapped.cinema.studio {
+    width: 100vw; height: 100dvh; max-width: none; max-height: none;
+    border-radius: 0; padding: 0; border: 0;
+    .w-head, #w-nav, .w-film p { display:none }
+    .w-film { padding:0; }
+  }
   #wrapped.cinema {
     width: min(96vw, 1944px);
     height: min(96dvh, calc(54vw + 195px));

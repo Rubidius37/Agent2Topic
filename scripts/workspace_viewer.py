@@ -15,6 +15,7 @@ import urllib.parse
 import webbrowser
 import visibility
 import career_cases
+import rewind_edition
 import hierarchical_classifier as hc
 
 from atomic_io import filesystem_path
@@ -477,9 +478,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap", "/documents"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path in {"/viewer.css", "/recap.css", "/wrapped.css"}:
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
-            elif path in {"/viewer.js", "/recap.js", "/wrapped.js"}:
+            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
             elif path == "/a2t.svg":
                 self.send_static("a2t.svg", "image/svg+xml")
@@ -499,6 +500,14 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                     self.send_json({"latest": None})
             elif path == "/api/visibility":
                 self.send_json({"visibility": visibility.revision(self.vault_dir)})
+            elif path == "/api/rewind/edition":
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                if query.keys() != {"year"} or len(query["year"]) != 1:
+                    raise ReviewError("Select a year.", HTTPStatus.BAD_REQUEST)
+                try:
+                    self.send_json(rewind_edition.state(self.vault_dir, query["year"][0]))
+                except ValueError:
+                    raise ReviewError("Invalid year.", HTTPStatus.BAD_REQUEST) from None
             elif path == "/api/recap":
                 query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 periods = query.get("period", [])
@@ -539,6 +548,32 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 ReviewError(f"Server error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
             )
 
+    def open_edition(self):
+        # A custom same-origin request is required. No URL, timer or GET opens an edition.
+        if self.headers.get("X-A2T-Rewind") != "open":
+            return self.send_error_json(ReviewError("Invalid Rewind request.", HTTPStatus.FORBIDDEN))
+        try:
+            body = self.read_json_payload()
+            if body.keys() != {"year"}:
+                raise ReviewError("Select a year.", HTTPStatus.BAD_REQUEST)
+            year = body["year"]
+            state = rewind_edition.state(self.vault_dir, year)
+            if state["status"] == "locked":
+                raise ReviewError("Rewind is sealed.", HTTPStatus.FORBIDDEN)
+            if state["status"] == "unavailable":
+                raise ValueError()
+            index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
+                                 "organizer_metadata.json")
+            report = career_cases.show(self.vault_dir, index, year, viewer=True, opening=True)
+            if not report.get("rewind_counts", {}).get("active_days"):
+                return self.send_json({"status": "empty"})
+            rewind_edition.remember(self.vault_dir, year, report["visibility"])
+            self.send_json({"status": "opened", "year": year})
+        except ReviewError as error:
+            self.send_error_json(error)
+        except (ValueError, RuntimeError, OSError):
+            self.send_error_json(ReviewError("Rewind unavailable.", HTTPStatus.CONFLICT))
+
     def send_activity(self):
         # The encoder gets counts only. Project names require a separate private HTML request.
         import recap_activity
@@ -552,6 +587,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                                  "organizer_metadata.json")
             interactive = payload.get("interactive") is True
             personal = interactive and payload.get("personal") is True and len(period) == 4
+            studio = personal and payload.get("presentation") == "rewind"
             layout = None
             if personal:
                 layout = "portrait" if payload.get("layout") == "portrait" else "wide"
@@ -559,13 +595,26 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 report = career_cases.show(self.vault_dir, index, period, viewer=True)
                 if report["visibility"] != revision:
                     raise ValueError()
-                return recap_activity.counts(report), recap_activity.scene_names(report) if personal else None
+                if len(period) == 4:
+                    if report["edition"]["status"] != "opened":
+                        raise ReviewError("Open Rewind before playing.", HTTPStatus.FORBIDDEN)
+                    report = dict(report["rewind_counts"], wrapped_stories=report["wrapped_stories"])
+                stats = recap_activity.counts(report)
+                if studio:
+                    if not stats["days"]:
+                        raise ValueError()
+                    return stats, rewind_edition.personal_edition(report)
+                return stats, recap_activity.scene_names(report) if personal else None
             stats, names = read()
             # Keep at most one anonymous encoding in memory for this viewer.
             # Re-read the allowed labels and soundtrack even on a cache hit.
             key = (revision, layout, stats)
             cached = getattr(self.server, "annual_film", None)
-            if personal and cached and cached[0] == key:
+            if studio:
+                # The responsive private edition is drawn in the browser.
+                # Keep the MP4 / anonymous renderer separate and counts-only.
+                movie = None
+            elif personal and cached and cached[0] == key:
                 movie = cached[1]
             else:
                 movie = recap_activity.movie(stats, layout=layout)
@@ -576,8 +625,14 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             if interactive:
                 if personal and payload.get("music") is True:
                     track, music = recap_activity.theme_music(stats)
-                movie = recap_activity.interactive(stats, movie, names=names, music=music,
-                                                   layout=layout, track=track)
+                if studio:
+                    from rewind_player import render_player
+                    movie = render_player(names, Path(SCRIPT_DIR) / "viewer_ui", product="Agent2Topic",
+                                          language=payload.get("language", "ko"), track=track,
+                                          music=music[1] if music else None)
+                else:
+                    movie = recap_activity.interactive(stats, movie, names=names, music=music,
+                                                       layout=layout, track=track, english=payload.get("language") == "en")
             if read() != (stats, names):
                 raise ValueError()
         except ReviewError as exc:
@@ -629,6 +684,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except ReviewError as exc:
             self.send_error_json(exc)
             return
+        if path == "/api/rewind/open":
+            return self.open_edition()
         if path == "/api/recap/export":
             return self.send_publication()
         if path == "/api/recap/activity":
@@ -670,8 +727,8 @@ def main(argv=None, *, version=None):
         pass
 
     args = parse_args(argv)
-    if not 1 <= args.port <= 65535:
-        print("Error: port must be between 1 and 65535.")
+    if not 0 <= args.port <= 65535:
+        print("Error: port must be between 0 and 65535.")
         return 2
 
     vault_dir = os.path.abspath(args.vault_dir) if args.vault_dir else DEFAULT_VAULT_DIR
@@ -699,7 +756,7 @@ def main(argv=None, *, version=None):
     server.dashboard_lifecycle = lifecycle
     server.app_version = None if args.no_update_check else version
 
-    url = f"http://127.0.0.1:{args.port}"
+    url = f"http://127.0.0.1:{server.server_port}"
     print(f"Workspace read-only viewer: {url}")
     print("Close all viewer browser tabs to stop automatically.")
     print("Press Ctrl+C to stop manually.")

@@ -72,15 +72,43 @@ def _bookend(draw, center, scale, kind, t, primary, accent, ghost):
 _RING = [(cos(i*tau/112), sin(i*tau/112)) for i in range(113)]
 
 
-def captions(stats):
+def _english(kind, values, year, stats, length):
+    if kind == "title":
+        return year, "Rewind", f"Through Dec 20 · {stats['days']:,} active days · {length} stories"
+    if kind == "closing":
+        return year + " in review", "That’s a wrap", f"{stats['days']:,} days · {sum(stats['months']):,} records"
+    a = values[0]
+    if kind == "streak":
+        return "How long did the streak last?", f"{a} days", "Most consecutive days on the same project"
+    if kind == "overtake":
+        return "Who took the lead?", f"Month {a}", f"Candidates in months {a-1} and {a}"
+    if kind == "duet":
+        return "Two projects in tandem", f"{a} of {values[1]} days", "Shared days for the less frequent project"
+    if kind == "signature":
+        names = ("Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review")
+        return "Your most frequent activity?", names[a], f"{values[1]} of {values[2]} active days"
+    if kind == "crossroads":
+        return "Projects in a single day", f"{a} projects", f"Days with this many projects · {values[1]}"
+    if kind == "return":
+        return "A comeback after…", f"{a} days", "Days between records on the same project"
+    if kind == "debut":
+        return "A late arrival", f"{values[1]:,} records", f"Recorded on {a} days since its first appearance this year"
+    if kind == "records":
+        return "Your year in notes", f"{a:,} records", "Records included in Rewind"
+    return "Active days", f"{a:,} days", "Each date counted once"
+
+
+def captions(stats, *, english=False):
     """Text for the personal HTML player, in exactly the same order as the film."""
     scenes = chapters(stats)
     year = stats["period"]
     result = []
     for kind, values in scenes:
         chapter, _, ink, primary, accent, ghost = PALETTE.get(kind, PALETTE["title"])
-        if kind == "title":
-            lines = year, "Wrapped", f"{stats['days']:,}일의 기록, {len(scenes)-2}개의 이야기"
+        if english:
+            lines = _english(kind, values, year, stats, len(scenes) - 2)
+        elif kind == "title":
+            lines = year, "Rewind", f"12월 20일까지 · {stats['days']:,}일의 기록 · {len(scenes)-2}개의 이야기"
         elif kind == "closing":
             lines = year + "년의 기록", "올해도 수고했어요", f"{stats['days']:,}일  ·  기록 {sum(stats['months']):,}건"
         elif kind == "records":

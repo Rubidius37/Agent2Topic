@@ -158,7 +158,10 @@ class ExportTests(MonthlyVault):
                 self.assertEqual(resp.headers["Content-Type"], "text/html; charset=utf-8" if interactive else "video/mp4")
                 self.assertEqual(resp.headers["Cache-Control"], "no-store")
                 return resp.read()
+        import recording_queue, visibility
         revision = post("preview")["visibility"]
+        with recording_queue.transaction(self.root) as db:
+            visibility.put(db, "rewind_opened", {"2024":"2024-12-20"})
         with patch("recap_activity.movie", return_value=b"private") as movie:
             self.assertEqual(activity(), b"private")
             stats, = movie.call_args.args
@@ -176,7 +179,18 @@ class ExportTests(MonthlyVault):
             n = movie.call_count
             self.assertNotIn(b"data:audio/", activity(True, personal=True))
             self.assertEqual(movie.call_count, n)
+            english = activity(True, personal=True, language="en")
+            self.assertIn(b'lang="en"', english)
+            self.assertIn(b"Through Dec 20", english)
+            self.assertEqual(movie.call_count, n)
             self.assertIn(b'class="portrait"', activity(True, personal=True, layout="portrait"))
+            self.assertEqual(movie.call_count, n + 1)
+            edition = activity(True, personal=True, presentation="rewind", language="en", music=True)
+            self.assertIn(b'lang="en"', edition)
+            self.assertIn(b'playRewind(', edition)
+            self.assertIn(b'Through Dec 20', edition)
+            self.assertIn(b'data:audio/mpeg;base64,', edition)
+            self.assertNotRegex(edition, rb"data:video/|source_id|Daily_Logs|/api/|fetch\(")
             self.assertEqual(movie.call_count, n + 1)
             self.assertEqual(activity(personal=True, music=True), b"private")
         self.approve("--include-metric")

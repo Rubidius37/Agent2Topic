@@ -367,3 +367,11 @@ body.portrait main { width:min(100%, 1080px, calc((100dvh - var(--tools-height))
     transition: none;
   }
 }
+
+.story-previous {order:-1}
+.story-track {order:-2}
+@media (max-width:430px) {
+  .story-track {font-size:11px; min-width:0; overflow:hidden; white-space:nowrap}
+  .story-track::before {display:none}
+  .story-tools button {width:34px}
+}
