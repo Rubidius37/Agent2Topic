@@ -110,6 +110,9 @@ function createRecap(host) {
   };
   const fieldLabels = {
     problem: "문제",
+    constraints: "제약",
+    decision: "내 판단",
+    action: "실행",
     my_role: "내 역할",
     ai_role: "AI 역할",
     team_role: "팀 역할",
@@ -209,7 +212,7 @@ function createRecap(host) {
       group.label = String(y);
       for (let q = 4; q >= 1; q--) {
         const p = periodOf(y, q, true);
-        add(group, fullLabel(p), p);
+        add(group, fullLabel(p) + (data?.periods?.includes(p) ? t(" · 저장", " · Saved") : ""), p);
         for (let m = q * 3; m >= q * 3 - 2; m--) {
           const month = periodOf(y, m, false);
           add(
@@ -314,13 +317,35 @@ function createRecap(host) {
     notice.replaceChildren();
     if (data.pending_in_scope)
       el("span", "", t("기록 대기 ", "Pending recordings ") + number(data.pending_in_scope), notice);
-    if (!q && data.changed) el("code", "", "a2t recap refresh --period " + data.period, notice);
+    if (data.changed) el("code", "", "a2t recap refresh --period " + data.period, notice);
     notice.hidden = !notice.children.length;
-    const info = q
-      ? t("월별 대표 후보 합계 · 읽기 전용", "Monthly highlights combined · Read only")
-      : data.changed
-        ? t("미저장 미리보기", "Unsaved preview")
-        : t("저장된 초안", "Saved draft");
+    const portfolio = $("portfolio");
+    const review = data.portfolio;
+    portfolio.hidden = !q || !review;
+    if (!portfolio.hidden) {
+      portfolio.replaceChildren();
+      icon(portfolio, "book");
+      el("strong", "", t("분기 포트폴리오", "Quarterly portfolio"), portfolio);
+      el(
+        "span",
+        "",
+        t("사례·후보 " + number(review.case_count) + "건", number(review.case_count) + " cases & candidates"),
+        portfolio,
+      );
+      el(
+        "span",
+        "",
+        t(
+          "이번 분기 확정 실적 " + number(review.credited_count) + "건",
+          number(review.credited_count) + " credited",
+        ),
+        portfolio,
+      );
+      if (review.changes.needs_review)
+        el("b", "", t("재검토 ", "Review ") + number(review.changes.needs_review), portfolio);
+      icon(portfolio, "arrow");
+    }
+    const info = data.changed ? t("미저장 미리보기", "Unsaved preview") : t("저장된 초안", "Saved draft");
     $("time").textContent =
       info + " · " + data.as_of.slice(0, 16).replace("T", " ") + " (" + data.timezone + ")";
   }
@@ -626,6 +651,123 @@ function createRecap(host) {
     );
     all.onclick = () => details(g, null, true);
   }
+  const changes = {
+    new: ["새 사례", "New case"],
+    updated: ["기존 사례 갱신", "Updated case"],
+    verification_changed: ["검증 단계 변경", "Verification changed"],
+    needs_review: ["근거 재검토", "Recheck evidence"],
+    candidate: ["대표 후보", "Highlight"],
+  };
+  const suggestions = {
+    check_evidence: ["변경된 원문을 다시 확인하세요.", "Check the changed sources."],
+    review_additions: [
+      "추가된 근거를 기존 결과와 비교하세요.",
+      "Compare the added evidence with the previous outcome.",
+    ],
+    set_credit: ["실적 귀속 월을 확인하세요.", "Review the credit month."],
+    review_case: ["내 역할과 실제 결과를 확인하세요.", "Check your role and observed outcome."],
+  };
+  function caseArticle(item, parent) {
+    const section = el("article", "case", null, parent);
+    tone(section, identity(item.topic));
+    const meta = el("div", "meta", null, section);
+    el("b", "kind", t(...changes[item.change]), meta);
+    el("span", "", item.topic.replace(/^Projects\//, ""), meta);
+    el("span", "review", t(states[item.review_state], englishStates[item.review_state]), meta);
+    el("h4", "", item.title, section);
+    function pair(key, value) {
+      if (!value) return;
+      el("strong", "", key, section);
+      el("p", "", value, section);
+    }
+    if (item.previous_outcome && item.previous_outcome !== item.confirmed_outcome)
+      pair(t("이전 확정 결과", "Previously confirmed"), item.previous_outcome);
+    pair(t("확정 결과", "Confirmed outcome"), item.confirmed_outcome);
+    if (!item.confirmed_outcome && item.fields?.outcome)
+      pair(t("검토 중인 결과", "Draft outcome"), item.fields.outcome);
+    if (item.excerpt) pair(t("원문 발췌", "Source excerpt"), item.excerpt);
+    if (item.verification_changed && item.previous_verification)
+      pair(
+        t("검증 단계 변경", "Verification change"),
+        item.previous_verification + " → " + (item.fields.verification || "—"),
+      );
+    if (item.suggestion) pair(t("검토 제안", "Suggested review"), t(...suggestions[item.suggestion]));
+    const label = item.credit_period || t("미지정", "Unassigned");
+    el(
+      "p",
+      "attribution",
+      t("최초 기록 ", "First record ") +
+        item.origin_period +
+        t(" · 귀속 월 ", " · Credit month ") +
+        label +
+        (item.credited_here ? t(" · 이번 분기 실적", " · Credited this quarter") : ""),
+      section,
+    );
+    const info = el("details", "", null, section);
+    el("summary", "", t("사례 문서와 근거 ", "Case and sources ") + item.sources.length, info);
+    for (const field of item.document) {
+      el("strong", "", t(fieldLabels[field.section], field.section.replaceAll("_", " ")), info);
+      el("p", "", field.text, info);
+    }
+    for (const id of item.sources) {
+      const tag = item.changed_sources.includes(id)
+        ? t("재검토", "Changed")
+        : item.added_sources.includes(id)
+          ? t("추가 근거", "Added evidence")
+          : t("원문", "Source");
+      el("code", "", tag + " · " + item.source_dates[id] + " · " + id, info);
+    }
+    el("code", "", t("사례 버전 ", "Revision ") + item.revision, info);
+  }
+  $("portfolio").onclick = () => {
+    const review = data.portfolio;
+    const dialog = $("drawer");
+    tone(dialog, { color: 0 });
+    $("drawer-label").textContent = fullLabel(current);
+    $("drawer-title").textContent = t("분기 포트폴리오", "Quarterly portfolio");
+    const host = $("entries");
+    host.replaceChildren();
+    el(
+      "p",
+      "attribution",
+      t(
+        "귀속 월을 지정한 확정 사례만 실적으로 집계합니다.",
+        "Only confirmed cases with a credit month count toward totals.",
+      ),
+      host,
+    );
+    const tabs = el("div", "tabs", null, host);
+    const results = el("div", "results", null, host);
+    const filters = [
+      [t("전체", "All"), () => true],
+      [t("확정 실적", "Credited"), (c) => c.credited_here],
+      [
+        t("변경·재검토", "Changes"),
+        (c) => ["updated", "verification_changed", "needs_review"].includes(c.change),
+      ],
+    ];
+    for (const [label, matches] of filters) {
+      const rows = review.cases.filter(matches);
+      const tab = el("button", "", label + " " + rows.length, tabs);
+      tab.onclick = () => {
+        for (const b of tabs.children) b.setAttribute("aria-pressed", String(b === tab));
+        results.replaceChildren();
+        host.scrollTop = 0;
+        if (!rows.length) el("p", "quiet", t("해당하는 사례가 없습니다.", "No matching cases."), results);
+        const list = el("div", "", null, results);
+        const more = el("button", "load", t("다음 20건 더 보기", "Next 20"), results);
+        let start = 0;
+        more.onclick = () => {
+          rows.slice(start, start + 20).forEach((c) => caseArticle(c, list));
+          start += 20;
+          more.hidden = start >= rows.length;
+        };
+        more.onclick();
+      };
+    }
+    tabs.children[0].onclick();
+    dialog.showModal();
+  };
   function details(g, focus, showAll = false) {
     const dialog = $("drawer");
     tone(dialog, g);
@@ -935,6 +1077,7 @@ function createRecap(host) {
     groups = [];
     for (const id of [
       "entries",
+      "portfolio",
       "board",
       "map",
       "list",

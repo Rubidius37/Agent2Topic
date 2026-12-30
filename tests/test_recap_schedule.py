@@ -51,6 +51,79 @@ class ScheduleTests(MonthlyVault):
             with self.assertRaises(ValueError):
                 self.action("2024-12-31", "enable", *opt)
 
+    def test_quarter_only_catch_up_restart_and_year_boundary(self):
+        q = ("--cycle", "quarterly")
+        enabled = self.action("2024-03-31T09:01", "enable", *q, "--timezone", "+09:00")
+        self.assertEqual(enabled["next_period"], "2024-Q2")
+        self.assertEqual(enabled["next_run"], "2024-06-30T18:00:00+09:00")
+        self.assertFalse(enabled["schedules"]["monthly"]["enabled"])
+        done = self.action("2025-01-02", "run")
+        self.assertEqual([row["period"] for row in done["drafts"]], ["2024-Q2", "2024-Q3", "2024-Q4"])
+        self.assertEqual(done["schedules"]["quarterly"]["next_period"], "2025-Q1")
+        self.assertFalse((self.private / "monthly").exists())
+        self.assertEqual(len(list((self.private / "quarterly").glob("*.json"))), 3)
+        self.assertFalse(self.action("2025-01-02", "run")["drafts"])
+        self.append("Late June", "2024-06-15", "--kind", "verification")
+        updated = self.action("2025-03-31T09:00", "run")["drafts"]
+        self.assertEqual([row["period"] for row in updated], ["2024-Q2", "2025-Q1"])
+        self.assertEqual(updated[0]["case_count"], 1)
+        self.action("2025-04-12", "pause", *q)
+        self.assertIsNone(self.fire)
+        self.assertEqual(self.action("2025-10-02", "resume", *q)["next_period"], "2025-Q4")
+
+    def test_shared_deadline_one_read_one_notice_and_independent_controls(self):
+        q = ("--cycle", "quarterly")
+        self.action("2024-12-02", "enable", "--timezone", "UTC", "--notify")
+        self.action("2024-12-02", "enable", *q, "--timezone", "UTC", "--notify")
+        with patch.object(schedule, "notify") as signal, patch.object(
+                career_cases.hc, "load_metadata", wraps=career_cases.hc.load_metadata) as load:
+            done = self.action("2024-12-31T18:00", "run")
+            self.assertEqual([row["period"] for row in done["drafts"]], ["2024-12", "2024-Q4"])
+            signal.assert_called_once_with()
+            load.assert_called_once()
+        self.assertEqual(self.fire.month, 1)
+        self.action("2025-01-02", "pause")
+        self.assertEqual(self.fire.month, 3)
+        self.action("2025-01-06", "pause-all")
+        self.assertIsNone(self.fire)
+        self.action("2025-04-03", "resume-all")
+        self.assertEqual(self.fire.month, 6)
+        self.action("2025-04-03", "resume")
+        self.assertEqual(self.fire.month, 4)
+        self.action("2025-04-03", "disable", *q)
+        self.assertEqual(self.fire.month, 4)
+        self.assertFalse(self.action("2025-04-03", "status", *q)["enabled"])
+
+    def test_distinct_deadlines_and_retry_do_not_advance_failed_quarter(self):
+        q = ("--cycle", "quarterly")
+        self.action("2024-03-01", "enable", "--timezone", "UTC", "--at", "18:10")
+        self.action("2024-03-01", "enable", *q, "--timezone", "UTC")
+        with patch.object(career_cases.Monthly, "quarter", side_effect=OSError):
+            failure = self.action("2024-03-31T18:00", "run", *q)
+        self.assertEqual(failure["status"], "error")
+        self.assertEqual(failure["next_period"], "2024-Q1")
+        self.assertEqual(self.fire.minute, 10)
+        done = self.action("2024-03-31T18:10", "run")
+        self.assertEqual([r["period"] for r in done["drafts"]], ["2024-03"])
+        self.assertEqual(self.fire.minute, 15)
+        retry = self.action("2024-03-31T18:15", "run", *q)
+        self.assertEqual(retry["drafts"][0]["period"], "2024-Q1")
+        self.assertFalse(retry["incomplete"])
+        self.assertEqual(self.fire.month, 4)
+
+    def test_a_problem_in_one_cycle_does_not_block_the_other(self):
+        q = ("--cycle", "quarterly")
+        self.action("2024-03-01", "enable", "--timezone", "UTC")
+        self.action("2024-03-01", "enable", *q, "--timezone", "UTC")
+        with patch.object(career_cases.Monthly, "draft", side_effect=ValueError):
+            result = self.action("2024-03-31T18:00", "run")
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["schedules"]["quarterly"]["status"], "ok")
+        self.assertEqual(result["schedules"]["quarterly"]["next_period"], "2024-Q2")
+        self.assertEqual(result["schedules"]["monthly"]["next_period"], "2024-03")
+        self.assertTrue((self.private / "quarterly/2024-Q1.json").exists())
+        self.assertEqual([r["period"] for r in self.action("2024-03-31T18:15", "run")["drafts"]], ["2024-03"])
+
     def test_catch_up_exactly_once_then_include_late_entries(self):
         self.assertFalse(self.cli("recap", "schedule", "status")["enabled"])
         self.action("2024-01-31T19:00", "enable", "--timezone", "UTC", "--notify")

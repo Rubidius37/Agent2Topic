@@ -125,10 +125,10 @@ def _select(rows, entries, linked):
     return selected
 
 
-def arrange(result, entries):
+def arrange(result, entries, linked=()):
     """Keep every eligible row alongside the per-project shortlist."""
     groups = defaultdict(list)
-    linked = set()
+    linked = set(linked)
     for row in result["entries"]:
         groups[row["topic"]].append(row)
         linked.update(set(row.get("sources", ())) - {row["source_id"]})

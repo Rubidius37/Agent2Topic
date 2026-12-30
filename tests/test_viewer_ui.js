@@ -185,6 +185,29 @@ test("all three views switch locally and period changes restore the appropriate 
   assert.deepEqual(requests, ["2024-02", "2024-Q4", "2025-Q1", "2024-Q4", "2024-12", "2025-01"]);
 });
 
+test("quarterly portfolio drawer separates credited cases and changed evidence", async () => {
+  const data = boardData("2024-Q1");
+  const sample = { topic: "Projects/A", title: "Review", revision: 2, change: "updated",
+    review_state: "confirmed", confirmed_outcome: "<i>Done</i>", credit_period: "2024-01",
+    origin_period: "2024-Q1", sources: ["ref"], source_dates: {ref: "2024-01-05"},
+    added_sources: [], changed_sources: [], credited_here: true, document: [{section: "action", text: "Test"}] };
+  data.portfolio = { case_count: 2, credited_count: 1, changes: { needs_review: 1 },
+    cases: [sample, {...sample, review_state: "needs_review", change: "needs_review",
+      changed_sources: ["ref"], credited_here: false, confirmed_outcome: null}] };
+  const ui = await recapPage({ search: "?period=2024-Q1", recap: data });
+  assert.equal(ui.portfolio.hidden, false);
+  ui.portfolio.onclick();
+  assert.equal(ui.drawer.open, true);
+  const rows = () => ui.entries.querySelector(".results").children[0].children;
+  assert.equal(rows().length, 2);
+  ui.entries.querySelector(".tabs").children[1].onclick();
+  assert.equal(rows().length, 1);
+  assert.ok(rows()[0].children.some(c => c.textContent === "<i>Done</i>" && !c.html));
+  ui.close.onclick();
+  await ui.documents.onclick();
+  assert.equal(ui.portfolio.children.length, 0);
+});
+
 test("tiny tiles use the same artwork as the ranked list, with an accessible project label", async () => {
   const data = boardData("2024-Q1");
   const ui = await recapPage({ search: "?period=2024-Q1", recap: data });

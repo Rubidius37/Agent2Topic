@@ -103,6 +103,15 @@ class MonthlyVault(unittest.TestCase):
 
 
 class CareerTests(MonthlyVault):
+    def test_additional_editor_fields_do_not_invalidate_v1_monthly_drafts(self):
+        with patch.object(career_cases, "FIELDS", career_cases.MONTHLY_FIELDS):
+            self.monthly("refresh")
+        before = self.file.read_bytes()
+        self.assertIn("constraints", self.monthly()["review_fields"])
+        self.assertFalse(self.monthly()["changed"])
+        self.assertFalse(self.monthly("refresh")["drafts"][0]["written"])
+        self.assertEqual(self.file.read_bytes(), before)
+
     def test_quarter_merges_monthly_highlights_without_saving_or_reclassifying(self):
         january = self.append("Verified January", "2024-01-08", "--kind", "verification")
         march = self.append("Released March", "2024-03-10", "--kind", "release")
@@ -124,7 +133,7 @@ class CareerTests(MonthlyVault):
         self.assertEqual([r["source_id"] for r in data["entries"]], [march, self.sid, january])
         self.assertNotIn(excluded, json.dumps(data))
         self.assertNotIn("previous", data)
-        self.cli("recap", "show", "--period", "2024-Q1", code=1)
+        self.assertEqual(self.cli("recap", "show", "--period", "2024-Q1")["portfolio"]["confirmed_count"], 1)
 
     def test_monthly_comparison_only_returns_eligible_counts_across_year_boundary(self):
         self.append("Start of year", "2024-01-03")
@@ -158,7 +167,7 @@ class CareerTests(MonthlyVault):
         self.assertEqual(self.file.read_bytes(), before)
         self.assertEqual(self.monthly("refresh")["drafts"][0]["candidate_count"], 2)
         self.assertEqual((self.private / ".gitignore").read_bytes(), b"*\n")
-        self.cli("recap", "refresh", "--period", "2024-Q1", code=1)
+        self.cli("recap", "refresh", "--period", "2024", code=1)
         self.assertEqual(self.monthly("show", "--project", "Projects/Alpha")["candidate_count"], 2)
 
     def test_confirm_exclude_persist_and_reject_conflicting_edits(self):

@@ -1,4 +1,4 @@
-"""Private monthly drafts and separately authored, revision-checked cases."""
+"""Private monthly and quarterly drafts and separately authored, versioned cases."""
 
 import argparse
 from datetime import date, datetime
@@ -16,33 +16,37 @@ from privacy_cleanup import files
 from process_lock import VaultProcessLock
 import recap
 import recap_highlights
+import portfolio
 import recording_queue as queue
 from review_ops import locate_source_unit, ReviewError
 import visibility as vis
 
 
-FIELDS = ("problem", "my_role", "team_role", "ai_role", "outcome", "evidence", "limitations",
-          "public_copy", "work_period", "verified_on", "credit_period", "verification",
-          "before", "after", "unit", "baseline", "sample_size", "conditions", "exclusions")
+MONTHLY_FIELDS = ("problem", "my_role", "team_role", "ai_role", "outcome", "evidence", "limitations",
+                  "public_copy", "work_period", "verified_on", "credit_period", "verification",
+                  "before", "after", "unit", "baseline", "sample_size", "conditions", "exclusions")
+FIELDS = (*MONTHLY_FIELDS, "constraints", "decision", "action")
 STATES = ("draft", "confirmed", "excluded")
 
 
 def parser(actions):
     for name, help_text in (
-        ("refresh", "Save a private monthly draft without changing the schedule."),
-        ("show", "Read current monthly candidates and saved cases."),
+        ("refresh", "Save a private monthly or quarterly draft without changing the schedule."),
+        ("show", "Read monthly candidates or a quarterly portfolio."),
         ("review", "Save a selected case or exclude a candidate from the draft."),
     ):
         p = actions.add_parser(name, help=help_text)
-        p.add_argument("--period", dest="month", required=True, help="Calendar month YYYY-MM.")
+        p.add_argument("--period", dest="month", required=True, help="Calendar month YYYY-MM or quarter YYYY-Qn.")
         p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if name == "show":
-            p.add_argument("--project", help="Exact two-level project from this month's draft.")
+            p.add_argument("--project", help="Exact two-level project.")
+            p.add_argument("--focus", choices=portfolio.FOCUS, help="Order a quarterly case for a role.")
             p.add_argument("--id", help="Show one candidate or saved case, including an exclusion.")
             p.add_argument("--all", action="store_true", help="Show more than the first three candidates.")
         if name == "review":
             p.add_argument("--id", required=True, help="Primary source ID, also the stable case ID.")
             p.add_argument("--add-id", action="append", default=[], help="Attach another eligible source.")
+            p.add_argument("--remove-id", action="append", default=[], help="Detach evidence for separate review.")
             p.add_argument("--revision", type=int, required=True, help="Expected case revision, initially 0.")
             p.add_argument("--state", choices=STATES, default="draft")
             p.add_argument("--stdin", action="store_true",
@@ -78,7 +82,8 @@ def _fields(data):
             or any(not safe_reply(v) for v in data.values())):
         raise ValueError("Use supported case text fields without private identifiers or credentials.")
     if data.get("verified_on"):
-        date.fromisoformat(data["verified_on"])
+        if date.fromisoformat(data["verified_on"]).isoformat() != data["verified_on"]:
+            raise ValueError("Use YYYY-MM-DD for verification dates.")
     if data.get("credit_period"):
         month(data["credit_period"])
     return data
@@ -95,6 +100,14 @@ def _check_case(item, path):
                        and re.fullmatch("[a-f0-9]{64}", v) for k, v in sources.items())):
         raise ValueError("Invalid private case. Check the original before saving.")
     _fields(item.get("fields"))
+    history = item.get("history", [])
+    if not isinstance(history, list):
+        raise ValueError("Check case history before saving.")
+    for version in history:
+        if (not isinstance(version, dict) or not isinstance(version.get("sources"), dict)
+                or version.get("review_state") not in STATES or type(version.get("revision")) is not int):
+            raise ValueError("Invalid case history.")
+        _fields(version.get("fields"))
     return item
 
 
@@ -113,7 +126,7 @@ def _read_draft(path):
             or payload.get("schema_version") != 1 or payload.get("period") != path.stem
             or not all(isinstance(payload.get(k), str) for k in ("as_of", "timezone", "input_digest"))
             or old["digest"] != vis.digest(payload)):
-        raise ValueError("Edited monthly file preserved. Move it aside before refreshing.")
+        raise ValueError("Edited recap file preserved. Move it aside before refreshing.")
     return payload
 
 
@@ -142,6 +155,10 @@ class Monthly:
         self.tree = None
         self.cache = {"visibility": self.access}
         self.known = vis.get(db, "monthly_periods", [])
+        self.quarters = vis.get(db, "quarterly_periods", [])
+        self.eligible = {key[-1]: entry for key, entry, _ in self.rows if key[-1] in self.scoped
+                         and key[0] != "0000-00-00" and self.access.is_candidate(entry)}
+        self._cases = None
         self.policy = vis.digest([self.access.stamp, self.access.choices_version,
                                   vis.get(db, "policy_version", 0)])
 
@@ -170,6 +187,52 @@ class Monthly:
     def blocked_text(self, fields):
         return bool(self.access.config and policy.blocked_message(
             self.vault, self.access.config, "\n".join(fields.values())))
+
+    def catalog(self):
+        """Resolve cross-month evidence once. Never expose partial or excluded cases."""
+        if self._cases is not None:
+            return self._cases
+        cases, hidden = {}, set()
+        self._suppressed = {}
+        for path in files(_private(self.vault, "cases"), "*.json"):
+            sid = path.stem
+            if sid not in self.eligible or path.parent.name != self.eligible[sid]["date"][:7]:
+                continue
+            if sid in cases or path.parent.parent != self.vault / "Career/private/cases":
+                raise ValueError("Check for duplicate or misplaced cases.")
+            self.inputs[path] = _stamp(path)
+            case = _check_case(load_json_state(path, {}), path)
+            if not case["sources"].keys() <= self.eligible.keys() or self.blocked_text(case["fields"]):
+                self._suppressed[sid] = case
+                hidden.add(sid)
+                continue
+            cases[sid] = case
+            if case["review_state"] == "excluded":
+                hidden.add(sid)
+        # A nested reference cannot reintroduce a hidden source through another case.
+        while True:
+            blocked = {sid for sid, case in cases.items() if (set(case["sources"]) - {sid}) & hidden}
+            for sid in blocked:
+                self._suppressed[sid] = cases.pop(sid)
+            if not blocked:
+                break
+            hidden.update(blocked)
+        self._cases = cases, hidden
+        return self._cases
+
+    def inspect_case(self, case):
+        changed = []
+        for ref, fp in case["sources"].items():
+            rel = self.entries[ref]["source_path"]
+            path = self.vault / rel
+            if (not rel.startswith("Daily_Logs/") or path.resolve() != path
+                    or not path.is_relative_to(self.vault / "Daily_Logs") or not path.is_file()):
+                raise ValueError("Missing or redirected case evidence. Check the workspace.")
+            if path not in self.inputs:
+                self.inputs[path] = _stamp(path)
+            if fp != self.entries[ref]["source_fingerprint"] or not self.verify(ref):
+                changed.append(ref)
+        return changed
 
     def prepare(self, label):
         period = month(label)
@@ -200,30 +263,11 @@ class Monthly:
                 raise ValueError("Evidence changed. Check the workspace and run update.")
             by_id[sid].update(revision=0, review_state="candidate", evidence_check="unverified")
 
-        cases = {}
-        excluded = set()
-        for path in files(_private(self.vault, "cases", label), "*.json"):
-            if path.stem not in by_id:
-                continue
-            self.inputs[path] = _stamp(path)
-            case = _check_case(load_json_state(path, {}), path)
-            sources = case["sources"]
-            if not sources.keys() <= by_id.keys() or self.blocked_text(case["fields"]):
-                # Never return prose or references from a partially hidden case.
-                excluded.add(path.stem)
-                continue
-            if case["review_state"] == "excluded":
-                excluded.add(path.stem)
-            cases[path.stem] = case
-
-        excluded_refs = set(excluded)
+        catalog, excluded = self.catalog()
+        cases = {sid: catalog[sid] for sid in by_id if sid in catalog}
         for sid, case in cases.items():
             row = by_id[sid]
-            if excluded_refs.intersection(case["sources"]) - {sid}:
-                excluded.add(sid)
-                continue
-            changed = [ref for ref, fp in case["sources"].items()
-                       if fp != self.entries[ref]["source_fingerprint"] or not self.verify(ref)]
+            changed = self.inspect_case(case)
             state = case["review_state"]
             row.update(revision=case["revision"], case_id=sid, sources=list(case["sources"]),
                        review_state="needs_review" if changed and state != "excluded" else state,
@@ -231,7 +275,8 @@ class Monthly:
             if state != "excluded":
                 row["fields"] = case["fields"]
         result["entries"] = [r for sid, r in by_id.items() if sid not in excluded]
-        recap_highlights.arrange(result, self.entries)
+        linked = {ref for sid, c in catalog.items() if sid not in excluded for ref in c["sources"] if ref != sid}
+        recap_highlights.arrange(result, self.entries, linked)
         result["active_days"] = len({self.entries[sid]["date"] for sid in fingerprints})
         result.update(returned_entries=len(result["entries"]), has_more=False)
         result["candidate_count"] = len(result["entries"])
@@ -240,9 +285,12 @@ class Monthly:
         for sid in fingerprints:
             day = int(self.entries[sid]["date"][-2:])
             result["weekly_records"][(day - 1) // 7] += 1
-        result["review_fields"] = list(FIELDS)
+        # Keep the v1 digest stable when only the list of supported editor fields grows.
+        # The actual fields and versions are already covered by cases below.
+        result["review_fields"] = list(MONTHLY_FIELDS)
         result["schema_version"] = 1
         result["input_digest"] = vis.digest([self.policy, fingerprints, cases, result])
+        result["review_fields"] = list(FIELDS)
         return result, by_id, cases
 
     def draft(self, label, *, save=False, zone="local", selected=None):
@@ -271,33 +319,91 @@ class Monthly:
             result["entries"] = [row] if row else []
         return result
 
-    def review(self, label, sid, revision, state, changes, others):
+    def quarter(self, label, *, save=False, zone="local"):
+        period = recap.Period.parse(label)
+        if len(period.months) != 3:
+            raise ValueError("Select a calendar quarter.")
+        result, months = portfolio.preview(self, period)
+        path = _private(self.vault, "quarterly", label + ".json", create=save)
+        cached = _read_draft(path)
+        # Store just the curated portfolio, not a copy of every unselected record.
+        payload = {k: v for k, v in result.items() if k != "entries"}
+        digest = vis.digest([months, payload])
+        changed = cached.get("input_digest") != digest
+        payload.update(schema_version=1, input_digest=digest,
+                       as_of=self.now.isoformat(timespec="seconds") if changed else cached["as_of"],
+                       timezone=zone if changed else cached["timezone"])
+        self.check()
+        if save and changed:
+            if cached != _read_draft(path):
+                raise ChangedInputs("Quarterly draft changed during refresh.")
+            atomic_write_json(path, dict(generator="a2t", kind="draft", payload=payload, digest=vis.digest(payload)))
+        if save and label not in self.quarters:
+            self.quarters = sorted([*self.quarters, label])
+            vis.put(self.db, "quarterly_periods", self.quarters)
+        result.update(as_of=payload["as_of"], timezone=payload["timezone"], changed=changed,
+                      written=save and changed, saved=save or not changed)
+        return result
+
+    def review(self, label, sid, revision, state, changes, others, remove=()):
         _, by_id, cases = self.prepare(label)
-        if sid not in by_id or any(ref not in by_id for ref in others):
-            raise ValueError("Choose eligible evidence from this month.")
+        catalog, hidden = self.catalog()
+        if sid not in by_id or any(ref not in self.eligible or ref in hidden for ref in others):
+            raise ValueError("Choose an eligible primary source and visible evidence.")
         previous = cases.get(sid, {})
+        if sid in self._suppressed:
+            # Only explicit replacement of superseded evidence can recover a case.
+            # Privacy-hidden or deleted references never become readable this way.
+            prior = self._suppressed[sid]
+            unavailable = prior["sources"].keys() - self.eligible.keys()
+            corrections = recap.replacements_for(self.entries)
+            if (not unavailable or not unavailable <= set(remove) or self.blocked_text(prior["fields"])
+                    or not unavailable <= self.scoped
+                    or any(corrections.get(ref) not in others for ref in unavailable)):
+                raise ValueError("Case evidence unavailable.")
+            previous = prior
         path = _private(self.vault, "cases", label, sid + ".json", create=True)
         if (previous.get("revision", 0) != revision or path.exists() != bool(previous)
                 or load_json_state(path, {}) != previous):
             raise ValueError("Case revision changed or unavailable. Reopen before saving.")
-        refs = dict.fromkeys([sid, *previous.get("sources", {}), *others])
-        if any(ref != sid and cases.get(ref, {}).get("review_state") == "excluded" for ref in refs):
-            raise ValueError("Cannot cite an excluded source.")
-        if not all(self.verify(ref) for ref in refs):
+        old = previous.get("sources", {})
+        if sid in remove or not set(remove) <= old.keys() or set(remove).intersection(others):
+            raise ValueError("Detach only existing secondary evidence.")
+        refs = dict.fromkeys(ref for ref in [sid, *old, *others] if ref not in remove)
+        if state != "excluded" and any(
+                other != sid and other not in hidden and refs.keys() & item["sources"].keys()
+                for other, item in catalog.items()):
+            raise ValueError("Evidence already belongs to another case. Detach it first.")
+        if not refs.keys() <= self.eligible.keys() or not all(self.verify(ref) for ref in refs):
             raise ValueError("Evidence needs review. Check the original and run update.")
         fields = _fields({**previous.get("fields", {}), **_fields(changes)})
         if self.blocked_text(fields):
             raise ValueError("Check case text against blocked topics.")
         if state == "confirmed" and not all(fields.get(k, "").strip() for k in ("my_role", "outcome")):
             raise ValueError("Describe your role and the observed outcome before confirming.")
-        case = dict(schema_version=1, case_id=sid, revision=revision + 1, period=label,
+        history = list(previous.get("history", []))
+        if previous:
+            history.append({k: previous[k] for k in ("revision", "sources", "review_state", "fields")})
+        case = dict(schema_version=1, case_id=sid, revision=revision + 1, period=label, history=history,
                     sources={ref: self.entries[ref]["source_fingerprint"] for ref in refs},
                     fields=fields, review_state=state, approved_revision=None)
-        draft_path = _private(self.vault, "monthly", label + ".json")
-        cached = _read_draft(draft_path)
+        affected = {self.entries[ref]["date"][:7] for ref in {*refs, *old}}
+        related = [c for c in (*catalog.values(), *self._suppressed.values()) if sid in c["sources"]]
+        affected.update(c["period"] for c in related)
+        paths = [_private(self.vault, "monthly", m + ".json") for m in affected]
+        impacted = {portfolio.quarter(m) for m in affected}
+        for version in (previous, case, *related):
+            impacted.update(portfolio.quarter(self.entries[ref]["date"][:7])
+                            for ref in version.get("sources", {}) if ref in self.eligible)
+            for key in ("credit_period", "verified_on"):
+                value = version.get("fields", {}).get(key)
+                if value:
+                    impacted.add(portfolio.quarter(value))
+        paths.extend(_private(self.vault, "quarterly", q + ".json") for q in self.quarters if q in impacted)
+        cached = [path for path in paths if _read_draft(path)]
         self.check()
         # Revoke the old generated copy before committing a user edit or exclusion.
-        if cached:
+        for draft_path in cached:
             draft_path.unlink()
         atomic_write_json(path, case)
         vis.put(self.db, "cases_version", self.access.cases_version + 1)
@@ -310,18 +416,29 @@ class ChangedInputs(RuntimeError):
     pass
 
 
-def refresh(vault, metadata_path, db, periods, now, zone):
+def refresh(vault, metadata_path, db, periods, now, zone, *, batch=None):
     """Retry an external edit once. Policy writers serialize on the same transaction."""
     for attempt in range(2):
         try:
-            batch = Monthly(vault, metadata_path, db, now=now)
+            if batch is None or attempt:
+                batch = Monthly(vault, metadata_path, db, now=now)
             receipts = []
-            for label in sorted(set(periods).union(batch.known)):
-                data = batch.draft(label, save=True, zone=zone)
+            monthly = {p for p in periods if "-Q" not in p}
+            quarterly = set(periods) - monthly
+            if monthly:
+                monthly.update(batch.known)
+            if quarterly:
+                quarterly.update(batch.quarters)
+            for label in sorted(monthly) + sorted(quarterly):
+                method = batch.quarter if label in quarterly else batch.draft
+                data = method(label, save=True, zone=zone)
                 if label in periods or data["written"]:
                     receipts.append({k: data[k] for k in ("period", "as_of", "timezone", "written",
                                                          "candidate_count", "highlight_count",
                                                          "confirmed_cases", "pending_in_scope")})
+                    if label in quarterly:
+                        receipts[-1].update({k: data["portfolio"][k] for k in
+                                             ("case_count", "evidence_count", "credited_count", "changes")})
             return receipts
         except ChangedInputs:
             if attempt:
@@ -345,25 +462,6 @@ def _viewer_excerpt(monthly, row):
         row["excerpt"] = text if len(text) <= 160 else text[:159] + "…"
 
 
-def _quarter_preview(monthly, period):
-    """Combine the three private previews under one index and visibility snapshot."""
-    parts = [monthly.draft(m) for m in period.months]
-    rows = [r for part in reversed(parts) for r in part["entries"]]
-    totals = {k: sum(p[k] for p in parts) for k in
-              ("record_count", "candidate_count", "highlight_count", "confirmed_cases", "active_days")}
-    counts = {}
-    for part in parts:
-        for name, count in part["project_counts"].items():
-            counts[name] = counts.get(name, 0) + count
-    pending = recap.pending_count(monthly.pending, period, (), monthly.access, monthly.entries,
-                                  through=monthly.through)
-    return dict(status="ok", period=period.label, entries=rows, **totals,
-                month_counts={p["period"]: p["record_count"] for p in parts},
-                project_counts=counts, project_count=len(counts), pending_in_scope=pending,
-                changed=any(p["changed"] for p in parts), saved=False, written=False,
-                as_of=monthly.now.isoformat(timespec="seconds"), timezone="local")
-
-
 def _previous_activity(monthly, period, topics):
     """Return counts only, for the same visible projects as the requested month."""
     first = date.fromisoformat(period.label + "-01")
@@ -384,18 +482,25 @@ def _previous_activity(monthly, period, topics):
                           for name in days if name in topics})
 
 
-def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False):
+def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False, focus=None):
     period = recap.Period.parse(label)
-    if len(period.months) != 1 and not (viewer and len(period.months) == 3):
-        raise ValueError("Expected a month or a viewer quarter.")
+    if len(period.months) not in (1, 3) or (focus and len(period.months) == 1):
+        raise ValueError("Choose a month or quarter. Role focus applies to quarters.")
     with queue._database(vault) as db:
         if db is not None:
             db.execute("BEGIN")
         monthly = Monthly(vault, metadata_path, db)
         result = (monthly.draft(label, selected=sid) if len(period.months) == 1
-                  else _quarter_preview(monthly, period))
-        result["periods"] = monthly.known
+                  else monthly.quarter(label))
+        result["periods"] = [p for p in monthly.known + monthly.quarters if p != label or result["saved"]]
         rows = result["entries"]
+        if not viewer and len(period.months) == 3:
+            rows = result["portfolio"].pop("cases")
+            if sid:
+                rows = [r for r in rows if r["case_id"] == sid]
+            if focus:
+                for item in rows:
+                    item["document"] = portfolio.document(item, focus)
         if project:
             rows = [r for r in rows if r.get("topic") == project]
         result["entries"] = rows if all_rows else rows[:3]
@@ -407,20 +512,38 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
                 result["previous"] = _previous_activity(monthly, period, result["project_counts"])
             for row in result["entries"]:
                 _viewer_excerpt(monthly, row)
+            if "portfolio" in result:
+                excerpts = {r["source_id"]: r["excerpt"] for r in rows if "excerpt" in r}
+                for item in result["portfolio"]["cases"]:
+                    if item["case_id"] in excerpts and item["review_state"] == "candidate":
+                        item["excerpt"] = excerpts[item["case_id"]]
         result.update(returned_entries=len(result["entries"]), has_more=len(rows) > len(result["entries"]))
         monthly.check()
         return result
 
 
 def execute(vault, metadata_path, args):
-    label = month(args.month).label
+    period = recap.Period.parse(args.month)
+    if len(period.months) not in (1, 3):
+        raise ValueError("Choose YYYY-MM or YYYY-Qn.")
+    label = period.label
     if args.recap_action == "show":
-        return show(vault, metadata_path, label, project=args.project, sid=args.id, all_rows=args.all)
+        return show(vault, metadata_path, label, project=args.project, sid=args.id,
+                    all_rows=args.all, focus=args.focus)
     if args.recap_action == "review":
         changes = json.load(sys.stdin) if args.stdin else {}
-    with VaultProcessLock(vault, "monthly-" + args.recap_action), queue.transaction(vault) as db:
+    with VaultProcessLock(vault, "recap-" + args.recap_action), queue.transaction(vault) as db:
         if args.recap_action == "review":
-            return Monthly(vault, metadata_path, db).review(
-                label, args.id, args.revision, args.state, changes, args.add_id)
+            batch = Monthly(vault, metadata_path, db)
+            if len(period.months) == 3:
+                entry = batch.eligible.get(args.id)
+                if not entry:
+                    raise ValueError("Choose an eligible case.")
+                label = entry["date"][:7]
+                if label not in period.months and not any(
+                        item["case_id"] == args.id for item in batch.quarter(period.label)["portfolio"]["cases"]):
+                    raise ValueError("Choose a case in this quarter.")
+            return batch.review(label, args.id, args.revision, args.state, changes,
+                                args.add_id, args.remove_id)
         return dict(status="ok", drafts=refresh(vault, metadata_path, db, [label],
                                                datetime.now().astimezone(), "local"))

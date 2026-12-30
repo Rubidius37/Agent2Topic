@@ -1,4 +1,4 @@
-"""Opt-in month-end scheduling. No background process or agent session required."""
+"""Independent month/quarter deadlines share one Windows trigger per vault."""
 
 import argparse
 import base64
@@ -20,13 +20,15 @@ import visibility as vis
 
 UTC = timezone.utc
 KEY = "monthly_schedule"
+KEYS = {"monthly": KEY, "quarterly": "quarterly_schedule"}
 
 
 def parser(actions):
-    p = actions.add_parser("schedule", help="Manage optional Windows month-end drafts.")
+    p = actions.add_parser("schedule", help="Manage optional Windows month-end and quarter-end drafts.")
     p.add_argument("action", choices=("enable", "status", "pause", "resume", "disable",
                                       "pause-all", "resume-all", "run"))
-    p.add_argument("--at", help="Month-end wall time, default 18:00.")
+    p.add_argument("--cycle", choices=KEYS, default="monthly", help="Schedule to manage. Run checks both.")
+    p.add_argument("--at", help="End-of-period wall time, default 18:00.")
     p.add_argument("--timezone", help="local, UTC, +09:00, or an installed IANA time zone.")
     p.add_argument("--notify", action="store_true", help="Show one generic Windows completion notice.")
     p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
@@ -51,19 +53,28 @@ def in_zone(instant, name):
 
 
 def following(label):
+    if "-Q" in label:
+        year, q = map(int, label.split("-Q"))
+        return f"{year + (q == 4):04d}-Q{q % 4 + 1}"
     year, m = map(int, label.split("-"))
     return f"{year + (m == 12):04d}-{m % 12 + 1:02d}"
 
 
 def deadline(label, config):
-    year, m = map(int, label.split("-"))
+    if "-Q" in label:
+        year, q = map(int, label.split("-Q"))
+        m = q * 3
+    else:
+        year, m = map(int, label.split("-"))
     h, minute = map(int, config["at"].split(":"))
     wall = datetime(year, m, calendar.monthrange(year, m)[1], h, minute, tzinfo=zone(config["timezone"]))
     return wall.astimezone(UTC)
 
 
 def next_period(now, config):
-    label = in_zone(now, config["timezone"]).strftime("%Y-%m")
+    local = in_zone(now, config["timezone"])
+    label = (f"{local.year:04d}-Q{(local.month - 1) // 3 + 1}" if config.get("cycle") == "quarterly"
+             else local.strftime("%Y-%m"))
     return following(label) if deadline(label, config) <= now else label
 
 
@@ -159,7 +170,7 @@ def windows_task(vault, operation, fire):
 
 def notify():
     _powershell("$null = (New-Object -ComObject WScript.Shell).Popup("
-                "'Your monthly recap is ready.', 5, 'Agent2Topic', 64)")
+                "'Your private recap is ready.', 5, 'Agent2Topic', 64)")
 
 
 def _fire(config, paused):
@@ -182,41 +193,93 @@ def _report(config, paused, registered, receipts=(), error=False):
                   drafts=receipts)
     if error or result["incomplete"] or (fire and registered != "registered"):
         result["recovery"] = ("Check the index and schedule status. Retry with recap schedule run "
-                              "or use recap refresh --period YYYY-MM." if config else
+                              "or use recap refresh --period YYYY-MM or YYYY-Qn." if config else
                               "Retry recap schedule disable to remove a leftover task.")
     return result
 
 
+def _next_fire(configs, paused):
+    return min((f for config in configs.values() if (f := _fire(config, paused))), default=None)
+
+
+def _status(configs, cycle, paused, registered, now, receipts=(), failed=False):
+    results = {}
+    for key, config in configs.items():
+        report = _report(config, paused, registered,
+                         error=failed and (registered == "unknown" or config.get("incomplete", False)))
+        fire = _fire(config, paused)
+        if fire and fire <= now:
+            report.update(incomplete=True, recovery="Run recap schedule run to retry due periods.")
+        results[key] = report
+    # Keep existing monthly status fields and expose the actual shared trigger.
+    fire = _next_fire(configs, paused)
+    return dict(results[cycle], status="error" if failed else "ok", cycle=cycle, schedules=results, drafts=receipts,
+                next_trigger=fire.isoformat() if fire else None)
+
+
+def _run_due(vault, metadata_path, db, configs, now, paused):
+    receipts = []
+    failed = announce = False
+    batches = {}
+    for key, config in configs.items():
+        fire = _fire(config, paused)
+        if not fire or fire > now:
+            continue
+        periods, upcoming = due(now, config)
+        if periods:
+            batches.setdefault(config["timezone"], {})[key] = periods, upcoming
+        else:
+            config.pop("retry", None)
+    for name, jobs in batches.items():
+        local = in_zone(now, name)
+        batch = None
+        for key, (periods, upcoming) in jobs.items():
+            config = configs[key]
+            try:
+                # Reuse the index, but a damaged manual document in one cycle
+                # must not stop the other cycle from advancing.
+                if batch is None:
+                    batch = career_cases.Monthly(vault, metadata_path, db, now=local)
+                receipts.extend(career_cases.refresh(vault, metadata_path, db, periods, local, name, batch=batch))
+            except (RuntimeError, OSError, ValueError):
+                failed = True
+                batch = None
+                config.update(incomplete=True, retry=(now + timedelta(minutes=15)).isoformat())
+            else:
+                config.update(next_period=upcoming, last_success=local.isoformat(), incomplete=False)
+                config.pop("retry", None)
+                announce |= config["notify"]
+    return receipts, failed, announce
+
+
 def execute(vault, metadata_path, args, *, now=None, task=windows_task):
     action = args.action
+    cycle = args.cycle
     vault = Path(vault).resolve()
     now = (now or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
     if action != "enable" and (args.at or args.timezone or args.notify):
         raise ValueError("Use schedule enable to set time, timezone and notifications.")
     if action == "status":
         with queue._database(vault) as db:
-            config = vis.get(db, KEY, {})
+            configs = {k: vis.get(db, v, {}) for k, v in KEYS.items()}
             paused = vis.get(db, "pause_all", False)
-            pending_removal = vis.get(db, "monthly_removal_pending", False)
+            pending = vis.get(db, "monthly_removal_pending", False)
         try:
-            registered = task(vault, "check", _fire(config, paused)) if (
-                config or pending_removal) else "absent"
+            registered = task(vault, "check", _next_fire(configs, paused)) if (
+                any(configs.values()) or pending) else "absent"
         except RuntimeError:
             registered = "unknown"
-        result = _report(config, paused, registered, error=pending_removal and registered != "absent")
-        fire = _fire(config, paused)
-        if fire and fire <= now:
-            result.update(incomplete=True, recovery="Run recap schedule run to retry the due month.")
-        return result
+        return _status(configs, cycle, paused, registered, now, failed=pending and registered != "absent")
 
     if action == "enable" and not (vault / "Classification_Rules.md").is_file():
         raise ValueError("Select an initialized workspace.")
     if not vault.is_dir():
         raise ValueError("Select an existing workspace.")
     receipts = []
-    failed = False
-    with VaultProcessLock(vault, "monthly-schedule"), queue.transaction(vault) as db:
-        config = vis.get(db, KEY, {})
+    failed = announce = False
+    with VaultProcessLock(vault, "recap-schedule"), queue.transaction(vault) as db:
+        configs = {k: vis.get(db, v, {}) for k, v in KEYS.items()}
+        config = configs[cycle]
         paused = vis.get(db, "pause_all", False)
         if action == "enable":
             at = args.at or "18:00"
@@ -224,47 +287,37 @@ def execute(vault, metadata_path, args, *, now=None, task=windows_task):
                 raise ValueError("Use --at HH:MM in 24-hour time.")
             name = args.timezone or "local"
             zone(name)
-            if not config or config["paused"]:
-                config = dict(at=at, timezone=name, paused=False, notify=args.notify,
-                              last_success=config.get("last_success"))
-                config["next_period"] = next_period(now, config)
-            else:
-                config.update(at=at, timezone=name, notify=args.notify)
+            reset = not config or config["paused"]
+            config.update(at=at, timezone=name, cycle=cycle, notify=args.notify, paused=False)
+            if reset:
+                _resume(config, now)
         elif action in ("pause-all", "resume-all"):
             before = paused
             paused = action == "pause-all"
             vis.put(db, "pause_all", paused)
             if paused and policy._table(db, "codex_turns"):
                 db.execute("UPDATE codex_turns SET state='closed' WHERE state!='closed'")
-            if before and not paused and config and not config["paused"]:
-                _resume(config, now)
-            if not config:
-                return _report({}, paused, "absent")
+            if before and not paused:
+                for item in configs.values():
+                    if item and not item["paused"]:
+                        _resume(item, now)
+            if not any(configs.values()):
+                return _status(configs, cycle, paused, "absent", now)
         elif action == "disable":
-            config = {}
+            config.clear()
         elif action == "run":
-            if not _fire(config, paused):
-                return _report(config, paused, "inactive")
-            periods, upcoming = due(now, config)
-            if periods:
-                try:
-                    local = in_zone(now, config["timezone"])
-                    receipts = career_cases.refresh(vault, metadata_path, db, periods, local, config["timezone"])
-                except (RuntimeError, OSError, ValueError):
-                    failed = True
-                    config.update(incomplete=True, retry=(now + timedelta(minutes=15)).isoformat())
-                else:
-                    config.update(next_period=upcoming, last_success=local.isoformat(), incomplete=False)
-                    config.pop("retry", None)
+            if not _next_fire(configs, paused):
+                return _status(configs, cycle, paused, "inactive", now)
+            receipts, failed, announce = _run_due(vault, metadata_path, db, configs, now, paused)
         elif not config:
-            raise ValueError("Enable a monthly schedule first.")
+            raise ValueError(f"Enable a {cycle} schedule first.")
         elif action == "pause":
             config["paused"] = True
         elif action == "resume" and config["paused"]:
             config["paused"] = False
             _resume(config, now)
 
-        fire = _fire(config, paused)
+        fire = _next_fire(configs, paused)
         try:
             registered = task(vault, "register" if fire else "remove", fire)
         except RuntimeError:
@@ -273,10 +326,11 @@ def execute(vault, metadata_path, args, *, now=None, task=windows_task):
                 raise
             failed = True
             registered = "unknown"
-        vis.put(db, KEY, config)
-        vis.put(db, "monthly_removal_pending", not config and registered == "unknown")
-    result = _report(config, paused, registered, receipts, failed)
-    if receipts and config.get("notify") and not failed:
+        for key, config in configs.items():
+            vis.put(db, KEYS[key], config)
+        vis.put(db, "monthly_removal_pending", not fire and registered == "unknown")
+    result = _status(configs, cycle, paused, registered, now, receipts, failed)
+    if receipts and announce and not failed:
         try:
             notify()
         except RuntimeError:

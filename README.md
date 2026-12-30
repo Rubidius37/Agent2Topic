@@ -279,7 +279,7 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-Open **My recaps** and select a month or quarter. Months open in **Cards**. Quarters open in **Heatmap** and bring together highlights from the three months without saving a separate draft. Switch between **Cards**, **Kanban** and **Heatmap** in either period. Project symbols and colors come from the project path locally.
+Open **My recaps** and select a month or quarter. Months open in **Cards**. Quarters open in **Heatmap** with a **Quarterly portfolio** button. Switch between **Cards**, **Kanban** and **Heatmap** in either period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
 
 Size heatmap tiles by candidate count or by active days per project. A day with work on two projects counts once for each. The project list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
 
@@ -287,7 +287,7 @@ Each project gets up to three highlights per month. Selection favors cases you c
 
 The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across projects. Use `--all` for the full list.
 
-Refresh saves the selected month and updates changed months you already prepared, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
+Refresh saves the selected month or quarter and updates changed drafts of the same cycle, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
 
 ### Review one case
 
@@ -305,18 +305,37 @@ a2t recap refresh --period 2026-04
 - Keep `Career/private/` private. A2T writes generated monthly JSON and separate versioned case files there. An edit invalidates the saved draft until refresh. Blocking, exclusion or deletion can hide a whole case when one of its sources becomes unavailable. Manual files survive cleanup and need a separate check. Files are Git-ignored, stored locally in plain text and accessible to anyone with filesystem access.
 - The optional [a2t-career skill](https://github.com/Rubidius37/Agent2Topic/tree/main/skills/a2t-career) is also shipped under the installation prefix in `share/agent2topic/skills/a2t-career`. Install it in your agent only if desired. The scheduler works independently.
 
+### Quarterly portfolios
+
+Use `recap show --period 2026-Q2` for a preview and `recap refresh --period 2026-Q2` to save it under `Career/private/quarterly/`. The quarter can run without monthly drafts. Each refresh rechecks previously prepared periods of the same cycle. An edited generated file stops refresh until you move it aside.
+
+- Open **Quarterly portfolio** for new cases, updates, verification changes and evidence needing another review. The heatmap shows activity. Only cases you confirm and assign to the quarter with `credit_period` (YYYY-MM) count as credited outcomes.
+- Use `--add-id` across months or quarters. Detach secondary evidence with `--remove-id` before reusing it. To replace a corrected supporting record, remove the old ID and add its replacement together. Revisions preserve the previous wording and links.
+- Use `--focus validation` or `--focus engineering` with quarterly `show` to reorder the same evidence. Compare your draft and previous confirmation before confirming changes. Evidence added in another quarter does not earn a second credit.
+
+```sh
+a2t recap show --period 2026-Q2
+printf '%s' '{"credit_period":"2026-04","verified_on":"2026-06-15","my_role":"Designed the test","outcome":"Reproduced the failure"}' | a2t recap review --period 2026-Q2 --id ID --revision 0 --add-id OTHER_ID --stdin
+a2t recap show --period 2026-Q2 --id ID --focus validation
+a2t recap refresh --period 2026-Q2
+```
+
 ### Optional Windows scheduling
+
+Choose either or both cycles. Monthly is the default. Add `--cycle quarterly` to enable, pause, resume, disable or inspect the quarter-end schedule independently. Quarters close on the last day of March, June, September and December. One Windows trigger per workspace runs the earliest deadline. A shared `run` checks both cycles and sends at most one optional notice.
 
 ```sh
 a2t recap schedule enable --at 18:00 --timezone local
+a2t recap schedule enable --cycle quarterly --at 18:00 --timezone local
+a2t recap schedule status --cycle quarterly
 a2t recap schedule status
 a2t recap schedule pause
 a2t recap schedule resume
 a2t recap schedule disable
 ```
 
-- Scheduling and notifications start off. Enabling registers one Windows Task Scheduler trigger for the last day of the month under your signed-in account. Choose local time, UTC, an offset such as `+09:00` or an installed IANA zone. Add `--notify` to enable a generic completion notice. Keep the installation and workspace paths available. Re-enable after a move or change of time zone.
-- The task runs without a chat session, catches up missed months when Windows and the account are available, then registers the next date. Enrollment and resume skip earlier deadlines. Pausing the schedule leaves recording active. `policy pause` stops collection independently. Use `recap schedule pause-all` and `resume-all` for both. Disabling removes the trigger and keeps existing drafts.
+- Scheduling and notifications start off. Windows runs the task under your signed-in account. Choose local time, UTC, an offset such as `+09:00` or an installed IANA zone. Add `--notify` for a generic completion notice. Keep the installation and workspace paths available. Re-enable after a move or change of time zone.
+- The task runs without a chat session, catches up missed periods once Windows and the account are available, then registers the next date. Enrollment and resume skip earlier deadlines. Pausing the schedule leaves recording active. `policy pause` stops collection independently. Use `recap schedule pause-all` and `resume-all` for both. Disabling keeps existing drafts and removes the trigger when no active cycles remain.
 - Check `registration`, `last_success`, `incomplete` and `next_run` separately. Fix index issues before retrying with `a2t recap schedule run`. Manual `refresh` works without scheduling on all supported systems.
 
 ## CLI Reference (`a2t` / `agent2topic`)

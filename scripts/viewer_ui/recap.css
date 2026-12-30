@@ -247,6 +247,44 @@
   .peak strong {
     color: var(--blue);
   }
+  #portfolio {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 11px 15px;
+    gap: 8px 14px;
+    margin-bottom: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: white;
+    color: var(--blue);
+  }
+  #portfolio span,
+  .attribution {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  #portfolio svg:last-child {
+    margin-left: auto;
+  }
+  #portfolio:hover {
+    border-color: var(--blue);
+  }
+  #entries .attribution {
+    margin-top: 14px;
+  }
+  .case > strong,
+  .case details strong {
+    display: block;
+    margin-top: 12px;
+  }
+  .case .meta {
+    flex-wrap: wrap;
+  }
+  .case .kind {
+    color: var(--ink);
+  }
   .controls {
     justify-content: space-between;
     gap: 12px;
