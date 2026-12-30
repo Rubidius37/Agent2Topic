@@ -38,7 +38,8 @@ def _unique_records(records):
             current["matched_categories"].append(path)
     return sorted(merged.values(), key=lambda record: (
         source_date_key(record["source_path"]),
-        record["source_path"], record["source_line"], record.get("source_id") or "",
+        record["source_path"], record.get("source_order", 0), record["source_line"],
+        record.get("source_id") or "",
     ))
 
 

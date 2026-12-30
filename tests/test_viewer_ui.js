@@ -24,14 +24,13 @@ class Element {
 
 const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 
-async function viewer(content, entries = []) {
+async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md") {
   const elements = {};
   const document = {
     documentElement: {},
     createElement: tag => new Element(tag),
     getElementById: id => (elements[id] = new Element(id)),
   };
-  const file = "Daily_Logs/2026-01/2026-01-01.md";
   const fetch = async url => ({
     ok: true,
     json: async () => url === "/api/tree"
@@ -78,4 +77,95 @@ test("wiki images use vault attachments and Markdown images remain relative", as
   assert.ok(html.includes('src="/workspace/attachments/image%201.png"'));
   assert.ok(html.includes('src="/workspace/attachments/image.png" alt="Fig"'));
   assert.ok(html.includes('src="/workspace/Daily_Logs/2026-01/local.png"'));
+});
+
+const titles = ui => ui["toc-list"].children.map(a => a.textContent);
+
+test("daily log groups nonadjacent topics by parent, preserving every H6 and its body", async () => {
+  const md = [
+    "# Project A", "## A-1", "### Test", "###### Run", "First result.",
+    "# Project B", "## A-1", "### Test", "###### Run", "Other result.",
+    "# Project A", "## A-2", "### Test", "###### Run", "Second result.",
+    "# Project A", "## A-1", "### Test", "###### Run", "Last result.",
+  ].join("\n");
+  const ui = await viewer(md);
+  assert.equal(ui["mode-rendered"].textContent, "By topic");
+  assert.equal(ui["mode-chronological"].hidden, false);
+  assert.deepEqual(titles(ui), [
+    "Project A", "A-1", "Test", "Run", "Run", "A-2", "Test", "Run",
+    "Project B", "A-1", "Test", "Run",
+  ]);
+  const html = ui["markdown-view"].html;
+  assert.deepEqual(html.match(/\w+ result\./g),
+    ["First result.", "Last result.", "Second result.", "Other result."]);
+  assert.equal((html.match(/<h1 /g) || []).length, 2);
+  assert.equal((html.match(/<h6 /g) || []).length, 4);
+  ui["toc-list"].children.forEach((link, index) => {
+    assert.equal(link.href, "#heading-" + (index + 1));
+    assert.ok(html.includes('id="' + link.href.slice(1) + '">' + link.textContent + "</h"));
+  });
+  assert.match(ui["toc-list"].children[3].className, /toc-depth-3/);
+  ui["mode-chronological"].click();
+  assert.equal(titles(ui).filter(t => t === "Project A").length, 3);
+  assert.deepEqual(ui["markdown-view"].html.match(/\w+ result\./g),
+    ["First result.", "Other result.", "Second result.", "Last result."]);
+  ui["mode-raw"].click();
+  assert.equal(ui["raw-view"].textContent, md);
+  assert.equal(ui["toc-list"].parentElement.hidden, true);
+  ui["mode-rendered"].click();
+  assert.equal(ui["toc-list"].parentElement.hidden, false);
+  assert.equal(ui["markdown-view"].html, html);
+  ui["lang-toggle"].click();
+  assert.equal(ui["mode-rendered"].textContent, "주제별");
+});
+
+test("grouping keeps preambles, quoted headings, code and distinct numbered topics", async () => {
+  const ui = await viewer([
+    "Intro", "# A", "## A-1", "### A-1-1", "~~~", "# Code", "~~~", "> # Quote",
+    "# A", "## A-2", "### A-2-1", "Body", "# A", "## A-1", "### A-1-2", "More",
+  ].join("\n"));
+  assert.deepEqual(titles(ui), ["A", "A-1", "A-1-1", "A-1-2", "A-2", "A-2-1"]);
+  const html = ui["markdown-view"].html;
+  assert.ok(html.startsWith("<p>Intro</p>"));
+  assert.ok(html.includes("<pre><code># Code</code></pre>"));
+  assert.ok(html.includes("<blockquote><h1>Quote</h1></blockquote>"));
+  assert.equal((html.match(/id="heading-/g) || []).length, 6);
+});
+
+test("entries recorded directly on a parent stay outside the last child topic", async () => {
+  const ui = await viewer([
+    "# Project A", "## A-1", "### Child", "###### Child entry", "Child result.",
+    "## A-1", "###### Parent entry", "Parent result.",
+  ].join("\n"));
+  assert.deepEqual(titles(ui), ["Project A", "A-1", "Parent entry", "Child", "Child entry"]);
+  assert.match(ui["toc-list"].children[2].className, /toc-depth-2/);
+  assert.match(ui["toc-list"].children[4].className, /toc-depth-3/);
+  ui["mode-chronological"].click();
+  assert.deepEqual(titles(ui), ["Project A", "A-1", "Child", "Child entry", "A-1", "Parent entry"]);
+});
+
+test("subject and review documents retain repeated section labels in source order", async () => {
+  for (const file of ["Subject/Example.md", "Topic_Reviews/Example.md"]) {
+    const ui = await viewer("# Title\n## A\nText\n## B\nMore\n## A\nEnd", [], file);
+    assert.deepEqual(titles(ui), ["Title", "A", "B", "A"]);
+    assert.equal(ui["mode-chronological"].hidden, true);
+    assert.equal(ui["mode-rendered"].textContent, "Rendered");
+  }
+});
+
+test("chronology reconstructs interleaved paths and leaves old entries in order", async () => {
+  const record = (n, name) => "###### " + name + "\r\n<!-- a2t-" + n + "-source-id: abcdef0" + n + " -->\r\nResult " + n;
+  const md = [
+    "# A", "## Alpha", "###### Legacy", "<!-- research-notes-source-id: abcdef00 -->", "Old",
+    record(4, "Parent"), "### Child", record(1, "First"), record(3, "Third"),
+    "## Beta", record(2, "Second"), "# B", record(5, "Last"),
+  ].join("\r\n");
+  const ui = await viewer(md);
+  assert.deepEqual(titles(ui), ["A", "Alpha", "Legacy", "Parent", "Child", "First", "Third", "Beta", "Second", "B", "Last"]);
+  ui["mode-chronological"].click();
+  assert.deepEqual(titles(ui), ["A", "Alpha", "Legacy", "A", "Alpha", "Child", "First",
+    "Beta", "Second", "Alpha", "Child", "Third", "Alpha", "Parent", "B", "Last"]);
+  assert.deepEqual(ui["markdown-view"].html.match(/Result \d/g), ["Result 1", "Result 2", "Result 3", "Result 4", "Result 5"]);
+  assert.equal(ui["raw-view"].textContent, md);
+  assert.ok(!ui["markdown-view"].html.includes("source-id"));
 });

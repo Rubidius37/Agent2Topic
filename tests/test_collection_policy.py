@@ -457,6 +457,21 @@ class CollectionPolicyTests(unittest.TestCase):
             if "Daily_Logs" not in path.parts:
                 self.assertNotIn(b"race parser", data, str(path))
 
+    def test_protected_insertion_validates_the_new_entry_instead_of_the_final_topic(self):
+        self.event(1, "Fix the parser")
+        self.append("--title", "First", expected="ok")
+        self.event(1)
+        self.event(2, "Fix the parser")
+        last = self.append("--title", "Other", topic="Projects/Alpha/Planning", expected="ok")
+        self.event(2)
+        self.call("policy", "block-topic", "--path", "Projects/Alpha/Planning")
+        self.event(3, "Fix the parser")
+        self.append("--title", "Later", expected="ok")
+        text = (self.vault / last["log_path"]).read_text(encoding="utf-8")
+        self.assertLess(text.index("###### Later"), text.index("### Planning"))
+        self.assertEqual(text.count("### Testing"), 1)
+        self.assertEqual(text.count("###### Other"), 1)
+
     def test_invalid_argument_does_not_quote_sensitive_input(self):
         marker = "rejected@example.invalid"
         with redirect_stderr(self.output), self.assertRaises(SystemExit):

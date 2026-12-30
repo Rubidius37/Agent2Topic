@@ -48,7 +48,7 @@ _COMPLETED = re.compile(
 _REMINDER = (
     "If this turn completed material work and recording is allowed and still missing, "
     "follow the local Agent2Topic instructions once. Run policy check --path <topic> "
-    "before preparing a summary. If allowed, use append --stdin "
+    "before preparing a summary. If allowed, use append --stdin --compact "
     "with --task-id {}. Do not search history or repeat work. If already submitted, "
     "read-only, opted out, or unsure, finish without recording."
 )

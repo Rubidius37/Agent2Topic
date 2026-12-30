@@ -78,6 +78,19 @@ class UpdateTests(unittest.TestCase):
         self.rules.write_text(RULES.replace("alpha plan", "new body"), encoding="utf-8")
         self.assertIn("Reused classifications: 0", self.cli("update", "--incremental")["output"])
 
+    def test_grouped_entries_keep_order_across_reindex_and_id_rebuild(self):
+        self.append("First")
+        self.cli("append", "--date", self.log.stem, "--title", "Middle", "--content", "example",
+                 "--path", "Projects/Alpha/Planning")
+        self.append("Last")
+        content = self.log.read_text(encoding="utf-8")
+        self.assertLess(content.index("###### Last"), content.index("###### Middle"))
+        self.index.unlink()
+        for args in ((), ("--rebuild-ids",), ("--incremental",)):
+            self.cli("update", *args)
+            latest = self.cli("search", "--sort", "latest", "--deep")["results"]
+            self.assertEqual([e["title"] for e in latest], ["Last", "Middle", "First"])
+
     def test_rebuild_cannot_break_links_even_if_index_is_missing(self):
         old = self.append("Original", "--state", "active")["source_id"]
         new = self.append("Correction", "--supersedes", old)["source_id"]

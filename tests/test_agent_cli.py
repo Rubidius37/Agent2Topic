@@ -130,6 +130,103 @@ class AgentCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(src["source_id"], source_id)
 
+    def test_append_groups_returning_topics_and_keeps_chronological_retrieval(self):
+        with open(self.rules_path, "a", encoding="utf-8") as rules:
+            rules.write("| Project A | A-1 | A-1-1 | | | |\n| | A-2 | A-2-1 | | | |\n")
+        topics = ["Project A/A-1/A-1-1", "Project A/A-2/A-2-1", "Project A/A-2",
+                  "Project A/A-2", "Project A/A-1/A-1-1"]
+        ids = []
+        with patch.object(agent_cli, "run_production_classifier", side_effect=inprocess_classifier):
+            for i, topic in enumerate(topics):
+                code, result, _ = self.run_cli_json(
+                    "append", "--path", topic, "--title", f"Entry {i}",
+                    "--date", "2026-01-01", "--content", f"Result {i}.",
+                )
+                self.assertEqual(code, 0, result)
+                ids.append(result["source_id"])
+        self.assertEqual(len(set(ids)), len(topics))
+        with open(os.path.join(self.vault, result["log_path"]), encoding="utf-8") as log:
+            headings = [line.strip() for line in log if line.startswith("#")]
+        self.assertEqual(headings, [
+            "# Project A", "## A-1", "### A-1-1", "###### Entry 0",
+            "###### Entry 4", "## A-2", "###### Entry 2", "###### Entry 3",
+            "### A-2-1", "###### Entry 1",
+        ])
+        code, results, _ = self.run_cli_json("search", "--query", "Result", "--sort", "latest")
+        self.assertEqual(code, 0)
+        self.assertEqual([e["source_id"] for e in results["results"]], ids[::-1])
+        code, ctx, _ = self.run_cli_json("context", "--topic", "Project A", "--mode", "index")
+        self.assertEqual([e["source_id"] for e in ctx["entries"]], ids[::-1])
+        for i, (sid, topic) in enumerate(zip(ids, topics)):
+            code, source, _ = self.run_cli_json("source", "--id", sid)
+            self.assertEqual(code, 0)
+            self.assertEqual(source["primary_category"], topic.split("/"))
+            self.assertEqual(source["source_order"], i + 1)
+            self.assertEqual(results["results"][-1-i]["source_line"], source["source_line"])
+            self.assertIn(f"Result {i}.", source["content"])
+
+    def test_new_topics_reuse_longest_branch_and_respect_legacy_fences_and_line_endings(self):
+        day = os.path.join(self.vault, "Daily_Logs", "2026-01-02.md")
+        old = ("# Projects\r\n## Alpha\r\n### Testing\r\n###### Legacy\r\n"
+               "<!-- research-notes-source-id: 1234567890abcdef -->\r\n\r\n"
+               "~~~md\r\n# Knowledge\r\n## Architecture\r\n~~~\r\n"
+               "> # Projects\r\n> ## Alpha\r\n\r\n")
+        with open(day, "wb") as log:
+            log.write(old.encode())
+        with patch.object(agent_cli, "run_production_classifier", side_effect=inprocess_classifier):
+            for i, path in enumerate(("Knowledge/Architecture", "Projects/Alpha/Planning",
+                                      "Projects/Alpha/Testing", "Projects/Alpha/Testing")):
+                code, result, _ = self.run_cli_json(
+                    "append", "--date", "2026-01-02", "--path", path, "--title", f"New {i}",
+                    "--content", "Evidence.", *(["--no-merge"] if i == 3 else []),
+                )
+                self.assertEqual(code, 0, result)
+        with open(day, "r", encoding="utf-8", newline="") as log:
+            content = log.read()
+        self.assertTrue(content.startswith(old))
+        self.assertNotIn("\n", content.replace("\r\n", ""))
+        self.assertEqual(content.count("\n## Alpha\r\n"), 2)
+        positions = [content.index(f"###### New {i}") for i in (2, 1, 0, 3)]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("### Planning\r\n###### New 1", content)
+        self.assertIn("# Knowledge\r\n## Architecture\r\n###### New 0", content)
+        status, hits, _ = self.run_cli_json("search", "--sort", "latest", "--limit", "5")
+        self.assertEqual(status, 0)
+        self.assertEqual([r["title"] for r in hits["results"]], ["New 3", "New 2", "New 1", "New 0", "Legacy"])
+
+    def test_handwritten_subheading_stays_in_its_entry(self):
+        day = os.path.join(self.vault, "Daily_Logs", "2026-01-02.md")
+        old = ("# Projects\n## Alpha\n### Testing\n###### Legacy\n"
+               "<!-- research-notes-source-id: 1234567890abcdef -->\n\n"
+               "Earlier work.\n#### Measurements\nMeasured 42.\n\n")
+        with open(day, "w", encoding="utf-8") as log:
+            log.write(old + "### Planning\n###### Plan\nPrepare samples.\n")
+        code, result, _ = self.run_cli_json(
+            "append", "--date", "2026-01-02", "--path", "Projects/Alpha/Testing",
+            "--title", "Next test", "--content", "New work.", "--no-update",
+        )
+        self.assertEqual(code, 0, result)
+        with open(day, encoding="utf-8") as log:
+            content = log.read()
+        self.assertTrue(content.startswith(old + "### Testing\n###### Next test\n"))
+        self.assertIn("New work.\n\n### Planning", content)
+
+    def test_compact_append_preserves_recovery_and_does_not_echo_metadata(self):
+        args = ("append", "--task-id", "parser-one", "--path", "Projects/Alpha/Testing",
+                "--title", "Parser changes", "--files", "src/parser.py", "--content", "Verified parser.")
+        with patch.object(agent_cli, "run_production_classifier", side_effect=inprocess_classifier):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = agent_cli.main(["--vault-dir", self.vault, *args, "--compact"])
+            self.assertEqual(code, 0, output.getvalue())
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(set(receipt), {"status", "source_id", "updated"})
+            self.assertTrue(receipt["updated"])
+            code, retry, _ = self.run_cli_json(*args, "--compact")
+            self.assertTrue(retry["duplicate"])
+            self.assertEqual(retry["source_id"], receipt["source_id"])
+            self.assertFalse(retry["updated"])
+
     def test_same_topic_entries_keep_distinct_source_ids_and_metadata_with_preindexed_search(self):
         with patch.object(agent_cli, "run_production_classifier", side_effect=inprocess_classifier):
             # Entry 1: decision on src/auth.py

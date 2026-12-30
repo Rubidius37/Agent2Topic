@@ -324,6 +324,7 @@ html, body {
 
 .view-mode-switch {
   display: flex;
+  flex-shrink: 0;
   background: #e2e8f0;
   padding: 2px;
   border-radius: 6px;
@@ -349,8 +350,12 @@ html, body {
 .reader-body-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 1fr 240px;
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 21vw, 320px);
   overflow: hidden;
+}
+
+.reader-body-grid:has(.toc-panel[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .reader-scroll {
@@ -388,9 +393,8 @@ html, body {
   padding: 4px 6px;
   border-radius: 4px;
   line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .toc-item:hover {
@@ -398,9 +402,14 @@ html, body {
   color: var(--accent);
 }
 
-.toc-level-3 { padding-left: 14px; }
-.toc-level-4 { padding-left: 22px; font-size: 12px; }
-.toc-level-5, .toc-level-6 { padding-left: 30px; font-size: 11.5px; }
+.toc-depth-0 { font-weight: 700; color: var(--text); }
+.toc-depth-0:not(:first-child) { margin-top: 8px; }
+.toc-depth-1 { padding-left: 18px; font-weight: 600; }
+.toc-depth-2 { padding-left: 30px; }
+.toc-depth-3 { padding-left: 42px; }
+.toc-depth-4 { padding-left: 54px; }
+.toc-depth-5 { padding-left: 66px; }
+.toc-level-6 { font-size: 12px; font-weight: 400; }
 
 .markdown-body {
   max-width: 860px;
@@ -425,8 +434,11 @@ html, body {
   font-size: 1.85rem;
   padding-bottom: 0.3em;
   border-bottom: 1px solid var(--border);
-  margin-top: 0;
+  margin-top: 2em;
 }
+
+.markdown-body > :first-child { margin-top: 0; }
+.markdown-body :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 20px; }
 
 .markdown-body h2 {
   font-size: 1.4rem;

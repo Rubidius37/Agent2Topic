@@ -19,6 +19,9 @@
       reviewPlaceholder: "제목, 날짜, 경로 또는 ID로 검색...",
       tocTitle: "문서 내 목차",
       tocEmpty: "목차 없음",
+      rendered: "본문",
+      byTopic: "주제별",
+      chronological: "시간순",
       loadError: "문서를 불러오지 못했습니다: ",
     },
     en: {
@@ -37,6 +40,9 @@
       reviewPlaceholder: "Filter by title, date, path or ID...",
       tocTitle: "On This Page",
       tocEmpty: "No headings",
+      rendered: "Rendered",
+      byTopic: "By topic",
+      chronological: "Chronological",
       loadError: "Could not load document: ",
     },
   };
@@ -68,6 +74,7 @@
     historyForward: document.getElementById("history-forward"),
     breadcrumb: document.getElementById("breadcrumb"),
     modeRendered: document.getElementById("mode-rendered"),
+    modeChronological: document.getElementById("mode-chronological"),
     modeRaw: document.getElementById("mode-raw"),
     markdownView: document.getElementById("markdown-view"),
     rawView: document.getElementById("raw-view"),
@@ -87,6 +94,7 @@
     els.expandAll.textContent = t("expandAll");
     els.collapseAll.textContent = t("collapseAll");
     els.tocTitle.textContent = t("tocTitle");
+    updateModeButtons();
     if (!state.currentPath) {
       els.breadcrumb.textContent = t("selectPrompt");
     }
@@ -430,11 +438,24 @@
     return { html: html.join(""), next: i };
   }
 
-  function renderMarkdownToHtml(markdown, currentFilePath) {
-    const cleaned = String(markdown || "").replace(/<!--[\s\S]*?-->/g, "");
+  // Each parent owns its own index. A returning topic reuses its original
+  // position, while every H6 entry keeps its own title, body and anchor.
+  function renderMarkdownToHtml(markdown, currentFilePath, groupTopics, outline, chronological = false) {
+    const orders = new Map();
+    if (chronological) {
+      // Match the marker immediately below its entry, never an example in the body.
+      const source = markdown.replace(/\r\n/g, "\n").split("\n");
+      source.forEach((line, index) => {
+        const marker = line.match(/^<!-- a2t-([1-9]\d{0,14})-source-id: [a-f0-9]{8,64} -->$/i);
+        if (marker && index) orders.set(index - 1, Number(marker[1]));
+      });
+    }
+    const cleaned = String(markdown || "").replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\n]/g, ""));
     const lines = cleaned.replace(/\r\n/g, "\n").split("\n");
-    const html = [];
-    let headingSeq = 0;
+    const root = { level: 0, children: [], topics: new Map() };
+    const stack = [root];
+    const timeline = [];
+    let html = root.children;
     let i = 0;
 
     while (i < lines.length) {
@@ -462,12 +483,25 @@
 
       const headingMatch = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
       if (headingMatch) {
-        headingSeq++;
         const level = headingMatch[1].length;
         const rawTitle = headingMatch[2].trim();
-        const content = renderInline(rawTitle, currentFilePath);
-        const hid = `heading-${headingSeq}`;
-        html.push(`<h${level} id="${hid}" data-toc-text="${escapeHtml(rawTitle)}">${content}</h${level}>`);
+        while (stack.at(-1).level >= level) stack.pop();
+        const parent = stack.at(-1);
+        const key = level + ":" + rawTitle.normalize("NFC").replace(/\s+/g, " ").toLowerCase();
+        const shared = groupTopics && level < 6;
+        let section = shared && parent.topics.get(key);
+        if (!section) {
+          section = { level, rawTitle, children: [], topics: new Map() };
+          if (level === 6 && orders.has(i)) {
+            timeline.push({ order: orders.get(i), path: stack.slice(1), section });
+            for (const ancestor of stack) ancestor.hasMovedEntry = true;
+          } else {
+            parent.children.push(section);
+          }
+          if (shared) parent.topics.set(key, section);
+        }
+        stack.push(section);
+        html = section.children;
         i++;
         continue;
       }
@@ -538,12 +572,57 @@
       html.push(`<p>${paraLines.join("<br>")}</p>`);
     }
 
-    return html.join("\n");
+    if (timeline.length) {
+      // Leave legacy entries in file order, then replay newer entries in write order.
+      function prune(section) {
+        section.children = section.children.filter(child => {
+          if (!child.hasMovedEntry) return true;
+          prune(child);
+          return child.children.length > 0;
+        });
+      }
+      prune(root);
+      const active = [root];
+      for (const entry of timeline.sort((a, b) => a.order - b.order)) {
+        let common = 0;
+        while (common < entry.path.length && active[common + 1]?.original === entry.path[common]) common++;
+        // Returning to a parent must also close the last displayed child.
+        if (common === entry.path.length && common + 1 < active.length && common) common--;
+        active.length = common + 1;
+        for (const original of entry.path.slice(common)) {
+          const section = { original, level: original.level, rawTitle: original.rawTitle, children: [] };
+          active.at(-1).children.push(section);
+          active.push(section);
+        }
+        active.at(-1).children.push(entry.section);
+      }
+    }
+
+    // Emit the article and its outline in the same order. Quoted Markdown
+    // has no outline, so its headings never compete for document anchors.
+    function emit(children, depth) {
+      // Show a parent's own entries before its subtopics. Otherwise an H6
+      // returning to the parent would appear under the last child heading.
+      const ordered = groupTopics
+        ? [...children.filter(item => !item.level || item.level === 6),
+           ...children.filter(item => item.level && item.level < 6)]
+        : children;
+      return ordered.map(child => {
+        if (typeof child === "string") return child;
+        const { level, rawTitle } = child;
+        const id = outline ? `heading-${outline.length + 1}` : "";
+        if (outline) outline.push({ id, level, depth, rawTitle });
+        const anchor = id ? ` id="${id}"` : "";
+        const content = renderInline(rawTitle, currentFilePath);
+        const heading = `<h${level}${anchor}>${content}</h${level}>`;
+        return child.children.length ? heading + "\n" + emit(child.children, depth + 1) : heading;
+      }).join("\n");
+    }
+    return emit(root.children, 0);
   }
 
-  function renderToc() {
+  function renderToc(headings) {
     els.tocList.innerHTML = "";
-    const headings = els.markdownView.querySelectorAll("h1, h2, h3, h4, h5, h6");
     if (headings.length === 0) {
       const empty = document.createElement("div");
       empty.className = "toc-item";
@@ -551,16 +630,15 @@
       els.tocList.appendChild(empty);
       return;
     }
-    for (const h of headings) {
-      const level = Number(h.tagName.slice(1));
+    for (const { id, level, depth, rawTitle } of headings) {
       const a = document.createElement("a");
-      a.href = "#" + h.id;
-      a.className = `toc-item toc-level-${level}`;
-      a.textContent = h.getAttribute("data-toc-text") || h.textContent;
+      a.href = "#" + id;
+      a.className = `toc-item toc-level-${level} toc-depth-${depth}`;
+      a.textContent = rawTitle;
       a.title = a.textContent;
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        h.scrollIntoView({ behavior: "smooth", block: "start" });
+        document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
       els.tocList.appendChild(a);
     }
@@ -571,12 +649,37 @@
     els.historyForward.disabled = state.historyIndex >= state.history.length - 1;
   }
 
+  function isDailyLog() {
+    return state.currentPath?.startsWith("Daily_Logs/");
+  }
+
+  function updateModeButtons() {
+    els.modeRendered.textContent = t(isDailyLog() ? "byTopic" : "rendered");
+    els.modeChronological.hidden = !isDailyLog();
+    els.modeChronological.textContent = t("chronological");
+    const active = !isDailyLog() && state.viewMode === "chronological" ? "rendered" : state.viewMode;
+    for (const [button, mode] of [[els.modeRendered, "rendered"],
+      [els.modeChronological, "chronological"], [els.modeRaw, "raw"]]) {
+      button.classList.toggle("active", mode === active);
+      button.setAttribute("aria-pressed", String(mode === active));
+    }
+  }
+
   function setViewMode(mode) {
     state.viewMode = mode;
-    els.modeRendered.classList.toggle("active", mode === "rendered");
-    els.modeRaw.classList.toggle("active", mode === "raw");
-    els.markdownView.hidden = mode !== "rendered";
+    updateModeButtons();
+    els.markdownView.hidden = mode === "raw";
     els.rawView.hidden = mode !== "raw";
+    els.readerScroll.scrollTop = 0;
+    els.tocList.parentElement.hidden = mode === "raw";
+    if (mode === "raw") return;
+    const outline = [];
+    const grouped = isDailyLog() && mode === "rendered";
+    els.markdownView.innerHTML = renderMarkdownToHtml(
+      state.currentContent, state.currentPath, grouped, outline, isDailyLog() && mode === "chronological"
+    );
+    renderToc(outline);
+    els.tocList.parentElement.scrollTop = 0;
   }
 
   async function openFile(relPath, pushHistory) {
@@ -590,9 +693,7 @@
       state.currentContent = data.content;
       els.breadcrumb.textContent = data.path;
       els.rawView.textContent = data.content;
-      els.markdownView.innerHTML = renderMarkdownToHtml(data.content, data.path);
-      renderToc();
-      els.readerScroll.scrollTop = 0;
+      setViewMode(state.viewMode);
 
       if (pushHistory) {
         state.history = state.history.slice(0, state.historyIndex + 1);
@@ -687,6 +788,7 @@
   });
 
   els.modeRendered.addEventListener("click", () => setViewMode("rendered"));
+  els.modeChronological.addEventListener("click", () => setViewMode("chronological"));
   els.modeRaw.addEventListener("click", () => setViewMode("raw"));
 
   els.markdownView.addEventListener("click", (e) => {

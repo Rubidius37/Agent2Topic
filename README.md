@@ -51,7 +51,9 @@ flowchart TD
 ```
 
 1. **Topic Hierarchy (`#`–`#####`) + Discrete Work Event Identity (`######`)**:
-   - In `Daily_Logs/YYYY-MM-DD.md`, `#` through `#####` represent the 1–5 level **Topic** path (shared without repetition across same-day entries), while each `a2t append` writes a `###### <Title>` **Entry** with its own permanent `Source ID`, `Kind`, `Files`, `Commit`, `Agent`, and `Session` metadata.
+   - Pass the full `--path` to `a2t append`. It finds the deepest matching topic in the daily file and writes only missing headings. For A → B → A, the third entry goes under A. A parent's own entries appear before its subtopics. Each `###### <Title>` has its own permanent `Source ID` and metadata.
+   - Existing duplicate headings stay in place. The last matching path wins. A2T repeats the final topic heading if needed to close a handwritten subsection. Use `--no-merge` to write the full path at the end of the file.
+   - Use `a2t append --compact` for a short JSON receipt with status, source ID and index update status.
 2. **Find a recorded change**
    - `a2t search --compact` ranks matches across titles, files, content, metadata and topic paths. The index holds up to 4,000 characters of searchable text per entry. If a truncated entry misses a query, the CLI checks its source.
 3. **Read just the evidence you need**
@@ -220,6 +222,8 @@ a2t view
 ```
 
 Opens `http://127.0.0.1:8000` with folder tree navigation, real-time filtering, on-page TOC, and Markdown HTML rendering. Closing all browser tabs automatically stops the server after 3 seconds.
+
+Daily logs open **By topic**. The article and outline group repeated H1–H5 paths in first-seen order. Each topic lists its own H6 entries before its subtopics. **Chronological** uses the sequence in source ID comments to restore recording order within the file. Unnumbered entries appear first in file order. **Markdown** shows the file as stored. Inserting entries can shift line numbers, so use source IDs for references. Switching views never rewrites a log or changes source IDs.
 
 ---
 

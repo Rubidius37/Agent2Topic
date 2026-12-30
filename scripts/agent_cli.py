@@ -25,6 +25,7 @@ from hierarchical_classifier import (
     classify_unit,
     is_meaningless_content,
     iter_active_source_id_matches,
+    marker_order,
     replace_active_source_id_comments,
     source_id_comment,
     count_daily_markdown_files,
@@ -319,51 +320,52 @@ def add_rule_to_markdown(rules_filepath, raw_path, raw_keywords=""):
     }
 
 
-def _determine_headings_to_emit(existing_filepath, tree, resolved, merge_same_topic):
-    """Determine which H1-H5 topic headings need to be written when appending a new Entry."""
-    full_headings = [f"{'#' * (idx + 1)} {part}" for idx, part in enumerate(resolved)]
-    if not merge_same_topic or not os.path.isfile(filesystem_path(existing_filepath)):
-        return full_headings, False
+def _entry_position(existing, tree, resolved, merge_same_topic):
+    """Return a character offset and just the headings missing at that point."""
+    headings = [f"{'#' * level} {name}" for level, name in enumerate(resolved, 1)]
+    if not existing or not merge_same_topic:
+        return len(existing), headings
 
-    try:
-        _log_name, units = parse_markdown_into_units(existing_filepath, tree)
-    except Exception:
-        return full_headings, False
+    # Work only with actual heading lines, never quoted or fenced examples.
+    # Keep the last matching branch in legacy logs containing repeated paths.
+    stack = []
+    best = None
+    nested_body = False
+    offset = 0
+    for line, in_code in source_lines_with_code_context(existing, keepends=True):
+        match = None if in_code else HEADING_RE.match(line.rstrip("\r\n"))
+        if match:
+            level = len(match.group(1))
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            parent = stack[-1][1] if stack else ()
+            path = (tree.match_child(parent, match.group(2))
+                    if parent is not None and len(parent) == level - 1 else None)
+            stack.append((level, path))
+            if path and tuple(resolved[:level]) == path and (not best or level >= best[0]):
+                best = (level, None)
+                nested_body = False
+            elif best and best[1] is None:
+                depth = best[0]
+                # Write a parent's own entries before its children. New subtopics
+                # go after all existing children but before the next sibling.
+                # Unknown nested headings can be part of a handwritten body.
+                # Never cut that body in two or attach it to the new entry.
+                if level <= depth or (depth == len(resolved) and (path or level <= 2)):
+                    best = (depth, offset)
+                elif depth == len(resolved):
+                    nested_body = True
+        offset += len(line)
 
-    if not units:
-        return full_headings, False
-
-    last_unit = units[-1]
-    extra_h1_h5_in_last = sum(
-        1
-        for idx, (line, in_code) in enumerate(source_lines_with_code_context(last_unit.content))
-        if idx > 0 and not in_code and HEADING_RE.match(line)
-    )
-    if extra_h1_h5_in_last > 0:
-        return full_headings, False
-
-    last_cat = tuple(last_unit.category_path)
-    last_head = tuple(last_unit.heading_path)
-    if len(last_cat) != len(last_head) or not all(
-        normalize_name(a) == normalize_name(b) for a, b in zip(last_cat, last_head)
-    ):
-        return full_headings, False
-
-    if len(last_cat) == len(resolved) and all(
-        normalize_name(a) == normalize_name(b) for a, b in zip(last_cat, resolved)
-    ):
-        return [], True
-
-    common_len = 0
-    for a, b in zip(last_cat, resolved):
-        if normalize_name(a) == normalize_name(b):
-            common_len += 1
-        else:
-            break
-    if common_len >= 1 and common_len < len(resolved):
-        return full_headings[common_len:], False
-
-    return full_headings, False
+    if not best:
+        return len(existing), headings
+    depth, boundary = best
+    position = len(existing) if boundary is None else boundary
+    # A handwritten subheading still owns the following text in Markdown.
+    # Reopen just the last topic level so the new H6 isn't nested under it.
+    if nested_body:
+        depth -= 1
+    return position, headings[depth:]
 
 
 def _log_target(vault_dir, log_file, date_str):
@@ -519,49 +521,40 @@ def append_log_entry(
         body, files, kind, commit, agent, session, state, supersedes
     )
 
-    heading_lines, reused_topic_headings = _determine_headings_to_emit(
-        target_path, tree, resolved, merge_same_topic=merge_same_topic
-    )
-
-    entry_title = str(title).strip() if title and str(title).strip() else resolved[-1]
-    if any(iter_active_source_id_matches("\n".join([entry_title, *meta_lines]))):
-        raise ValueError("Entry title and metadata cannot contain Source ID markers.")
-    heading_lines.append(f"###### {entry_title}")
-    source_id = source_id or secrets.token_hex(8)
-    heading_lines.append(source_id_comment(source_id))
-
-    section_text = "\n".join(heading_lines) + "\n\n" + body + "\n"
-
     existing = ""
     if os.path.isfile(filesystem_path(target_path)):
         with open(filesystem_path(target_path), "r", encoding="utf-8", newline="") as file_obj:
             existing = file_obj.read()
+    position, heading_lines = _entry_position(existing, tree, resolved, merge_same_topic)
+    reused_topic_headings = not heading_lines
+    entry_title = str(title).strip() if title and str(title).strip() else resolved[-1]
+    if any(iter_active_source_id_matches("\n".join([entry_title, *meta_lines]))):
+        raise ValueError("Entry title and metadata cannot contain Source ID markers.")
+    source_id = source_id or secrets.token_hex(8)
+    order = 1 + max((marker_order(m) for m in iter_active_source_id_matches(existing)), default=0)
+    heading_lines.extend([f"###### {entry_title}", source_id_comment(source_id, order)])
     newline = "\r\n" if "\r\n" in existing else "\n"
-    section_normalized = section_text.replace("\r\n", "\n").replace("\n", newline)
-    if existing:
-        separator = "" if existing.endswith(("\n\n", "\r\n\r\n")) else (
-            newline if existing.endswith(("\n", "\r\n")) else newline + newline
-        )
-        updated = existing + separator + section_normalized
-    else:
-        updated = section_normalized
+    section = "\n".join(heading_lines) + "\n\n" + body.replace("\r\n", "\n") + "\n"
+    before, after = existing[:position], existing[position:]
+    if before and not before.endswith(newline * 2):
+        before += newline if before.endswith(newline) else newline * 2
+    section = section.replace("\n", newline)
+    updated = before + section + (newline + after if after else "")
 
-    # A final sentinel must be parsed as a heading, not swallowed by an open fence.
-    sentinel = f"###### {source_id}"
-    _, units = parse_markdown_into_units(target_path, tree, content=updated + sentinel + newline)
-    if not units or units[-1].title != source_id or not any(
-        u.title == entry_title and any(m.group(1) == source_id for m in iter_active_source_id_matches(u.content))
-        for u in reversed(units[:-1])
-    ):
+    # Check the new entry's own end, even when another topic follows it.
+    sentinel = f"###### {source_id}" + newline
+    preview = before + section + sentinel + after
+    _, units = parse_markdown_into_units(target_path, tree, content=preview)
+    index = next((i for i, unit in enumerate(units)
+                  if unit.title == source_id and unit.lines[0] == sentinel.strip()), None)
+    if not index:
         raise ValueError("Entry is inside an unclosed code fence. Close it before appending.")
+    unit = units[index - 1]
+    if (unit.title != entry_title or tuple(unit.category_path) != tuple(resolved)
+            or not any(m.group(1) == source_id for m in iter_active_source_id_matches(unit.content))):
+        raise ValueError("Could not verify the entry's topic and Source ID.")
     if guard:
-        # Verify the actual parsed entry, including any inherited headings in this file.
         origin, config = guard
-        unit = units[-2]
-        if unit.title != entry_title or not any(
-            m.group(1) == source_id for m in iter_active_source_id_matches(unit.content)
-        ):
-            raise policy.Denied()
         _screen_unit(origin, config, tree, unit)
     atomic_write_text(target_path, updated)
     rel_log_path = normalize_rel_path(
@@ -613,6 +606,8 @@ def _get_entry_meta_and_text(vault_dir, tree, source_id, entry, need_full_conten
         meta = extract_entry_metadata(raw_content, full_text=True)
         meta["source_heading"] = unit.title
         meta["source_line"] = unit.start_line
+        marker = next(iter_active_source_id_matches(unit.content), None)
+        meta["source_order"] = marker_order(marker) if marker else 0
         live = classify_unit(unit, tree, previous_entry=entry)
         meta["matched_categories"] = [{"path": list(p)} for p in live["paths"]]
     else:
@@ -675,12 +670,13 @@ def _candidates(entries, topic):
                               for cat in cats):
             continue
         path = entry.get("source_path", "")
-        key = (entry.get("date") or source_date_key(path), path, entry.get("source_line", 0), sid)
+        key = (entry.get("date") or source_date_key(path), path, entry.get("source_order", 0),
+               entry.get("source_line", 0), sid)
         yield key, entry, cats
 
 
 def _entry_row(key, entry, cats, meta, text, width, compact, query=None, matched=""):
-    day, path, line, sid = key
+    day, path, _, line, sid = key
     title = entry.get("source_heading", "")
     lifecycle = {k: entry[k] for k in ("state", "supersedes", "superseded_by") if entry.get(k)}
     if compact:
@@ -1011,6 +1007,8 @@ def build_parser():
     p_append.add_argument("--no-merge", action="store_true", help="Always write full H1-H5 topic headings before the entry.")
     p_append.add_argument("--no-escape-headings", action="store_true", help="Do not convert headings inside body content.")
     p_append.add_argument("--no-update", action="store_true", help="Write log entry without running the classifier.")
+    p_append.add_argument("--compact", dest="brief_receipt", action="store_true",
+                          help="Return a small JSON receipt without echoing entry metadata.")
     p_append.add_argument("--json", action="store_true")
 
     p_recover = sub.add_parser("recover", help="Retry incomplete keyed recordings in this workspace.")
@@ -1280,6 +1278,8 @@ def main(argv=None):
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "brief_receipt", False):
+        args.json = True
     reserved_id = None
     origin = None
     if hasattr(args, "compact"):
@@ -1522,6 +1522,17 @@ def main(argv=None):
                                      no_update=args.no_update, new=new)
             if task_id:
                 res["task_id"] = task_id
+            if args.brief_receipt:
+                receipt = dict(status="error" if error else "ok", source_id=res["source_id"],
+                               updated=not (error or args.no_update or res.get("duplicate")))
+                if res.get("duplicate"):
+                    receipt["duplicate"] = True
+                if error:
+                    receipt["message"] = "Saved. Retry indexing with recover." if task_id else "Saved. Run update."
+                    if task_id:
+                        receipt.update(queued=True, task_id=task_id)
+                print(serialize(receipt, True))
+                return 1 if error else 0
             if error:
                 if origin:
                     error = "Check the collection policy and saved source."

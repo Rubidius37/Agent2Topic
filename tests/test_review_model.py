@@ -7,6 +7,15 @@ from review_model import build_review_model
 
 
 class ReviewModelTests(unittest.TestCase):
+    def test_review_order_uses_sequence_for_grouped_logs_and_lines_for_legacy_entries(self):
+        records = [
+            dict(source_id=title, source_path="Daily_Logs/2026-01-01.md", title=title,
+                 source_order=order, source_line=line, generated_path=title + ".md", category_path=["A"])
+            for title, order, line in [("Fourth", 2, 5), ("Second", 0, 10), ("First", 0, 2), ("Third", 1, 14)]
+        ]
+        model = build_review_model(records, "Reviews")
+        self.assertEqual([r["title"] for r in model.groups[("A",)]], ["First", "Second", "Third", "Fourth"])
+
     def test_duplicate_categories_and_existing_lists_leave_input_unchanged(self):
         base = {
             "source_id": "abcdef1234567890", "source_path": "Daily_Logs/260901.md",

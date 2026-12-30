@@ -52,6 +52,15 @@ SOURCE_ID_RE = re.compile(
     r"([a-fA-F0-9]{8,64})\s*-->",
     re.IGNORECASE,
 )
+ORDER_PREFIX = re.compile(r"<!--\s*a2t-([1-9]\d{0,14})-source-id\s*:", re.I)
+
+
+def marker_order(marker):
+    """Old markers have no sequence. Keep them in their original relative order."""
+    match = ORDER_PREFIX.match(marker.group(0))
+    return int(match.group(1)) if match else 0
+
+
 def normalize_name(value):
     value = re.sub(r"[`*_~]", "", value or "")
     value = re.sub(r"[_-]+", " ", value)
@@ -863,8 +872,10 @@ def find_frontmatter_end(lines):
     return None
 
 
-def source_id_comment(source_id):
-    return f"<!-- {SOURCE_ID_MARKER_NAME}: {source_id.lower()} -->"
+def source_id_comment(source_id, order=0):
+    # The existing parser accepts prefixed source IDs. Keep the ID itself opaque.
+    name = f"a2t-{order}-source-id" if order else SOURCE_ID_MARKER_NAME
+    return f"<!-- {name}: {source_id.lower()} -->"
 
 
 def unit_source_id_markers(unit):
@@ -921,7 +932,7 @@ def normalize_source_id_comments(content):
 
     def replace(match):
         nonlocal changed
-        replacement = source_id_comment(match.group(1))
+        replacement = source_id_comment(match.group(1), marker_order(match))
         if match.group(0) != replacement:
             changed += 1
         return replacement
@@ -1384,6 +1395,10 @@ def persist_source_marker_plans(plans, backup_root, vault_dir, dry_run=False, ma
 
 
 def rebuild_source_id_markers(daily_logs_dir, vault_dir, backup_root, max_backup_batches=None):
+    def rebuild_marker(match):
+        order = marker_order(match)
+        return source_id_comment(secrets.token_hex(8), order) if order else ""
+
     # An index may be absent or stale. Check the authoritative Markdown before
     # replacing any IDs that an explicit supersession link might still reference.
     for root, _, filenames in os.walk(daily_logs_dir):
@@ -1405,7 +1420,7 @@ def rebuild_source_id_markers(daily_logs_dir, vault_dir, backup_root, max_backup
                 filepath = os.path.join(root, filename)
                 with open(filepath, "r", encoding="utf-8", newline="") as file_obj:
                     original_content = file_obj.read()
-                rebuilt_content = replace_active_source_id_comments(original_content, "")
+                rebuilt_content = replace_active_source_id_comments(original_content, rebuild_marker)
                 if rebuilt_content == original_content:
                     continue
                 relative_path = os.path.relpath(filepath, vault_dir)
@@ -1867,6 +1882,8 @@ def _main_unlocked(argv=None):
                     allow_legacy_heading=allow_legacy_heading_fallback,
                 )
                 source_anchor = make_source_anchor(source_rel_path, unit)
+                marker = next(iter_active_source_id_matches(unit.content), None)
+                source_order = marker_order(marker) if marker else 0
                 previous_entry = (
                     previous_metadata.get("entries", {}).get(source_id)
                     if isinstance(previous_metadata, dict)
@@ -1956,6 +1973,7 @@ def _main_unlocked(argv=None):
                             "source_path": source_rel_path,
                             "source_log": log_name,
                             "source_line": unit.start_line,
+                            "source_order": source_order,
                             "title": unit.title,
                             "category_path": list(path),
                             "generated_path": rel_path,
@@ -2016,6 +2034,8 @@ def _main_unlocked(argv=None):
                     "search_text": entry_meta["search_text"],
                     "search_text_truncated": entry_meta["search_text_truncated"],
                 }
+                if source_order:
+                    entry_record["source_order"] = source_order
                 if manual_heading_path is not None:
                     entry_record["manual_heading_path"] = manual_heading_path
                 entries[source_id] = entry_record
