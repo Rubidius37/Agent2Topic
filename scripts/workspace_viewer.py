@@ -7,10 +7,12 @@ import json
 import mimetypes
 import os
 import posixpath
+from pathlib import Path
 import sys
 import time
 import urllib.parse
 import webbrowser
+import visibility
 
 from atomic_io import filesystem_path
 from document_utils import normalize_rel_path, source_date_key
@@ -64,7 +66,9 @@ def resolve_safe_workspace_path(vault_dir, rel_path):
     return target_real, normalized
 
 
-def _build_dir_tree(vault_real, current_dir, sort_descending=False):
+def _build_dir_tree(vault_real, current_dir, sort_descending=False, allowed=None):
+    if os.path.realpath(current_dir) != os.path.abspath(current_dir):
+        return [], 0
     entries = []
     if not os.path.isdir(filesystem_path(current_dir)):
         return entries, 0
@@ -80,6 +84,8 @@ def _build_dir_tree(vault_real, current_dir, sort_descending=False):
         if name.startswith("."):
             continue
         full = os.path.join(current_dir, name)
+        if os.path.realpath(full) != os.path.abspath(full):
+            continue
         if os.path.isdir(filesystem_path(full)):
             subdirs.append((name, full))
         elif os.path.isfile(filesystem_path(full)) and name.casefold().endswith(".md"):
@@ -104,7 +110,7 @@ def _build_dir_tree(vault_real, current_dir, sort_descending=False):
 
     total_files = 0
     for name, full in subdirs:
-        children, count = _build_dir_tree(vault_real, full, sort_descending=sort_descending)
+        children, count = _build_dir_tree(vault_real, full, sort_descending=sort_descending, allowed=allowed)
         if count > 0:
             rel = normalize_rel_path(os.path.relpath(full, vault_real))
             entries.append(
@@ -120,6 +126,8 @@ def _build_dir_tree(vault_real, current_dir, sort_descending=False):
 
     for name, full in files:
         rel = normalize_rel_path(os.path.relpath(full, vault_real))
+        if allowed is not None and rel not in allowed:
+            continue
         entries.append(
             {
                 "type": "file",
@@ -183,12 +191,22 @@ def _review_entries(metadata, sections):
     return sorted(rows, key=lambda row: row["date"], reverse=True)
 
 
+def _access(vault_dir, metadata=None):
+    try:
+        return visibility.current(vault_dir, metadata)
+    except RuntimeError as exc:
+        raise ReviewError("Privacy settings require a refresh.", HTTPStatus.FORBIDDEN) from exc
+
+
 def build_workspace_tree(vault_dir, metadata_path=None):
     vault_real = os.path.realpath(vault_dir)
     if metadata_path is None:
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_real)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
 
+    metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
+    state = _access(vault_real, metadata)
+    allowed = visibility.allowed_files(metadata) if state.restricted or metadata.get("preserved") else None
     sections = []
     section_specs = (
         ("Topic_Reviews", "Topic Reviews", "주제별 리뷰", False),
@@ -199,7 +217,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
     default_file = None
     for folder_name, label_en, label_ko, desc in section_specs:
         folder_path = os.path.join(vault_real, folder_name)
-        children, count = _build_dir_tree(vault_real, folder_path, sort_descending=desc)
+        children, count = _build_dir_tree(vault_real, folder_path, sort_descending=desc, allowed=allowed)
         if default_file is None and children:
             default_file = _first_file_in_nodes(children)
         sections.append(
@@ -217,7 +235,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
 
     rules_file = os.path.join(vault_real, "Classification_Rules.md")
     has_rules = os.path.isfile(filesystem_path(rules_file))
-    if has_rules:
+    if has_rules and not state.restricted:
         if default_file is None:
             default_file = "Classification_Rules.md"
         sections.append(
@@ -240,12 +258,12 @@ def build_workspace_tree(vault_dir, metadata_path=None):
             }
         )
 
-    metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
     stats = metadata.get("stats", {}) if isinstance(metadata, dict) else {}
 
     return {
         "status": "ok",
         "language": resolve_ui_language(),
+        "visibility": state.revision,
         "default_file": default_file,
         "stats": stats,
         "review_entries": _review_entries(metadata, sections),
@@ -257,11 +275,29 @@ def read_workspace_markdown(vault_dir, rel_path):
     target_real, normalized = resolve_safe_workspace_path(vault_dir, rel_path)
     if not normalized.casefold().endswith(".md"):
         raise ReviewError("Only Markdown (.md) files can be viewed.", HTTPStatus.BAD_REQUEST)
+    if not normalized.startswith(("Daily_Logs/", "Topic_Reviews/", "Subject/")) and normalized != "Classification_Rules.md":
+        raise ReviewError("Private workspace file.", HTTPStatus.FORBIDDEN)
+    state = _access(vault_dir)
+    check_index = state.restricted or (state.revision and normalized.startswith(("Subject/", "Topic_Reviews/")))
+    if check_index:
+        index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, vault_dir), "organizer_metadata.json")
+        metadata = load_metadata(index)
+        state = _access(vault_dir, metadata)
+        if normalized not in visibility.allowed_files(metadata):
+            raise ReviewError("Unavailable document.", HTTPStatus.FORBIDDEN)
     if not os.path.isfile(filesystem_path(target_real)):
         raise ReviewError(f"File not found: {normalized}", HTTPStatus.NOT_FOUND)
 
-    with open(filesystem_path(target_real), "r", encoding="utf-8") as file_obj:
-        content = file_obj.read()
+    data = Path(target_real).read_bytes()
+    content = data.decode("utf-8")
+    if check_index:
+        if normalized.startswith("Daily_Logs/"):
+            try:
+                content = visibility.visible_daily(vault_dir, metadata, state, Path(target_real), content)
+            except (ValueError, RuntimeError) as exc:
+                raise ReviewError("Cannot safely separate sources.", HTTPStatus.FORBIDDEN) from exc
+        elif not visibility.verified_document(metadata, normalized, data):
+            raise ReviewError("Unverified generated document.", HTTPStatus.FORBIDDEN)
 
     stat = os.stat(filesystem_path(target_real))
     return {
@@ -269,7 +305,7 @@ def read_workspace_markdown(vault_dir, rel_path):
         "path": normalized,
         "name": posixpath.basename(normalized),
         "directory": posixpath.dirname(normalized),
-        "size": stat.st_size,
+        "size": len(content.encode("utf-8")),
         "mtime": int(stat.st_mtime),
         "content": content,
     }
@@ -315,6 +351,10 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
 
     def send_workspace_asset(self, rel_path):
         target_real, normalized = resolve_safe_workspace_path(self.vault_dir, rel_path)
+        state = _access(self.vault_dir)
+        if (state.restricted or not normalized.startswith("attachments/")
+                or visibility.digest(normalized.casefold()) in state.restricted_assets):
+            raise ReviewError("Unavailable attachment.", HTTPStatus.FORBIDDEN)
         ext = os.path.splitext(normalized)[1].casefold()
         content_type = ALLOWED_ASSET_EXTENSIONS.get(ext) or mimetypes.guess_type(normalized)[0]
         if ext not in ALLOWED_ASSET_EXTENSIONS:
@@ -326,7 +366,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store")
         if ext == ".svg":
             self.send_header(
                 "Content-Security-Policy",
@@ -404,6 +444,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                                     "managed": bool(info["upgrade_commands"])})
                 else:
                     self.send_json({"latest": None})
+            elif path == "/api/visibility":
+                self.send_json({"visibility": visibility.revision(self.vault_dir)})
             elif path == "/api/file":
                 qs = urllib.parse.parse_qs(parsed.query)
                 raw_target = qs.get("path", [""])[0]

@@ -1506,9 +1506,9 @@ def build_subject_content(
 
 
 
-def write_reviews(vault_dir, review_dir_name, generated_records, dry_run=False):
+def write_reviews(vault_dir, review_dir_name, generated_records, dry_run=False, **options):
     from review_renderer import write_reviews as render_reviews
-    return render_reviews(vault_dir, review_dir_name, generated_records, dry_run=dry_run)
+    return render_reviews(vault_dir, review_dir_name, generated_records, dry_run=dry_run, **options)
 
 
 
@@ -1664,7 +1664,7 @@ def count_daily_markdown_files(daily_logs_dir):
 
 
 @contextmanager
-def _publication(vault_dir, suspended, entries):
+def _publication(vault_dir, suspended, entries, visibility):
     """Serialize publication with cancellation without locking during classification."""
     from collection_policy import suspended_sources
     from recording_queue import _database
@@ -1672,12 +1672,15 @@ def _publication(vault_dir, suspended, entries):
     with _database(vault_dir) as db:
         if db is not None:
             db.execute("BEGIN")
-        if (suspended_sources(db) - suspended).intersection(entries):
+        from visibility import snapshot
+        latest = snapshot(db, details=False)
+        if (latest.stamp != visibility.stamp or latest.deleting != visibility.deleting
+                or (suspended_sources(db) - suspended).intersection(entries)):
             raise RuntimeError("Recording policy changed during classification.")
         yield
 
 
-def _main_unlocked(argv=None):
+def _main_unlocked(argv=None, *, privacy_cleanup=False):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except AttributeError:
@@ -1718,7 +1721,7 @@ def _main_unlocked(argv=None):
         print(f"Error: {exc}")
         print("Existing Subject, Topic_Reviews, and metadata were left unchanged.")
         return 2
-    if source_file_count == 0:
+    if source_file_count == 0 and not privacy_cleanup:
         print(f"Error: No Markdown files were found under {daily_logs_dir}")
         print("Existing Subject, Topic_Reviews, and metadata were left unchanged.")
         return 2
@@ -1736,12 +1739,16 @@ def _main_unlocked(argv=None):
 
     try:
         with _database(vault_dir) as db:
+            from visibility import snapshot
+            visibility = snapshot(db, details=args.rebuild_source_ids)
+            if visibility.deleting and not privacy_cleanup:
+                raise RuntimeError("Privacy cleanup pending")
             suspended = suspended_sources(db)
     except (OSError, RuntimeError):
         print("Collection policy unavailable. Classification stopped.")
         return 2
-    if suspended and args.rebuild_source_ids:
-        print("Cannot replace source IDs while recordings are suspended.")
+    if (suspended or visibility.config or visibility.choices or visibility.retired) and args.rebuild_source_ids:
+        print("Cannot replace source IDs used by collection and privacy settings.")
         return 2
     new_indexes = build_id_indexes(previous_metadata)
     legacy_indexes = new_indexes if legacy_metadata is previous_metadata else build_id_indexes(legacy_metadata)
@@ -1832,6 +1839,7 @@ def _main_unlocked(argv=None):
     entries = {}
     generated_records = []
     desired_subjects = {}
+    retired = set(visibility.retired)
     issues = []
     stats = {
         "source_files": 0,
@@ -1890,6 +1898,12 @@ def _main_unlocked(argv=None):
                     else None
                 )
                 fingerprint = source_unit_fingerprint(unit)
+                if visibility.restricted:
+                    live = extract_entry_metadata(unit.content)
+                    if visibility.hidden(source_id, [unit.category_path, unit.heading_path], live.get("session")):
+                        if live.get("supersedes"):
+                            retired.add(live["supersedes"])
+                        continue
                 classification = None
                 if source_id in suspended:
                     # Preserve an unchanged, already indexed result. Never classify
@@ -1922,6 +1936,10 @@ def _main_unlocked(argv=None):
                 else:
                     entry_meta = previous_entry
                     reused += 1
+                if visibility.hidden(source_id, classification["paths"], entry_meta.get("session")):
+                    if entry_meta.get("supersedes"):
+                        retired.add(entry_meta["supersedes"])
+                    continue
                 stats["source_units"] += 1
                 if classification.get("legacy_level1_hint"):
                     stats["legacy_level1_hints"] += 1
@@ -2040,15 +2058,35 @@ def _main_unlocked(argv=None):
                     entry_record["manual_heading_path"] = manual_heading_path
                 entries[source_id] = entry_record
 
+    if visibility.restricted:
+        stats["source_files"] = len({entry["source_path"] for entry in entries.values()})
+    for sid in retired.intersection(entries):
+        entries[sid]["state"] = "superseded"
+    if retired:
+        generated_records = [r for r in generated_records if r["source_id"] not in retired]
+        for sid in retired.intersection(entries):
+            for name in entries[sid]["generated_paths"]:
+                desired_subjects[name] = desired_subjects[name].replace(
+                    AUTO_GENERATED_SUBJECT, AUTO_GENERATED_SUBJECT + "\n**State**: superseded", 1)
+    preserved = set()
+    if visibility.stamp or privacy_cleanup:
+        from privacy_cleanup import preserved_documents
+        preserved = preserved_documents(vault_dir, previous_metadata, args.output_dir, args.review_dir)
+        for name in preserved:
+            desired_subjects.pop(name, None)
+        for entry in entries.values():
+            entry["generated_paths"] = [p for p in entry["generated_paths"] if p not in preserved]
+    signatures = {name: hashlib.sha256(content.encode()).hexdigest() for name, content in desired_subjects.items()}
     try:
-        with (_publication(vault_dir, suspended, entries) if not args.dry_run else nullcontext()):
+        with (_publication(vault_dir, suspended, entries, visibility) if not args.dry_run else nullcontext()):
             stats["generated_files"] = len(desired_subjects)
             if not args.dry_run:
                 for rel_path, content in desired_subjects.items():
                     full_path = os.path.join(vault_dir, rel_path)
                     write_generated_text(full_path, content)
                 deleted = cleanup_generated_root(
-                    vault_dir, args.output_dir, set(desired_subjects), AUTO_GENERATED_SUBJECT
+                    vault_dir, args.output_dir, set(desired_subjects).union(preserved), AUTO_GENERATED_SUBJECT,
+                    strict=privacy_cleanup,
                 )
             else:
                 deleted = 0
@@ -2056,7 +2094,8 @@ def _main_unlocked(argv=None):
             review_paths = []
             if not args.no_reviews:
                 review_paths = write_reviews(
-                    vault_dir, args.review_dir, generated_records, dry_run=args.dry_run
+                    vault_dir, args.review_dir, generated_records, dry_run=args.dry_run,
+                    preserved=preserved, signatures=signatures, strict=privacy_cleanup,
                 )
 
             metadata_payload = {
@@ -2069,7 +2108,12 @@ def _main_unlocked(argv=None):
                 "review_paths": review_paths,
                 "stats": stats,
             }
+            if visibility.stamp:
+                metadata_payload["visibility"] = visibility.stamp
             if not args.dry_run:
+                metadata_payload["documents"] = signatures
+                if preserved:
+                    metadata_payload["preserved"] = sorted(preserved)
                 atomic_write_json(metadata_path, metadata_payload)
                 write_report(report_path, stats, issues, dry_run=False)
     except RuntimeError:

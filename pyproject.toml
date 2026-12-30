@@ -41,6 +41,9 @@ py-modules = [
     "review_renderer",
     "retrieval",
     "workspace_paths",
+    "visibility",
+    "topic_controls",
+    "privacy_cleanup",
     "workspace_viewer",
 ]
 

@@ -11,6 +11,8 @@ import sys
 
 import collection_policy as policy
 import recording_queue
+import visibility
+import topic_controls
 from atomic_io import StateFileError, atomic_write_text, filesystem_path
 from document_utils import (
     ENTRY_STATES, extract_entry_metadata, normalize_file_reference, normalize_rel_path, source_date_key,
@@ -575,14 +577,15 @@ def append_log_entry(
 
 
 def _find_review_path_for_category(vault_dir, category_tuple):
+    if any(part in ("", ".", "..") or os.path.basename(part) != part for part in category_tuple):
+        return None
     review_dir = os.path.join(vault_dir, "Topic_Reviews", *category_tuple)
     if os.path.isdir(filesystem_path(review_dir)):
         for fname in sorted(os.listdir(filesystem_path(review_dir))):
             if fname.casefold().endswith(".md"):
                 full_rev = os.path.realpath(os.path.join(review_dir, fname))
-                return normalize_rel_path(
-                    os.path.relpath(full_rev, os.path.realpath(vault_dir))
-                )
+                if os.path.dirname(full_rev) == os.path.abspath(review_dir):
+                    return normalize_rel_path(os.path.relpath(full_rev, os.path.realpath(vault_dir)))
     return None
 
 
@@ -601,6 +604,8 @@ def _get_entry_meta_and_text(vault_dir, tree, source_id, entry, need_full_conten
 
     if raw_content is not None:
         meta = extract_entry_metadata(raw_content, full_text=True)
+        if entry.get("state") == "superseded":
+            meta["state"] = "superseded"
         meta["source_heading"] = unit.title
         meta["source_line"] = unit.start_line
         marker = next(iter_active_source_id_matches(unit.content), None)
@@ -626,10 +631,17 @@ def _check_page(limit, offset, max_entry_chars=None):
         raise ValueError("Require positive --limit and non-negative offset and preview size.")
 
 
-def _indexed_entries(metadata_path):
+def _read_index(vault, metadata_path):
+    metadata = load_metadata(metadata_path)
+    visibility.current(vault, metadata)
+    return metadata
+
+
+def _indexed_entries(metadata_path, vault=None):
     if not os.path.isfile(filesystem_path(metadata_path)):
         raise ValueError("Missing metadata. Check --vault-dir and run update.")
-    return load_metadata(metadata_path).get("entries", {})
+    metadata = _read_index(vault, metadata_path) if vault else load_metadata(metadata_path)
+    return metadata.get("entries", {})
 
 
 def _replacements(entries):
@@ -708,9 +720,13 @@ def query_topic_context(
         sizes = {"index": 240, "entries": DEFAULT_ENTRIES_MODE_CHARS, "review": DEFAULT_REVIEW_ENTRY_CHARS}
         max_entry_chars = 64 if compact else sizes[mode]
 
-    candidates = sorted(_candidates(_indexed_entries(metadata_path), resolved), key=lambda r: r[0], reverse=True)
+    metadata = _read_index(vault_dir, metadata_path)
+    candidates = sorted(_candidates(metadata.get("entries", {}), resolved), key=lambda r: r[0], reverse=True)
     total = len(candidates)
     review_path = _find_review_path_for_category(vault_dir, resolved) if mode == "review" else None
+    if review_path and (not review_path.startswith("Topic_Reviews/") or (
+            "documents" in metadata and review_path not in metadata.get("review_paths", []))):
+        review_path = None
 
     def rows():
         cache = {}
@@ -730,9 +746,14 @@ def query_topic_context(
     pack_page(payload, "entries", rows(), total, offset, budget, compact)
     if review_path:
         path = os.path.join(vault_dir, *review_path.split("/"))
-        with open(filesystem_path(path), "r", encoding="utf-8") as file_obj:
-            text = file_obj.read(budget + 1 if budget else -1)
-        add_review(payload, text, budget, compact)
+        if metadata.get("visibility"):
+            with open(filesystem_path(path), "rb") as file_obj:
+                data = file_obj.read()
+            if visibility.verified_document(metadata, review_path, data):
+                add_review(payload, data.decode("utf-8"), budget, compact)
+        else:
+            with open(filesystem_path(path), "r", encoding="utf-8") as file_obj:
+                add_review(payload, file_obj.read(budget + 1 if budget else -1), budget, compact)
     return payload
 
 
@@ -741,7 +762,7 @@ def search_workspace_entries(
     commit_filter=None, agent_filter=None, session_filter=None, topic_filter=None,
     deep=False, limit=10, offset=0, max_chars=DEFAULT_CONTEXT_MAX_CHARS,
     max_entry_chars=None, compact=False, sort=None, aliases=(), flexible=False,
-    state=None, quantity=None,
+    state=None, quantity=None, for_recap=False,
 ):
     budget = _validate_max_chars(max_chars)
     _check_page(limit, offset, max_entry_chars)
@@ -781,7 +802,8 @@ def search_workspace_entries(
             bonus += 24
         return rank + bonus, field
 
-    entries = _indexed_entries(metadata_path)
+    entries = _indexed_entries(metadata_path, vault_dir)
+    selection = visibility.current(vault_dir, details=True) if for_recap else None
     if deep:
         # Read each indexed unit once before filtering, including changed topics and kinds.
         for sid, entry in entries.items():
@@ -789,6 +811,8 @@ def search_workspace_entries(
             entry.update(fresh)
     for key, entry, cats in _candidates(entries, topic):
         sid = key[-1]
+        if selection and not selection.recap(sid, entry):
+            continue
         if state and entry.get("state") != state:
             continue
         inactive = entry.get("state") not in (None, "active")
@@ -815,7 +839,7 @@ def search_workspace_entries(
             else:
                 priority = ()
             matches.append((priority, key, entry, cats, meta, field))
-            if not compact:
+            if not compact and not for_recap:
                 related.update(cats)
 
     matches.sort(key=lambda item: (item[0], item[1]), reverse=True)
@@ -942,6 +966,7 @@ def build_parser():
     p_rule_add.add_argument("--no-update", action="store_true", help="Do not run local classifier after updating rules.")
     p_rule_add.add_argument("--json", action="store_true")
 
+    topic_controls.parser(sub)
     p_policy = sub.add_parser("policy", help="Control local work recording for this vault.")
     p_policy.add_argument("action", choices=(
         "status", "check", "allow", "pause", "resume", "skip-turn", "block-session", "unblock-session",
@@ -1007,6 +1032,7 @@ def build_parser():
     p_search.add_argument("--session", default=None, help="Filter by Session identifier.")
     p_search.add_argument("--topic", "-t", default=None, help="Optional topic prefix filter.")
     p_search.add_argument("--deep", action="store_true", help="Force full-text scan of source Markdown files on disk.")
+    p_search.add_argument("--for-recap", action="store_true", help="Only eligible, current recap evidence.")
     p_search.add_argument("--limit", type=int, default=None, help="Max entries (10, compact 5).")
     p_search.add_argument("--offset", type=int, default=0, help="Result pagination offset (default: 0).")
     p_search.add_argument("--max-chars", type=int, default=None, help="Total JSON characters (12000, compact 1200).")
@@ -1064,7 +1090,7 @@ def _check_replacement(vault_dir, rules_path, metadata_path, request):
     previous = request["supersedes"]
     if previous is None:
         return
-    indexed = _indexed_entries(metadata_path)
+    indexed = _indexed_entries(metadata_path, vault_dir)
     old = indexed.get(previous)
     if not old or not re.fullmatch(r"[a-f0-9]{8,64}", previous):
         raise ValueError("Unknown --supersedes ID. Check the source and run update.")
@@ -1124,6 +1150,8 @@ def _stage(vault_dir, rules_path, task_id, request, origin):
 
 def _save(db, vault_dir, rules_path, metadata_path, task_id, request):
     """Re-evaluate the original scope, including changes in classification rules."""
+    if visibility.get(db, "job"):
+        raise policy.Denied()
     config = policy.read(db)
     result = source_id = stage = origin = None
     if task_id:
@@ -1170,6 +1198,8 @@ def _save(db, vault_dir, rules_path, metadata_path, task_id, request):
         if origin:
             db.execute("UPDATE collection_origins SET data=? WHERE source_id=?", (origin.encode(), source_id))
         recording_queue.mark_saved(vault_dir, task_id, result, db=db)
+    elif origin:
+        policy.remember(db, result["source_id"], origin)
     return result
 
 
@@ -1286,6 +1316,11 @@ def main(argv=None):
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
 
+        if args.subcommand == "privacy":
+            result = topic_controls.execute(vault_dir, args)
+            _emit(result, args.json, [json.dumps(result, ensure_ascii=False, indent=2)])
+            return 0
+
         if args.subcommand == "init":
             info = ensure_workspace_initialized(vault_dir)
             payload = {"status": "ok", **info}
@@ -1300,6 +1335,7 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "update":
+            visibility.current(vault_dir)
             extra = []
             if args.dry_run:
                 if args.rebuild_ids:
@@ -1321,7 +1357,7 @@ def main(argv=None):
                     stats = json.loads(summary)
                     res["output"] = output
             else:
-                stats = load_metadata(metadata_path).get("stats", {})
+                stats = _read_index(vault_dir, metadata_path).get("stats", {}) if res["ok"] else {}
             payload = {
                 "status": "ok" if res["ok"] else "error",
                 "returncode": res["returncode"],
@@ -1335,6 +1371,7 @@ def main(argv=None):
 
         if args.subcommand == "rules":
             tree = parse_rules_from_markdown(rules_path)
+            access = visibility.current(vault_dir)
             categories = [
                 {
                     "path": list(path),
@@ -1346,6 +1383,7 @@ def main(argv=None):
                     tree.nodes.items(),
                     key=lambda item: tuple(p.casefold() for p in item[0]),
                 )
+                if not access.hidden(None, [path], None)
             ]
             if args.compact:
                 if tree.errors:
@@ -1429,6 +1467,7 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "recover":
+            visibility.current(vault_dir)
             payload = _recover(vault_dir, rules_path, metadata_path, args.task_id, args.limit, args.dry_run)
             lines = [f"Pending recordings: {payload['pending']}"]
             lines.extend(f"{job['task_id']} {job['source_id']} {job.get('status', job['stage'])} "
@@ -1553,6 +1592,7 @@ def main(argv=None):
                 flexible=args.flex_space,
                 state=args.state,
                 quantity=args.quantity,
+                for_recap=args.for_recap,
                 limit=args.limit,
                 offset=args.offset,
                 max_chars=args.max_chars,
@@ -1580,7 +1620,8 @@ def main(argv=None):
 
         if args.subcommand == "status":
             pending_count, _ = recording_queue.pending(vault_dir)
-            metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
+            metadata = _read_index(vault_dir, metadata_path) if os.path.isfile(metadata_path) else {}
+            visibility.current(vault_dir, metadata)
             if args.compact:
                 stats = metadata.get("stats", {})
                 counts = {k: stats.get(k, 0) for k in ("source_files", "source_units", "generated_files")}
@@ -1624,7 +1665,7 @@ def main(argv=None):
                 if origin and origin.session:
                     raise policy.Denied()
             with VaultProcessLock(vault_dir, "agent-classify", command="a2t classify"):
-                metadata = load_metadata(metadata_path)
+                metadata = _read_index(vault_dir, metadata_path)
                 entry = metadata.get("entries", {}).get(args.source_id)
                 if not isinstance(entry, dict):
                     raise ValueError(f"Source ID not found in metadata: {args.source_id}")
@@ -1661,7 +1702,7 @@ def main(argv=None):
 
         if args.subcommand == "source":
             budget = _validate_max_chars(args.max_chars)
-            metadata = load_metadata(metadata_path)
+            metadata = _read_index(vault_dir, metadata_path)
             entry = metadata.get("entries", {}).get(args.id)
             if not isinstance(entry, dict):
                 raise ValueError(f"Source ID not found: {args.id}")
@@ -1671,6 +1712,8 @@ def main(argv=None):
             )
             entry = dict(entry, source_heading=unit.title, source_line=unit.start_line)
             entry.update(extract_entry_metadata(unit.content))
+            if metadata["entries"][args.id].get("state") == "superseded":
+                entry["state"] = "superseded"
             replacement = _replacements(metadata["entries"]).get(args.id)
             if replacement:
                 entry.update(state="superseded", superseded_by=replacement)

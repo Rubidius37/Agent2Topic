@@ -252,7 +252,7 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
   - 전체 정지는 `policy pause`를 사용함.
   - `unblock-*`과 `policy resume`으로 이후 요청의 차단을 해제함.
   - 차단은 허용보다 우선하며 해당 대기 본문을 폐기하고 재시도를 중지함.
-  - 기존 일지와 이전에 색인된 기록은 유지함.
+  - 기존 일지는 보존하고 차단 대상은 A2T 색인에서 숨김.
 - 이전 버전의 대기 작업은 보호 기능을 켜기 전에 `recover`로 먼저 처리함.
   - 출처를 확인할 수 없는 미저장 요청은 활성화 시 보류하고 `policy status`의 `held`에 건수를 표시함.
   - 일시 정지 또는 차단을 적용하면 출처 미확인 대기 본문도 폐기함.
@@ -295,6 +295,48 @@ a2t view
 
 <a id="commands"></a>
 
+## 세션과 주제 관리
+
+- 터미널에서 `a2t privacy`를 실행한 뒤 대상과 작업을 선택함.
+  - 웹 뷰어는 읽기 전용임.
+  - `a2t privacy list --json`으로 직접 설정과 상위 주제에서 상속한 설정, 열람 가능 건수, 결산 후보 수와 세션 참조를 확인함.
+  - `a2t privacy inspect --topic "Projects/Alpha" --json`으로 하위 주제를 포함한 원문 ID와 적용 상태를 확인함.
+  - 세션은 `--current-session` 또는 `--session-ref REF`로 선택함.
+  - 세션을 확인할 수 없는 원문은 날짜나 제목으로 소속을 추정하지 않음.
+
+| 작업 | 적용 결과 |
+|---|---|
+| `exclude` / `include` | 기록과 일반 검색을 유지하고 `a2t search --for-recap`의 결산 후보 포함 여부를 설정함 |
+| `block` / `unblock` | 원문을 보존하면서 검색·뷰어·재처리에서 숨기고 새 기록을 거부하거나 차단을 해제함 |
+| `delete` | 확인한 원문 전체와 관리 사본을 정리하고 이후 수집 정책은 유지함 |
+| `delete-block` | 차단을 먼저 적용한 뒤 확인한 원문과 관리 사본을 정리함 |
+| `detach` | 다른 분류가 남는 공유 기록에서 선택한 분류 연결만 해제하고 원문과 헤딩 및 ID는 유지함 |
+
+```sh
+a2t privacy exclude --topic "Projects/Alpha/Planning"
+a2t privacy delete --topic "Projects/Alpha/Testing" --json
+a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
+```
+
+- 결산에서는 제외 설정이 우선함.
+  - 수집 허용 여부가 불명확한 과거 기록은 명시적으로 포함한 범위에서만 결산 후보가 됨.
+  - 결산 후보 조회는 자동 결산이나 보고서 작성까지 실행하지 않음.
+- 첫 차단은 보호 모드를 활성화하고 출처를 검증할 수 없는 대기 요청도 폐기함.
+  - 자동 기록에 사용할 프로젝트와 주제의 허용 설정을 확인함.
+  - 차단 해제 시 보존한 원문을 다시 표시하며 누락된 대화나 삭제한 원문을 소급 수집하지 않음.
+  - 차단 중에는 혼합 일지에서 확인된 항목만 표시하고 첨부 직접 조회를 중단함.
+  - 색인 갱신이 중단되면 `a2t update`로 갱신할 때까지 이전 색인을 읽지 않음.
+- 삭제 전 미리보기에서 원문 ID와 관련 주제, 대기 요청, 첨부, 백업 및 비공개 문서의 영향을 확인함.
+  - 확인한 경우에만 `TOKEN`을 미리보기의 `confirm` 값으로 바꿔 실행함.
+  - `delete-block`과 `detach`도 같은 절차를 따름.
+  - `--id ID`로 개별 기록 조회, 결산 포함·제외 및 삭제가 가능함.
+  - 원문이나 정책이 바뀌면 미리보기를 다시 실행함.
+  - 정리 중에는 접근을 중단하고 작업이 중단되면 `a2t privacy resume`으로 재개함.
+- 삭제할 원문의 백업을 새로 만들지 않음.
+  - 첨부와 불확실한 백업 및 사용자 편집본은 보존하고 `partial` 결과에 점검할 범주를 표시함.
+  - 파일 탐색기에서 원문을 여는 동작, 외부 사본, Git 이력 및 원래 대화 기록은 통제 범위 밖임.
+  - 규칙과 세션 참조 및 복구 상태가 저장되는 `scripts/.runtime/recordings/` 폴더를 작업 공간과 함께 보존함.
+
 ## CLI 명령어 요약 (`a2t` / `agent2topic`)
 
 | 명령어 | 설명 |
@@ -310,6 +352,7 @@ a2t view
 | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | 미완료 기록 조회와 복구 |
 | `a2t codex-hook` | 표준 입력에서 Codex 이벤트를 읽어 JSON 응답을 반환함 |
 | `a2t policy check --path "Projects/Alpha" --json` | 업무 요약 작성 전 현재 턴의 자동 기록 허용 여부를 확인함 |
+| `a2t privacy list --json` | 세션·주제별 차단 및 결산 포함 상태와 적용 범위 확인 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |

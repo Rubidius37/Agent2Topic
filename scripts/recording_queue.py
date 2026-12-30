@@ -22,9 +22,12 @@ def validate_task_id(task_id):
 
 @contextmanager
 def _database(vault_dir, *, write=False):
-    path = Path(vault_dir).absolute() / "scripts" / ".runtime" / "recordings" / "queue.sqlite3"
+    path = Path(vault_dir).resolve() / "scripts" / ".runtime" / "recordings" / "queue.sqlite3"
+    if path.resolve() != path:
+        raise RuntimeError("Recording store must be local to the vault.")
     marker = path.with_name(".protected")
-    if marker.exists() and (not path.is_file() or not path.stat().st_size):
+    privacy = path.with_name(".privacy")
+    if (marker.exists() or privacy.exists()) and (not path.is_file() or not path.stat().st_size):
         raise RuntimeError("Protected recording store unavailable.")
     if not write and not path.is_file():
         yield None
@@ -41,6 +44,10 @@ def _database(vault_dir, *, write=False):
         uri = path.as_uri() + ("?mode=rwc" if write else "?mode=ro")
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db, db:
             db.row_factory = sqlite3.Row
+            if privacy.exists() and db.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('privacy_state','privacy_rules')"
+            ).fetchone()[0] != 2:
+                raise RuntimeError("Privacy store unavailable.")
             if marker.exists() and not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_policy'"
             ).fetchone():
@@ -56,6 +63,10 @@ def _database(vault_dir, *, write=False):
                 """)
                 db.execute("CREATE INDEX IF NOT EXISTS unfinished ON recordings(touched) WHERE stage != 'done'")
             yield db
+            if write and not privacy.exists() and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='privacy_state'"
+            ).fetchone():
+                privacy.touch(mode=0o600)
             if write and not marker.exists() and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='collection_policy'"
             ).fetchone():
@@ -99,6 +110,10 @@ def reserve(vault_dir, task_id, request, today, *, db=None, origin=None):
     frozen = dict(request, date_str=request.get("date_str") or today)
     with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
         from collection_policy import Denied, current, read, remember
+        from visibility import get
+
+        if get(db, "job") or get(db, "revoked:" + sha256(task_id.encode()).hexdigest()):
+            raise Denied()
 
         config = read(db)
         if config:

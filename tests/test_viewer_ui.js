@@ -24,24 +24,39 @@ class Element {
 
 const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 
-async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md", release = {}) {
+async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md", release = {}, privacy = {}) {
   const elements = {};
   const document = {
+    body: { replaceChildren() { privacy.cleared = true; } },
     documentElement: {},
     createElement: tag => new Element(tag),
     getElementById: id => (elements[id] = new Element(id)),
   };
   const fetch = async url => ({
     ok: true,
-    json: async () => url === "/api/version" ? release : url === "/api/tree"
-      ? { status: "ok", language: "en", review_entries: entries, default_file: file }
+    json: async () => url === "/api/version" ? release : url === "/api/visibility"
+      ? { visibility: privacy.revision } : url === "/api/tree"
+      ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0 }
       : { status: "ok", path: file, content },
   });
   const js = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/viewer.js"), "utf8");
-  vm.runInNewContext(js, { document, fetch, window: new Element("window") });
+  const window = new Element("window");
+  window.location = { reload() { privacy.reloaded = true; } };
+  window.setInterval = (check) => { privacy.check = check; };
+  vm.runInNewContext(js, { document, fetch, window });
   await nextFrame();
   return elements;
 }
+
+test("a privacy change clears an already open document before reloading", async () => {
+  const privacy = { revision: 0 };
+  await viewer("Private page", [], undefined, {}, privacy);
+  await privacy.check();
+  assert.ok(!privacy.cleared);
+  privacy.revision++;
+  await privacy.check();
+  assert.ok(privacy.cleared && privacy.reloaded);
+});
 
 test("update notice uses text only and never runs an installer", async () => {
   const ui = await viewer("Example", [], undefined, { latest: "2.0.1", managed: true });

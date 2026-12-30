@@ -92,6 +92,9 @@ def handle_event(vault_dir, event, recover=None):
     plan = event.get("permission_mode") == "plan"
     # Serialize the match and transition so duplicate Stops cannot both continue.
     with transaction(vault_dir) as db:
+        from visibility import get
+        if get(db, "job"):
+            return {}
         config = policy.read(db)
         if config is None:
             if name != "UserPromptSubmit":

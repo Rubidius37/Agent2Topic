@@ -722,10 +722,41 @@
     els.versionNotice.hidden = false;
   }
 
+  let visibilityRevision;
+  let disconnected = false;
+
+  function discardPrivateView() {
+    document.body.replaceChildren();
+    window.location.reload();
+  }
+
+  async function checkVisibility() {
+    if (visibilityRevision === undefined) return;
+    try {
+      const res = await fetch("/api/visibility", { cache: "no-store" });
+      if (!res.ok) throw new Error("Viewer unavailable");
+      if (disconnected || (await res.json()).visibility !== visibilityRevision) discardPrivateView();
+    } catch {
+      disconnected = true;
+      document.body.replaceChildren();
+    }
+  }
+
   async function loadTree(selectDefault) {
     const res = await fetch("/api/tree");
     const data = await res.json();
+    if (!res.ok) {
+      visibilityRevision = null;
+      disconnected = true;
+      document.body.replaceChildren();
+      return;
+    }
     if (res.ok && data.status === "ok") {
+      if (visibilityRevision !== undefined && visibilityRevision !== data.visibility) {
+        discardPrivateView();
+        return;
+      }
+      visibilityRevision = data.visibility;
       if (selectDefault && data.language) {
         state.lang = data.language === "en" ? "en" : "ko";
       }
@@ -826,6 +857,8 @@
 
   setupSessionLifecycle();
   loadTree(true);
+  window.setInterval?.(checkVisibility, 2000);
+  window.addEventListener("focus", checkVisibility);
   fetch("/api/version").then(res => res.ok ? res.json() : null).then(data => {
     state.release = data;
     renderVersionNotice();

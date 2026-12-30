@@ -392,17 +392,24 @@ def _render_category(vault_dir, category, model):
     return budget.render(actual_footer)
 
 
-def _save_reviews(vault_dir, review_dir_name, desired):
+def _save_reviews(vault_dir, review_dir_name, desired, preserved=(), strict=False):
     for relative, content in desired.items():
         destination = os.path.join(vault_dir, relative)
         write_generated_text(destination, content)
-    cleanup_generated_root(vault_dir, review_dir_name, set(desired), AUTO_GENERATED_REVIEW)
+    cleanup_generated_root(vault_dir, review_dir_name, set(desired).union(preserved),
+                           AUTO_GENERATED_REVIEW, strict=strict)
 
 
-def write_reviews(vault_dir, review_dir_name, generated_records, dry_run=False):
+def write_reviews(vault_dir, review_dir_name, generated_records, dry_run=False, *,
+                  preserved=(), signatures=None, strict=False):
     model = build_review_model(generated_records, review_dir_name)
     desired = {model.review_paths[category]: _render_category(vault_dir, category, model)
                for category in sorted(model.groups)}
+    for name in preserved:
+        desired.pop(name, None)
+    if signatures is not None:
+        from hashlib import sha256
+        signatures.update({name: sha256(content.encode()).hexdigest() for name, content in desired.items()})
     if not dry_run:
-        _save_reviews(vault_dir, review_dir_name, desired)
+        _save_reviews(vault_dir, review_dir_name, desired, preserved, strict)
     return sorted(desired)

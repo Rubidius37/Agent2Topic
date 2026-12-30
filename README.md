@@ -205,7 +205,7 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
 
 - Standalone workspaces keep the original manual CLI until a policy is set or the first prompt hook runs. The hook starts with an empty allow list. In protected mode, automatic recording requires an allowed project and topic, a matching live Codex turn and the same resolved working directory as the hook. Other agents without a trusted binding are skipped. Human entries respect pauses and blocks.
 - Check for `"allowed": true` before drafting. Send only a short work result through UTF-8 `--stdin` with relative file names. Protected entries use existing topics and dated Markdown logs. Session overrides, embedded classification directives and `--create-rule` are refused. Use the manual CLI to manage rules. A skipped write returns `status=skipped` with exit code zero. Do not retry it.
-- Use `policy skip-turn`, `policy block-session`, `policy block-project --project .`, `policy block-topic --path PATH` or `policy pause`. Project and topic blocks cover descendants. Use the matching `unblock-*` action or `policy resume` for future turns. Blocks override allows, discard matching queued bodies and stop retries. Existing Markdown and previously indexed history are retained.
+- Use `policy skip-turn`, `policy block-session`, `policy block-project --project .`, `policy block-topic --path PATH` or `policy pause`. Project and topic blocks cover descendants. Use the matching `unblock-*` action or `policy resume` for future turns. Blocks override allows, discard matching queued bodies and stop retries. A block preserves Markdown and hides matching history in A2T.
 - Before upgrading, finish old jobs with `recover`. Unknown pending jobs from older releases are held on activation (`policy status` shows `held`). A pause or block discards those unverified bodies. Protect the entire local `scripts/.runtime/recordings/` directory. It holds the policy and opaque source associations. Removing it loses the policy.
 - The local filters can miss sensitive data or skip genuine work. Never submit personal information, secrets or transcripts. The policy only governs A2T. It cannot control the host agent's transcript, shell history or direct file access.
 
@@ -229,6 +229,29 @@ Daily logs open **By topic**. The article and outline group repeated H1–H5 pat
 
 <a id="commands"></a>
 
+## Manage sessions and topics
+
+Run `a2t privacy` in a terminal to choose a scope and action. The web viewer stays read-only. For scripts, use `a2t privacy list --json` and `a2t privacy inspect --topic "Projects/Alpha" --json`. The list shows direct and inherited settings, visible counts, recap counts and opaque session references. A topic always includes its descendants. Use `--current-session` or `--session-ref REF` for one session. A2T never guesses a session from the date or title.
+
+| Action | What happens |
+|---|---|
+| `exclude` / `include` | Change eligibility for `a2t search --for-recap`. Recording and normal search continue. Exclusions win across scopes. Entries without verified collection history need explicit inclusion. |
+| `block` / `unblock` | Hide matching records from A2T, invalidate generated views and refuse new records in scope. Unblocking exposes retained originals again. It never imports missed conversations. |
+| `delete` | Remove the confirmed originals across all classifications and clean managed copies. Keep the existing collection policy. |
+| `delete-block` | Apply the block first, then perform the confirmed deletion. |
+| `detach` | Remove the selected topic classification only from entries with at least one remaining topic. Keep the original, heading and ID. |
+
+```sh
+a2t privacy exclude --topic "Projects/Alpha/Planning"
+a2t privacy delete --topic "Projects/Alpha/Testing" --json
+a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
+```
+
+- Replace `TOKEN` with the preview's `confirm` value only after checking IDs, related topics, queued work, attachments, backups and private files. `delete-block` and `detach` also require a preview. Use `--id ID` to inspect, include, exclude or delete one entry. A changed scope, policy or source requires another preview.
+- A first block enables protected recording. Check allowed projects and topics before relying on automatic capture. Blocking also retires unverified legacy requests. A stale index refuses reads until `a2t update` succeeds. Run `a2t privacy resume` after an interrupted cleanup. A2T pauses access while cleanup is pending.
+- During a block, the viewer reconstructs mixed daily logs from verified entries and disables direct attachment access. File-system access remains possible. A2T preserves attachments, uncertain backups and user-edited copies. A `partial` result lists the remaining categories to check. Direct deletion does not create an original backup. External copies, Git history and host conversations remain outside this operation.
+- Protect the entire `scripts/.runtime/recordings/` folder with the vault. Its database holds rules, opaque references and the recovery journal. The recap filter selects eligible evidence only. It does not schedule or write reports.
+
 ## CLI Reference (`a2t` / `agent2topic`)
 
 | Subcommand | Example | Description |
@@ -244,6 +267,7 @@ Daily logs open **By topic**. The article and outline group repeated H1–H5 pat
 | `recover` | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | Inspect or retry incomplete keyed recordings. |
 | `codex-hook` | `a2t codex-hook` | Read a Codex event on stdin and return JSON. |
 | `policy` | `a2t policy check --path "Projects/Alpha" --json` | Check automatic recording eligibility before drafting a summary. |
+| `privacy` | `a2t privacy list --json` | Inspect and manage sessions, topics and recap eligibility locally. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |

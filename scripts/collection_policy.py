@@ -224,6 +224,9 @@ def bound_turn(db, config, projects):
 
 def current(db, path, *, automatic=False):
     """Only an unconfigured standalone CLI retains the legacy append contract."""
+    from visibility import get
+    if get(db, "job"):
+        raise Denied()
     config = read(db)
     if config is None:
         if automatic:
@@ -348,8 +351,13 @@ def status(vault_dir):
                     **{k: len(v) for k, v in config.items() if isinstance(v, list)})
 
 
-def configure(vault_dir, action, project=None, path=None):
-    sessions = _sessions()
+def configure(vault_dir, action, project=None, path=None, *, session_ref=None, db=None):
+    from contextlib import nullcontext
+    from visibility import advance, get, put
+    standalone = db is None
+    sessions = [session_ref] if session_ref else _sessions()
+    if not _ids(sessions):
+        raise ValueError("Invalid session reference.")
     if action.endswith("-session") and not sessions:
         raise ValueError("A current Codex session is required.")
     if action == "allow" or action.endswith("-project"):
@@ -358,7 +366,9 @@ def configure(vault_dir, action, project=None, path=None):
             raise ValueError("Use --project with an existing project directory.")
     if action == "allow" or action.endswith("-topic"):
         labels = topic(path)
-    with transaction(vault_dir) as db:
+    with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
+        if get(db, "job"):
+            raise Denied()
         config = enable(db)
         turn = None
         if action == "skip-turn":
@@ -387,6 +397,9 @@ def configure(vault_dir, action, project=None, path=None):
                 elif value not in target:
                     target.append(value)
         db.execute("UPDATE collection_policy SET data=? WHERE id=1", (json.dumps(config),))
+        put(db, "policy_version", get(db, "policy_version", 0) + 1)
+        if action.startswith(("block-", "unblock-")):
+            advance(db)
         if _table(db, "codex_turns"):
             if action == "block-session":
                 db.executemany("DELETE FROM codex_turns WHERE session=?", [(s,) for s in sessions])
@@ -402,3 +415,6 @@ def configure(vault_dir, action, project=None, path=None):
                           SELECT source_id FROM recordings WHERE stage='held'""")
             db.execute("DELETE FROM recordings WHERE stage='held'")
         _revoke(db, config, turn)
+    if standalone and action.startswith(("block-", "unblock-")):
+        from topic_controls import refresh_if_idle
+        refresh_if_idle(vault_dir)

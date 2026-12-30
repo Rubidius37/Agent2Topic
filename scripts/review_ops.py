@@ -151,6 +151,8 @@ def load_json(path):
 
 def load_review_context(vault_dir=VAULT_DIR, metadata_path=METADATA_PATH, rules_path=RULES_PATH):
     metadata = load_json(metadata_path)
+    import visibility
+    visibility.current(vault_dir, metadata)
     schema_version = metadata.get("schema_version", 0)
     if schema_version < METADATA_SCHEMA_VERSION:
         raise ReviewError(
@@ -185,6 +187,18 @@ def resolve_source_path(vault_dir, source_rel_path):
 
 
 def locate_source_unit(vault_dir, tree, source_id, entry, *, parse_cache=None):
+    def checked(unit):
+        if "source_fingerprint" in entry:
+            import visibility
+            if parse_cache is not None and "visibility" in parse_cache:
+                access = parse_cache["visibility"]
+            else:
+                access = visibility.current(vault_dir)
+                if parse_cache is not None:
+                    parse_cache["visibility"] = access
+            visibility.verify_unit(access, source_id, entry, unit)
+        return filepath, source_rel_path, units, index, unit
+
     filepath, source_rel_path = resolve_source_path(vault_dir, entry.get("source_path"))
     # Read-only requests may reuse a parse within a single query. Edits never share it.
     if parse_cache is not None and filepath in parse_cache:
@@ -203,7 +217,7 @@ def locate_source_unit(vault_dir, tree, source_id, entry, *, parse_cache=None):
         index = matches[0]
         unit = units[index]
         if len(list(iter_active_source_id_matches(unit.content))) == 1:
-            return filepath, source_rel_path, units, index, unit
+            return checked(unit)
     elif not matches and entry.get("source_fingerprint"):
         # Legacy markerless and --no-persist-source-ids entries are safe to
         # resolve only while the original content AND position still agree.
@@ -211,7 +225,7 @@ def locate_source_unit(vault_dir, tree, source_id, entry, *, parse_cache=None):
             if (make_source_anchor(source_rel_path, unit) == entry.get("source_anchor")
                     and source_unit_fingerprint(unit) == entry["source_fingerprint"]
                     and not any(iter_active_source_id_matches(unit.content))):
-                return filepath, source_rel_path, units, index, unit
+                return checked(unit)
 
     raise ReviewError(
         "Source ID에 해당하는 원본 구간을 하나로 확정할 수 없습니다. 분류를 다시 실행하세요.",

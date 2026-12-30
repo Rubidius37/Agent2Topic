@@ -208,7 +208,7 @@ def source_date_key(value):
     return iso_date or "0000-00-00"
 
 
-def cleanup_generated_root(vault_dir, root_name, desired_paths, marker):
+def cleanup_generated_root(vault_dir, root_name, desired_paths, marker, *, strict=False):
     root_path = os.path.join(vault_dir, root_name)
     fs_root_path = filesystem_path(root_path)
     if not os.path.isdir(fs_root_path):
@@ -240,6 +240,8 @@ def cleanup_generated_root(vault_dir, root_name, desired_paths, marker):
                     os.remove(fs_full_path)
                     deleted += 1
             except OSError:
+                if strict:
+                    raise
                 pass
     for dirpath, _dirnames, _filenames in os.walk(root_path, topdown=False):
         if dirpath == root_path:
