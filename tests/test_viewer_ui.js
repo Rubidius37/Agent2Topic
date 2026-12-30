@@ -82,7 +82,9 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
 }
 
 function boardData(period = "2024-02") {
-  const months = period.includes("-Q")
+  const months = period.length === 4
+    ? Array.from({length: 12}, (_, i) => period + "-" + String(i + 1).padStart(2, "0"))
+    : period.includes("-Q")
     ? [2, 1, 0].map(n => period.slice(0, 5) + String(3 * Number(period.at(-1)) - n).padStart(2, "0"))
     : [period];
   const entries = Array.from({ length: 23 }, (_, i) => ({
@@ -183,6 +185,47 @@ test("all three views switch locally and period changes restore the appropriate 
   await ui.next.onclick();
   assert.equal(privacy.url, "/recap?period=2025-01");
   assert.deepEqual(requests, ["2024-02", "2024-Q4", "2025-Q1", "2024-Q4", "2024-12", "2025-01"]);
+});
+
+test("annual review has twelve monthly shortcuts, evidence, statements and separate totals", async () => {
+  const ui = await recapPage({ search: "?period=2024", recap: url => {
+    const data = boardData(url.split("=")[1]);
+    if (data.period.length !== 4) return data;
+    data.portfolio = { case_count: 1, credited_count: 1, changes: {}, cases: [
+      { case_id: "id", topic: "Projects/A", title: "Sample", revision: 1, change: "new",
+        review_state: "confirmed", credited_here: true, credit_period: "2024-12",
+        origin_period: "2024-Q4", sources: ["ref"], source_dates: {ref: "2024-12-01"},
+        added_sources: [], changed_sources: [], document: [] }
+    ] };
+    data.annual = { year: data.period, credited_count: 1, recorded_months: 1, evidence_count: 2,
+      unknown_months: [], representative_ids: ["id"], top_projects: [{ topic: "Projects/A", candidates: 22 }],
+      months: Object.entries(data.month_counts).map(([month, records]) =>
+        ({ month, records, credited: records ? 1 : 0, status: records ? "credited" : "unknown" })),
+      statements: [{ topic: "Projects/A", case_id: "id", sources: ["ref"], career_statement: "<i>Done</i>" }],
+      metrics: [{metric: "Time", before: "3", after: "2", unit: "min", case_ids: ["id"]}],
+      corrections: [], manual_sources: [{source: "Report", topic: "Projects/A", date: "2024-12-01"}] };
+    return data;
+  } });
+  assert.equal(ui.headline.textContent, "2024 in review");
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
+  assert.equal(ui.activity.hidden, true);
+  assert.equal(ui["year-flow"].querySelector(".months").children.length, 12);
+  assert.deepEqual(ui.metrics.children.map(m => m.children[0].textContent), ["1","2","23","2"]);
+  ui.portfolio.onclick();
+  const text = node => [node.textContent, ...node.children.flatMap(text)];
+  assert.ok(text(ui.entries).includes("A · Sample"));
+  assert.ok(text(ui.entries).includes("<i>Done</i>"));
+  assert.ok(text(ui.entries).includes("3 → 2 min"));
+  assert.ok(text(ui.entries).includes("2024-12-01 · Projects/A · Report"));
+  ui.close.onclick();
+  await ui.prev.onclick();
+  assert.equal(ui.period.value, "2023");
+  await ui.next.onclick();
+  await ui["year-flow"].querySelector(".months").children[11].onclick();
+  assert.equal(ui.period.value, "2024-12");
+  assert.equal(ui["year-flow"].hidden, true);
+  assert.equal(ui.activity.hidden, false);
+  assert.equal(ui.grid["aria-pressed"], "true");
 });
 
 test("quarterly portfolio drawer separates credited cases and changed evidence", async () => {

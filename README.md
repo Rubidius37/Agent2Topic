@@ -268,7 +268,7 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
 - The command reads the current index, local policies and queue routing fields. It never opens journal bodies or generated documents, updates the index, retries work, writes a draft or schedules a run. Manual edits since the last index build are invisible until you run `a2t update` separately.
 - `--compact` defaults to five candidates and 1,200 JSON characters including metadata. `--json` defaults to ten and 12,000 characters. Pass `next_offset` to `--offset` on the same query and unchanged index. Increase `--max-chars` if the summary and one candidate cannot fit.
 
-## Private monthly and quarterly recaps
+## Private monthly, quarterly and annual recaps
 
 Use the same workspace throughout. Put `--vault-dir PATH` before `recap` for an external vault. Start with the read-only view, then save a draft when ready.
 
@@ -279,7 +279,7 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-Open **My recaps** and select a month or quarter. Months open in **Cards**. Quarters open in **Heatmap** with a **Quarterly portfolio** button. Switch between **Cards**, **Kanban** and **Heatmap** in either period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
+Open **My recaps** and select a month, quarter or year. Months open in **Cards**. Quarters and years open in **Heatmap**. Switch between **Cards**, **Kanban** and **Heatmap** for any period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
 
 Size heatmap tiles by candidate count or by active days per project. A day with work on two projects counts once for each. The project list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
 
@@ -287,7 +287,7 @@ Each project gets up to three highlights per month. Selection favors cases you c
 
 The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across projects. Use `--all` for the full list.
 
-Refresh saves the selected month or quarter and updates changed drafts of the same cycle, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
+Refresh saves the selected period and updates changed drafts of the same cycle, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
 
 ### Review one case
 
@@ -320,14 +320,40 @@ a2t recap show --period 2026-Q2 --id ID --focus validation
 a2t recap refresh --period 2026-Q2
 ```
 
+### Year in review
+
+Select a year to see the twelve months and open a month directly. **Annual review** shows the review scope, leading projects, confirmed statements, comparable totals and evidence. You can start with the existing index even if you never saved a monthly or quarterly draft.
+
+```sh
+a2t recap show --period 2025
+a2t recap show --period 2025 --project Projects/Alpha --all
+a2t recap refresh --period 2025
+```
+
+- The activity summary compares monthly record counts. Credit requires a confirmed case with a `credit_period` in the year. Evidence counts distinct source IDs across cases and highlights plus manual references. Additional evidence in another year earns no extra credit.
+- Review the same cases with `recap review --period 2025`. Include a `turning_point` and `career_statement` when supported. Only credited statements appear in the summary. The default preview limits statements, corrections and manual references to three each. Use `--all` for the full lists. Project and ID filters narrow case details while totals still describe the year.
+- Mark additive measurements with `"aggregation":"sum"` only when summing is meaningful. Totals require two or more credited cases with numeric `before` and `after` values and matching `metric`, `unit`, `baseline`, `conditions`, sample size and exclusions. Percentages and logarithmic units such as dB are skipped.
+- Unknown months have insufficient evidence. Only mark a reviewed month as having no results by explicit choice. Changes to its inputs require another review. Pending records, unreviewed activity, credited outcomes and future months have distinct labels.
+
+To add a dated work reference, choose a topic explicitly included in recaps. Provide a short label without a path or URL. A2T does not read external files. Use the current `annual.annotations_revision` from `show` (initially 0). Each supplied list replaces that field. An empty list clears it.
+
+```sh
+printf '%s' '{"sources":[{"date":"2025-04-10","source":"Test report","topic":"Projects/Alpha/Testing"}],"no_results":["2025-05"]}' | a2t recap annotate --period 2025 --revision 0 --stdin
+a2t recap refresh --period 2025
+```
+
+Generated drafts live under `Career/private/annual/`. User annotations stay separately under `Career/private/annotations/` when drafts are invalidated. Excluded references are hidden when rereading the year.
+
 ### Optional Windows scheduling
 
-Choose either or both cycles. Monthly is the default. Add `--cycle quarterly` to enable, pause, resume, disable or inspect the quarter-end schedule independently. Quarters close on the last day of March, June, September and December. One Windows trigger per workspace runs the earliest deadline. A shared `run` checks both cycles and sends at most one optional notice.
+Choose any combination of cycles. Monthly is the default. Use `--cycle quarterly` or `--cycle annual` to enable, pause, resume, disable or inspect each schedule independently. Quarters close on the last day of March, June, September and December. Annual drafts run on December 31 at the configured local time. One Windows trigger per workspace runs the earliest deadline. A shared `run` checks all enabled cycles and sends at most one optional notice.
 
 ```sh
 a2t recap schedule enable --at 18:00 --timezone local
 a2t recap schedule enable --cycle quarterly --at 18:00 --timezone local
 a2t recap schedule status --cycle quarterly
+a2t recap schedule enable --cycle annual --at 18:00 --timezone local
+a2t recap schedule status --cycle annual
 a2t recap schedule status
 a2t recap schedule pause
 a2t recap schedule resume

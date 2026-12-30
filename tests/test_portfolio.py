@@ -135,7 +135,7 @@ class PortfolioTests(MonthlyVault):
         self.assertEqual(self.quarter()["portfolio"]["credited_count"], 0)
         self.assertEqual(self.quarter(label="2023-Q4")["portfolio"]["case_count"], 0)
         self.quarter("review", "--id", self.sid, "--revision", "0", code=1)
-        self.quarter("show", label="2024", code=1)
+        self.quarter("show", label="2024-Q0", code=1)
         self.quarter("review", "--id", self.april, "--revision", "1", "--remove-id", self.june[0],
                      "--add-id", new)
         case = self.quarter()["entries"][0]

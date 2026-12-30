@@ -167,7 +167,7 @@ class CareerTests(MonthlyVault):
         self.assertEqual(self.file.read_bytes(), before)
         self.assertEqual(self.monthly("refresh")["drafts"][0]["candidate_count"], 2)
         self.assertEqual((self.private / ".gitignore").read_bytes(), b"*\n")
-        self.cli("recap", "refresh", "--period", "2024", code=1)
+        self.cli("recap", "refresh", "--period", "2024-Q5", code=1)
         self.assertEqual(self.monthly("show", "--project", "Projects/Alpha")["candidate_count"], 2)
 
     def test_confirm_exclude_persist_and_reject_conflicting_edits(self):
@@ -342,7 +342,11 @@ class CareerTests(MonthlyVault):
         self.assertEqual(quarter["entries"], report["entries"])
         self.assertEqual(quarter["month_counts"], {"2024-01": 0, "2024-02": 2, "2024-03": 0})
         self.assertEqual(quarter["visibility"], get("/api/visibility")["visibility"])
-        for label in ("2024", "2024-Q5", "2024-Q1&period=", "2024-1"):
+        annual = get("/api/recap?period=2024")
+        self.assertEqual(annual["entries"], report["entries"])
+        self.assertEqual(annual["annual"]["recorded_months"], 1)
+        self.assertEqual(len(annual["annual"]["months"]), 12)
+        for label in ("0000", "2024-Q5", "2024-Q1&period=", "2024-1"):
             with self.assertRaises(HTTPError):
                 get("/api/recap?period=" + label)
         self.assertEqual(report["entries"][0]["source_id"], pick)
@@ -357,6 +361,7 @@ class CareerTests(MonthlyVault):
         self.assertEqual(report["active_days"], 1)
         self.assertNotIn(pick, json.dumps(report))
         self.assertNotIn(pick, json.dumps(get("/api/recap?period=2024-Q1")))
+        self.assertNotIn(pick, json.dumps(get("/api/recap?period=2024")))
         self.cli("privacy", "exclude", "--id", self.sid)
         self.assertNotEqual(old, get("/api/visibility"))
         self.assertEqual(get(url)["entries"], [])

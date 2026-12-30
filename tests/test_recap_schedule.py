@@ -51,6 +51,42 @@ class ScheduleTests(MonthlyVault):
             with self.assertRaises(ValueError):
                 self.action("2024-12-31", "enable", *opt)
 
+    def test_annual_only_enrollment_catch_up_and_year_boundary(self):
+        options = ("--cycle", "annual")
+        config = self.action("2023-12-31T09:00", "enable", *options, "--timezone", "+09:00")
+        self.assertEqual(config["next_period"], "2024")
+        self.assertEqual(config["next_run"], "2024-12-31T18:00:00+09:00")
+        self.assertFalse(self.action("2024-12-31T08:59", "run")["drafts"])
+        run = self.action("2026-01-02", "run", *options)
+        self.assertEqual([r["period"] for r in run["drafts"]], ["2024", "2025"])
+        self.assertEqual(run["next_period"], "2026")
+        self.assertFalse((self.private / "monthly").exists())
+        self.assertFalse((self.private / "quarterly").exists())
+        self.assertTrue((self.private / "annual/2024.json").exists())
+        self.assertFalse(self.action("2026-01-03", "run")["drafts"])
+        self.action("2026-02-10", "pause", *options)
+        self.assertIsNone(self.fire)
+        self.assertEqual(self.action("2027-02-10", "resume", *options)["next_period"], "2027")
+        self.action("2027-02-11", "disable", *options)
+        self.assertIsNone(self.fire)
+
+    def test_three_cycles_share_one_index_and_one_notification(self):
+        for cycle in ("annual", "monthly", "quarterly"):
+            self.action("2024-12-01", "enable", "--cycle", cycle, "--timezone", "UTC", "--notify")
+        with patch.object(schedule, "notify") as signal, patch.object(
+                career_cases.hc, "load_metadata", wraps=career_cases.hc.load_metadata) as load:
+            result = self.action("2024-12-31T18:00", "run")
+            self.assertEqual([r["period"] for r in result["drafts"]], ["2024-12", "2024-Q4", "2024"])
+            signal.assert_called_once_with()
+            load.assert_called_once()
+            self.assertFalse(self.action("2024-12-31T18:01", "run")["drafts"])
+        self.assertEqual(self.fire.month, 1)
+        self.action("2025-01-01", "pause-all")
+        self.assertIsNone(self.fire)
+        config = self.action("2026-01-02", "resume-all")
+        self.assertEqual(config["schedules"]["annual"]["next_period"], "2026")
+        self.assertEqual(config["schedules"]["quarterly"]["next_period"], "2026-Q1")
+
     def test_quarter_only_catch_up_restart_and_year_boundary(self):
         q = ("--cycle", "quarterly")
         enabled = self.action("2024-03-31T09:01", "enable", *q, "--timezone", "+09:00")

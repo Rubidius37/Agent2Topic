@@ -1,4 +1,4 @@
-"""Build private quarterly proposals from the current, permission-checked journal.
+"""Build private quarterly and annual proposals from the current, permission-checked journal.
 
 Case identity is explicit. Neither a similar title nor a shared file/commit merges work.
 The generated document is structured text, never executable markup or a public export.
@@ -10,8 +10,8 @@ import recap
 
 
 SECTIONS = ("problem", "constraints", "decision", "action", "my_role", "team_role", "ai_role",
-            "before", "after", "unit", "baseline", "conditions", "sample_size", "exclusions",
-            "outcome", "limitations", "verification", "evidence")
+            "metric", "before", "after", "unit", "baseline", "conditions", "sample_size", "exclusions", "aggregation",
+            "outcome", "limitations", "verification", "evidence", "turning_point", "career_statement")
 FOCUS = {"general": (), "engineering": ("problem", "constraints", "decision", "action"),
          "validation": ("conditions", "baseline", "before", "after", "unit", "sample_size", "verification")}
 PRIORITY = ("needs_review", "verification_changed", "updated", "new", "candidate")
@@ -32,27 +32,33 @@ def _prior(case):
                  if v["review_state"] == "confirmed"), None)
 
 
-def _case(batch, case, label):
+def _case(batch, case, period):
+    label = period.label
+    annual = len(period.months) == 12
+
+    def in_period(q):
+        return q is not None and (q[:4] == label if annual else q == label)
+
     sid, fields = case["case_id"], case["fields"]
     entry = batch.eligible[sid]
     origin = quarter(entry["date"])
     credit = fields.get("credit_period")
     credited = quarter(credit) if credit and credit <= batch.through[:7] else None
     dates = {ref: batch.eligible[ref]["date"] for ref in case["sources"]}
-    additions = [ref for ref, day in dates.items() if quarter(day) == label and ref != sid]
+    additions = [ref for ref, day in dates.items() if period.contains(day) and ref != sid]
     verified = fields.get("verified_on")
     verified_in = quarter(verified) if verified and verified <= batch.through else None
     prior = _prior(case)
     verification_changed = bool(prior and fields.get("verification") != prior["fields"].get("verification"))
-    if label not in (origin, credited, verified_in) and not additions:
+    if not any(map(in_period, (origin, credited, verified_in))) and not additions:
         return None
     changed = batch.inspect_case(case)
     status = "needs_review" if changed else case["review_state"]
     if changed:
         change = "needs_review"
-    elif verification_changed and label == (verified_in or quarter(max(dates.values()))):
+    elif verification_changed and in_period(verified_in or quarter(max(dates.values()))):
         change = "verification_changed"
-    elif label == origin and (not credited or credited == label) and not prior:
+    elif in_period(origin) and (not credited or in_period(credited)) and not prior:
         change = "new"
     else:
         change = "updated"
@@ -65,7 +71,7 @@ def _case(batch, case, label):
     item = dict(case_id=sid, source_id=sid, topic="/".join(entry["primary_category"][:2]),
                 title=entry["source_heading"], revision=case["revision"], review_state=status,
                 origin_period=origin, credit_period=credit, credit_quarter=credited,
-                credited_here=status == "confirmed" and credited == label,
+                credited_here=status == "confirmed" and in_period(credited),
                 verification_period=verified_in, verification_changed=verification_changed,
                 change=change, sources=list(dates), source_dates=dates, added_sources=additions,
                 changed_sources=changed, fields=visible, previous_outcome=previous.get("outcome"),
@@ -78,7 +84,6 @@ def _case(batch, case, label):
 
 
 def build(batch, period, rows):
-    label = period.label
     catalog, excluded = batch.catalog()
     items = []
     used = set()
@@ -88,7 +93,7 @@ def build(batch, period, rows):
         if sid in excluded:
             continue
         used.update(case["sources"])
-        item = _case(batch, case, label)
+        item = _case(batch, case, period)
         if not item:
             continue
         if any(owners[ref] > 1 for ref in case["sources"]):
@@ -100,7 +105,7 @@ def build(batch, period, rows):
         if sid in used or not r.get("selection_reasons"):
             continue
         items.append(dict(case_id=sid, source_id=sid, topic=r["topic"], title=r["title"],
-                          revision=0, review_state="candidate", origin_period=label, credit_period=None,
+                          revision=0, review_state="candidate", origin_period=quarter(r["date"]), credit_period=None,
                           credit_quarter=None, credited_here=False, change="candidate", sources=[sid],
                           source_dates={sid: r["date"]}, added_sources=[], changed_sources=[],
                           fields={}, confirmed_outcome=None, suggestion="review_case", document=[]))
@@ -116,7 +121,7 @@ def build(batch, period, rows):
 
 
 def preview(batch, period):
-    """A quarterly refresh works without saved monthly files or monthly scheduling."""
+    """Longer periods work without any saved monthly drafts or monthly scheduling."""
     parts = [batch.prepare(m)[0] for m in period.months]
     rows = [r for part in reversed(parts) for r in part["entries"]]
     totals = {key: sum(p[key] for p in parts) for key in
@@ -127,4 +132,4 @@ def preview(batch, period):
                   month_counts={p["period"]: p["record_count"] for p in parts},
                   project_counts=dict(counts), project_count=len(counts), pending_in_scope=pending,
                   portfolio=build(batch, period, rows))
-    return result, [p["input_digest"] for p in parts]
+    return result, parts

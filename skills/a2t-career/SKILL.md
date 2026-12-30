@@ -1,9 +1,11 @@
 ---
 name: a2t-career
-description: Review Agent2Topic monthly achievements, quarterly portfolios and performance evidence (월간 결산, 분기 포트폴리오, 성과 정리, 인사평가). Use only for clear career review requests. Skip ordinary chat, code changes and code reviews.
+description: Review Agent2Topic monthly achievements, quarterly portfolios, annual recaps and performance evidence (월간 결산, 분기 포트폴리오, 연간 결산, 연말 결산, 성과 정리, 인사평가). Use only for clear career review requests. Skip ordinary chat, code changes and code reviews.
 ---
 
 Use the intended A2T workspace and any required executable prefix on every command. Work locally. Never change collection policy, exclusions, task registration or installed skills just to obtain evidence.
+
+For a year in review, start with `a2t recap show --period YYYY --json`. No monthly drafts are required. Check the monthly coverage and leading projects before drilling into selected IDs. Separate records, evidence and credited cases. Leave unknown months unknown. Use `recap annotate --period YYYY --revision N --stdin` only on explicit request with the current `annual.annotations_revision`. Each supplied list replaces the entire field. Preserve prior choices and never infer empty months or import files. Keep career statements and turning points grounded in confirmed work. Never set `aggregation` without an explicit choice to sum comparable additive measurements.
 
 For a quarterly review use `YYYY-Q1` through `YYYY-Q4` in place of the month below. Start with the portfolio summary and up to three cases. Inspect changed evidence and previous confirmations before suggesting edits. Distinguish credited cases from candidates, unassigned outcomes and evidence added later. Only assign `credit_period` or link or detach evidence on the user's explicit choice. Use `--focus validation` for a verification-first view of the same case.
 

@@ -247,6 +247,146 @@
   .peak strong {
     color: var(--blue);
   }
+  &.yearly .hero {
+    display: block;
+    padding: 24px 0 16px;
+  }
+  &.yearly .hero > div:first-child,
+  .flow-title,
+  .flow-keys {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+  &.yearly .hero > div:first-child {
+    justify-content: space-between;
+  }
+  &.yearly #metrics {
+    margin-top: 0;
+  }
+  #year-flow {
+    background: white;
+    border: 1px solid var(--line);
+    margin-bottom: 10px;
+    border-radius: 16px;
+    padding: 14px 18px;
+    color: var(--muted);
+    font-size: 13px;
+    --dot: #a4afc1;
+    .credited {
+      --dot: #008359;
+    }
+    .unreviewed {
+      --dot: var(--blue);
+    }
+    .no_results {
+      --dot: #8050c4;
+    }
+    .pending {
+      --dot: #c36212;
+    }
+    .future {
+      --dot: #d9dfe9;
+    }
+    strong {
+      font-size: 15px;
+      color: var(--text);
+    }
+    .months {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 5px;
+      margin: 8px 0;
+    }
+    .month {
+      display: grid;
+      grid-template-rows: 18px 42px 20px;
+      text-align: center;
+      align-items: center;
+      padding: 4px 0;
+      font-size: 12px;
+      color: inherit;
+      border-radius: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .month:hover,
+    .month:focus-visible {
+      background: #edf2ff;
+      color: var(--blue);
+    }
+    .volume {
+      align-self: end;
+      margin: 0 auto 3px;
+      border-radius: 5px 5px 2px 2px;
+      width: min(65%, 52px);
+      background: var(--dot);
+      height: max(2px, calc(36px * var(--ratio)));
+    }
+    .flow-keys {
+      font-size: 12px;
+    }
+    .flow-keys span::before,
+    .month span::before {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--dot);
+      margin-right: 5px;
+      vertical-align: 1px;
+    }
+  }
+  .annual-picks > details {
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-top: 8px;
+    background: var(--bg);
+  }
+  .annual-picks > details > summary {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .annual-picks article {
+    padding: 12px 0 4px;
+  }
+  .spark {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    align-items: end;
+    gap: 3px;
+    height: 34px;
+    color: var(--ink);
+  }
+  .spark span {
+    background: currentColor;
+    border-radius: 3px 3px 1px 1px;
+    opacity: 0.68;
+    height: max(2px, calc(var(--ratio) * 100%));
+  }
+  @media (max-width: 720px) {
+    #year-flow {
+      padding: 12px;
+      .months {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+      .month {
+        grid-template-rows: 16px 26px 18px;
+      }
+      .volume {
+        height: max(2px, calc(22px * var(--ratio)));
+      }
+    }
+    &.yearly .tabs {
+      overflow-x: auto;
+      white-space: nowrap;
+      gap: 12px;
+      font-size: 13px;
+    }
+  }
   #portfolio {
     display: flex;
     align-items: center;

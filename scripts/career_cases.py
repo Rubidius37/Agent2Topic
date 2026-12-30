@@ -1,4 +1,4 @@
-"""Private monthly and quarterly drafts and separately authored, versioned cases."""
+"""Private calendar drafts and separately authored, versioned cases."""
 
 import argparse
 from datetime import date, datetime
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+import annual_recap
 from atomic_io import atomic_write_json, load_json_state
 from collection_content import safe_reply
 import collection_policy as policy
@@ -25,22 +26,23 @@ import visibility as vis
 MONTHLY_FIELDS = ("problem", "my_role", "team_role", "ai_role", "outcome", "evidence", "limitations",
                   "public_copy", "work_period", "verified_on", "credit_period", "verification",
                   "before", "after", "unit", "baseline", "sample_size", "conditions", "exclusions")
-FIELDS = (*MONTHLY_FIELDS, "constraints", "decision", "action")
+FIELDS = (*MONTHLY_FIELDS, "constraints", "decision", "action", "turning_point", "career_statement",
+          "metric", "aggregation")
 STATES = ("draft", "confirmed", "excluded")
 
 
 def parser(actions):
     for name, help_text in (
-        ("refresh", "Save a private monthly or quarterly draft without changing the schedule."),
-        ("show", "Read monthly candidates or a quarterly portfolio."),
+        ("refresh", "Save a private calendar draft without changing the schedule."),
+        ("show", "Read monthly candidates, a quarterly portfolio or an annual recap."),
         ("review", "Save a selected case or exclude a candidate from the draft."),
     ):
         p = actions.add_parser(name, help=help_text)
-        p.add_argument("--period", dest="month", required=True, help="Calendar month YYYY-MM or quarter YYYY-Qn.")
+        p.add_argument("--period", dest="month", required=True, help="Calendar month YYYY-MM, quarter YYYY-Qn or year YYYY.")
         p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if name == "show":
             p.add_argument("--project", help="Exact two-level project.")
-            p.add_argument("--focus", choices=portfolio.FOCUS, help="Order a quarterly case for a role.")
+            p.add_argument("--focus", choices=portfolio.FOCUS, help="Order a quarterly or annual case for a role.")
             p.add_argument("--id", help="Show one candidate or saved case, including an exclusion.")
             p.add_argument("--all", action="store_true", help="Show more than the first three candidates.")
         if name == "review":
@@ -51,6 +53,11 @@ def parser(actions):
             p.add_argument("--state", choices=STATES, default="draft")
             p.add_argument("--stdin", action="store_true",
                            help="Merge a JSON object of text fields from stdin: " + ", ".join(FIELDS))
+    p = actions.add_parser("annotate", help="Replace private annual source labels and reviewed empty months.")
+    p.add_argument("--period", dest="month", required=True, help="Calendar year YYYY.")
+    p.add_argument("--revision", type=int, required=True, help="Current annotations revision, initially 0.")
+    p.add_argument("--stdin", required=True, action="store_true", help="JSON with sources and no_results.")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
 
 def month(value):
@@ -86,6 +93,8 @@ def _fields(data):
             raise ValueError("Use YYYY-MM-DD for verification dates.")
     if data.get("credit_period"):
         month(data["credit_period"])
+    if data.get("aggregation") not in (None, "", "sum"):
+        raise ValueError("Use sum only for explicitly additive measurements, or leave aggregation empty.")
     return data
 
 
@@ -156,6 +165,7 @@ class Monthly:
         self.cache = {"visibility": self.access}
         self.known = vis.get(db, "monthly_periods", [])
         self.quarters = vis.get(db, "quarterly_periods", [])
+        self.years = vis.get(db, "annual_periods", [])
         self.eligible = {key[-1]: entry for key, entry, _ in self.rows if key[-1] in self.scoped
                          and key[0] != "0000-00-00" and self.access.is_candidate(entry)}
         self._cases = None
@@ -323,8 +333,24 @@ class Monthly:
         period = recap.Period.parse(label)
         if len(period.months) != 3:
             raise ValueError("Select a calendar quarter.")
-        result, months = portfolio.preview(self, period)
-        path = _private(self.vault, "quarterly", label + ".json", create=save)
+        return self._portfolio(period, "quarterly", self.quarters, save, zone)
+
+    def annual(self, label, *, save=False, zone="local"):
+        period = recap.Period.parse(label)
+        if len(period.months) != 12:
+            raise ValueError("Select a calendar year.")
+        return self._portfolio(period, "annual", self.years, save, zone)
+
+    def _portfolio(self, period, cycle, known, save, zone):
+        label = period.label
+        result, parts = portfolio.preview(self, period)
+        if cycle == "annual":
+            notes = _private(self.vault, "annotations", label + ".json")
+            if notes.exists():
+                self.inputs[notes] = _stamp(notes)
+            result["annual"] = annual_recap.summarize(self, period, result, parts, notes)
+        months = [p["input_digest"] for p in parts]
+        path = _private(self.vault, cycle, label + ".json", create=save)
         cached = _read_draft(path)
         # Store just the curated portfolio, not a copy of every unselected record.
         payload = {k: v for k, v in result.items() if k != "entries"}
@@ -336,11 +362,12 @@ class Monthly:
         self.check()
         if save and changed:
             if cached != _read_draft(path):
-                raise ChangedInputs("Quarterly draft changed during refresh.")
+                raise ChangedInputs("Portfolio draft changed during refresh.")
             atomic_write_json(path, dict(generator="a2t", kind="draft", payload=payload, digest=vis.digest(payload)))
-        if save and label not in self.quarters:
-            self.quarters = sorted([*self.quarters, label])
-            vis.put(self.db, "quarterly_periods", self.quarters)
+        if save and label not in known:
+            known.append(label)
+            known.sort()
+            vis.put(self.db, cycle + "_periods", known)
         result.update(as_of=payload["as_of"], timezone=payload["timezone"], changed=changed,
                       written=save and changed, saved=save or not changed)
         return result
@@ -400,6 +427,8 @@ class Monthly:
                 if value:
                     impacted.add(portfolio.quarter(value))
         paths.extend(_private(self.vault, "quarterly", q + ".json") for q in self.quarters if q in impacted)
+        years = {q[:4] for q in impacted}
+        paths.extend(_private(self.vault, "annual", y + ".json") for y in self.years if y in years)
         cached = [path for path in paths if _read_draft(path)]
         self.check()
         # Revoke the old generated copy before committing a user edit or exclusion.
@@ -423,22 +452,27 @@ def refresh(vault, metadata_path, db, periods, now, zone, *, batch=None):
             if batch is None or attempt:
                 batch = Monthly(vault, metadata_path, db, now=now)
             receipts = []
-            monthly = {p for p in periods if "-Q" not in p}
-            quarterly = set(periods) - monthly
+            annual = {p for p in periods if len(p) == 4}
+            quarterly = {p for p in periods if "-Q" in p}
+            monthly = set(periods) - quarterly - annual
             if monthly:
                 monthly.update(batch.known)
             if quarterly:
                 quarterly.update(batch.quarters)
-            for label in sorted(monthly) + sorted(quarterly):
-                method = batch.quarter if label in quarterly else batch.draft
+            if annual:
+                annual.update(batch.years)
+            for label in sorted(monthly) + sorted(quarterly) + sorted(annual):
+                method = batch.annual if label in annual else batch.quarter if label in quarterly else batch.draft
                 data = method(label, save=True, zone=zone)
                 if label in periods or data["written"]:
                     receipts.append({k: data[k] for k in ("period", "as_of", "timezone", "written",
                                                          "candidate_count", "highlight_count",
                                                          "confirmed_cases", "pending_in_scope")})
-                    if label in quarterly:
+                    if label in quarterly or label in annual:
                         receipts[-1].update({k: data["portfolio"][k] for k in
                                              ("case_count", "evidence_count", "credited_count", "changes")})
+                    if label in annual:
+                        receipts[-1]["evidence_count"] = data["annual"]["evidence_count"]
             return receipts
         except ChangedInputs:
             if attempt:
@@ -484,17 +518,18 @@ def _previous_activity(monthly, period, topics):
 
 def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False, focus=None):
     period = recap.Period.parse(label)
-    if len(period.months) not in (1, 3) or (focus and len(period.months) == 1):
-        raise ValueError("Choose a month or quarter. Role focus applies to quarters.")
+    if focus and len(period.months) == 1:
+        raise ValueError("Role focus applies to quarters and years.")
     with queue._database(vault) as db:
         if db is not None:
             db.execute("BEGIN")
         monthly = Monthly(vault, metadata_path, db)
         result = (monthly.draft(label, selected=sid) if len(period.months) == 1
-                  else monthly.quarter(label))
-        result["periods"] = [p for p in monthly.known + monthly.quarters if p != label or result["saved"]]
+                  else monthly.quarter(label) if len(period.months) == 3 else monthly.annual(label))
+        result["periods"] = [p for p in monthly.known + monthly.quarters + monthly.years
+                             if p != label or result["saved"]]
         rows = result["entries"]
-        if not viewer and len(period.months) == 3:
+        if not viewer and len(period.months) > 1:
             rows = result["portfolio"].pop("cases")
             if sid:
                 rows = [r for r in rows if r["case_id"] == sid]
@@ -503,6 +538,9 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
                     item["document"] = portfolio.document(item, focus)
         if project:
             rows = [r for r in rows if r.get("topic") == project]
+        if not viewer and "annual" in result:
+            # Global counts describe the year. Filter private text and case links separately.
+            annual_recap.select_details(result["annual"], rows, project, sid, all_rows)
         result["entries"] = rows if all_rows else rows[:3]
         if viewer:
             access = monthly.access
@@ -524,25 +562,36 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
 
 def execute(vault, metadata_path, args):
     period = recap.Period.parse(args.month)
-    if len(period.months) not in (1, 3):
-        raise ValueError("Choose YYYY-MM or YYYY-Qn.")
     label = period.label
     if args.recap_action == "show":
         return show(vault, metadata_path, label, project=args.project, sid=args.id,
                     all_rows=args.all, focus=args.focus)
-    if args.recap_action == "review":
+    if args.recap_action in ("review", "annotate"):
         changes = json.load(sys.stdin) if args.stdin else {}
     with VaultProcessLock(vault, "recap-" + args.recap_action), queue.transaction(vault) as db:
+        if args.recap_action == "annotate":
+            if len(period.months) != 12:
+                raise ValueError("Annotations require YYYY.")
+            batch = Monthly(vault, metadata_path, db)
+            path = _private(batch.vault, "annotations", label + ".json", create=True)
+            draft = _private(batch.vault, "annual", label + ".json")
+            notes = annual_recap.annotate(batch, period, path, changes, args.revision)
+            if _read_draft(draft):
+                draft.unlink()
+            atomic_write_json(path, notes)
+            vis.put(db, "cases_version", batch.access.cases_version + 1)
+            return dict(status="ok", period=label, revision=notes["revision"])
         if args.recap_action == "review":
             batch = Monthly(vault, metadata_path, db)
-            if len(period.months) == 3:
+            if len(period.months) > 1:
                 entry = batch.eligible.get(args.id)
                 if not entry:
                     raise ValueError("Choose an eligible case.")
                 label = entry["date"][:7]
+                review = batch.annual if len(period.months) == 12 else batch.quarter
                 if label not in period.months and not any(
-                        item["case_id"] == args.id for item in batch.quarter(period.label)["portfolio"]["cases"]):
-                    raise ValueError("Choose a case in this quarter.")
+                        item["case_id"] == args.id for item in review(period.label)["portfolio"]["cases"]):
+                    raise ValueError("Choose a case in this period.")
             return batch.review(label, args.id, args.revision, args.state, changes,
                                 args.add_id, args.remove_id)
         return dict(status="ok", drafts=refresh(vault, metadata_path, db, [label],

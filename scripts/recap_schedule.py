@@ -1,4 +1,4 @@
-"""Independent month/quarter deadlines share one Windows trigger per vault."""
+"""Independent monthly, quarterly and annual deadlines share one Windows trigger per vault."""
 
 import argparse
 import base64
@@ -20,14 +20,14 @@ import visibility as vis
 
 UTC = timezone.utc
 KEY = "monthly_schedule"
-KEYS = {"monthly": KEY, "quarterly": "quarterly_schedule"}
+KEYS = {"monthly": KEY, "quarterly": "quarterly_schedule", "annual": "annual_schedule"}
 
 
 def parser(actions):
-    p = actions.add_parser("schedule", help="Manage optional Windows month-end and quarter-end drafts.")
+    p = actions.add_parser("schedule", help="Manage optional Windows month-end, quarter-end and year-end drafts.")
     p.add_argument("action", choices=("enable", "status", "pause", "resume", "disable",
                                       "pause-all", "resume-all", "run"))
-    p.add_argument("--cycle", choices=KEYS, default="monthly", help="Schedule to manage. Run checks both.")
+    p.add_argument("--cycle", choices=KEYS, default="monthly", help="Schedule to manage. Run checks all cycles.")
     p.add_argument("--at", help="End-of-period wall time, default 18:00.")
     p.add_argument("--timezone", help="local, UTC, +09:00, or an installed IANA time zone.")
     p.add_argument("--notify", action="store_true", help="Show one generic Windows completion notice.")
@@ -53,6 +53,8 @@ def in_zone(instant, name):
 
 
 def following(label):
+    if len(label) == 4:
+        return f"{int(label) + 1:04d}"
     if "-Q" in label:
         year, q = map(int, label.split("-Q"))
         return f"{year + (q == 4):04d}-Q{q % 4 + 1}"
@@ -61,7 +63,9 @@ def following(label):
 
 
 def deadline(label, config):
-    if "-Q" in label:
+    if len(label) == 4:
+        year, m = int(label), 12
+    elif "-Q" in label:
         year, q = map(int, label.split("-Q"))
         m = q * 3
     else:
@@ -73,8 +77,12 @@ def deadline(label, config):
 
 def next_period(now, config):
     local = in_zone(now, config["timezone"])
-    label = (f"{local.year:04d}-Q{(local.month - 1) // 3 + 1}" if config.get("cycle") == "quarterly"
-             else local.strftime("%Y-%m"))
+    if config.get("cycle") == "annual":
+        label = f"{local.year:04d}"
+    elif config.get("cycle") == "quarterly":
+        label = f"{local.year:04d}-Q{(local.month - 1) // 3 + 1}"
+    else:
+        label = local.strftime("%Y-%m")
     return following(label) if deadline(label, config) <= now else label
 
 
@@ -193,7 +201,7 @@ def _report(config, paused, registered, receipts=(), error=False):
                   drafts=receipts)
     if error or result["incomplete"] or (fire and registered != "registered"):
         result["recovery"] = ("Check the index and schedule status. Retry with recap schedule run "
-                              "or use recap refresh --period YYYY-MM or YYYY-Qn." if config else
+                              "or use recap refresh --period YYYY-MM, YYYY-Qn or YYYY." if config else
                               "Retry recap schedule disable to remove a leftover task.")
     return result
 
@@ -237,7 +245,7 @@ def _run_due(vault, metadata_path, db, configs, now, paused):
             config = configs[key]
             try:
                 # Reuse the index, but a damaged manual document in one cycle
-                # must not stop the other cycle from advancing.
+                # must not stop the other cycles from advancing.
                 if batch is None:
                     batch = career_cases.Monthly(vault, metadata_path, db, now=local)
                 receipts.extend(career_cases.refresh(vault, metadata_path, db, periods, local, name, batch=batch))

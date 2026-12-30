@@ -1033,7 +1033,7 @@ def build_parser():
     p_search.add_argument("--alias", action="append", metavar="TERM=OTHER",
                           help="Supply query alternatives for this request only. Repeatable.")
 
-    p_recap = sub.add_parser("recap", help="Review calendar activity or manage private monthly and quarterly drafts.")
+    p_recap = sub.add_parser("recap", help="Review calendar activity or manage monthly, quarterly and annual drafts.")
     p_recap.add_argument("--period", help="YYYY-MM, YYYY-Q1 through YYYY-Q4, or YYYY.")
     p_recap.add_argument("--topic", "-t", help="Match a topic or its descendants in any classification.")
     p_recap.add_argument("--limit", type=int, help="Candidates per page (10, compact 5).")

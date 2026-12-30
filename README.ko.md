@@ -372,13 +372,14 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
   - 동일한 색인과 조회 조건에서 `next_offset` 값을 다음 호출의 `--offset`에 전달함.
   - 필수 요약과 후보 한 건이 들어가지 않으면 `--max-chars`를 늘려야 함.
 
-## 비공개 월간·분기 결산
+## 비공개 월간·분기·연간 결산
 
 - 외부 작업 공간을 쓰는 경우 모든 명령에서 `recap` 또는 `view` 앞에 `--vault-dir PATH`를 지정함.
-- 뷰어의 **내 결산**에서 월 또는 분기를 선택함.
+- 뷰어의 **내 결산**에서 월·분기·연도를 선택함.
   - 월간은 **한눈에** 카드 보드로 열림.
   - 분기는 세 달의 대표 후보를 모아 **히트맵**으로 표시함.
-  - 두 기간 모두 **한눈에**, **칸반**, **히트맵**으로 전환할 수 있음.
+  - 연간은 월별 흐름과 프로젝트별 **히트맵**으로 열림.
+  - 모든 기간에서 **한눈에**, **칸반**, **히트맵**으로 전환할 수 있음.
   - 프로젝트 도형과 색상은 분류 경로에 따라 로컬에서 정해짐.
 - 히트맵의 면적 기준을 후보 기록 수 또는 프로젝트별 기록일 수로 선택할 수 있음.
   - 같은 날 여러 프로젝트에 기록하면 각 프로젝트에서 하루씩 계산함.
@@ -394,7 +395,7 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
   - `show`의 기본 출력은 여러 프로젝트의 대표 후보를 우선해 총 3건까지 표시함.
   - `--all`로 모든 후보를 조회할 수 있음.
   - 뷰어는 사용자가 적은 결과가 없을 때 확인한 원문을 최대 160자까지 발췌하며 이 발췌문은 초안에 저장하지 않음.
-- `refresh`는 선택한 달 또는 분기의 비공개 초안을 저장함.
+- `refresh`는 선택한 기간의 비공개 초안을 저장함.
   - 같은 주기로 이미 준비한 다른 기간은 입력이 바뀐 경우에만 갱신함.
   - 기준일 이후의 기록은 제외하고 입력이 같으면 기존 파일과 기준 시각을 유지함.
   - 대기 기록 복구, 인공지능 호출 및 외부 전송은 수행하지 않음.
@@ -462,12 +463,53 @@ a2t recap show --period 2026-Q2 --id ID --focus validation
 a2t recap refresh --period 2026-Q2
 ```
 
-### Windows 월말·분기말 예약
+### 연간 종합 결산
+
+- 월간·분기 초안을 작성한 적이 없어도 기존 색인에서 연간 결산을 시작할 수 있음.
+  - 월별 기록 수를 비교해 첫 기록 월부터 마지막 기록 월까지의 변화를 표시함.
+  - 월별 막대를 선택하면 해당 월의 카드 보드가 열림.
+  - **연간 결산 상세**에서 검토 범위, 주요 프로젝트, 커리어 문장, 수치 합계와 근거를 확인함.
+
+```sh
+a2t recap show --period 2025
+a2t recap show --period 2025 --project Projects/Alpha --all
+a2t recap refresh --period 2025
+```
+
+- 실적은 해당 연도에 귀속 월(`credit_period`)을 지정한 확정 사례만 집계함.
+  - 다른 연도에 추가된 검증 근거는 실적으로 다시 세지 않음.
+  - 근거 수는 사례·대표 후보의 중복을 뺀 원문 수와 수동 증빙 수를 합산함.
+  - `recap review --period 2025`로 판단이 바뀐 계기(`turning_point`)와 커리어 문장(`career_statement`)을 기록할 수 있음.
+  - 기본 조회는 커리어 문장, 원문 정정, 수동 증빙을 각각 최대 3건까지 표시함.
+  - `--all`은 전체 목록을 표시하고 프로젝트·ID 필터는 연간 총계를 유지한 채 상세 항목을 좁힘.
+- 합산 가능한 측정에만 `"aggregation":"sum"`을 지정함.
+  - 확정 실적 2건 이상에서 지표(`metric`), 단위, 비교 대상, 조건, 표본 수와 제외 범위가 일치해야 함.
+  - 변경 전후 값이 숫자일 때만 더하며 백분율과 dB는 제외함.
+- 근거가 없는 달은 **미확인**으로 남김.
+  - **실적 없음**은 직접 확인한 달에만 지정하며 입력이 달라지면 다시 검토함.
+  - 기록 대기, 검토 전, 확정 실적, 예정 월을 구분함.
+- 수동 증빙은 결산에 명시적으로 포함한 주제에 날짜와 짧은 출처명만 연결함.
+  - 파일 경로나 URL은 받지 않으며 외부 자료를 읽지 않음.
+  - `show`의 `annual.annotations_revision`을 사용하며 최초 값은 0임.
+  - 전달한 목록만 통째로 교체하며 빈 목록을 전달하면 해당 항목을 지움.
+
+```sh
+printf '%s' '{"sources":[{"date":"2025-04-10","source":"Test report","topic":"Projects/Alpha/Testing"}],"no_results":["2025-05"]}' | a2t recap annotate --period 2025 --revision 0 --stdin
+a2t recap refresh --period 2025
+```
+
+- 자동 생성한 초안은 `Career/private/annual/`에 저장함.
+  - 직접 지정한 내용은 초안이 무효화돼도 `Career/private/annotations/`에 별도로 보존함.
+  - 차단·제외한 주제의 증빙은 결산 조회에서 숨김.
+
+### Windows 월말·분기말·연말 예약
 
 ```sh
 a2t recap schedule enable --at 18:00 --timezone +09:00
 a2t recap schedule enable --cycle quarterly --at 18:00 --timezone +09:00
 a2t recap schedule status --cycle quarterly
+a2t recap schedule enable --cycle annual --at 18:00 --timezone +09:00
+a2t recap schedule status --cycle annual
 a2t recap schedule status
 a2t recap schedule pause
 a2t recap schedule resume
@@ -475,11 +517,12 @@ a2t recap schedule disable
 ```
 
 - 예약과 알림은 기본적으로 꺼져 있음.
-  - 월간과 분기 중 원하는 주기만 `enable`로 등록함.
-  - 주기를 생략하면 월간이며 분기만 제어하려면 `pause`, `resume`, `disable`에도 `--cycle quarterly`를 붙임.
+  - 월간·분기·연간 중 원하는 주기만 `enable`로 등록함.
+  - 주기를 생략하면 월간이며 `pause`, `resume`, `disable`에도 `--cycle quarterly` 또는 `--cycle annual`을 붙여 해당 주기를 제어함.
   - 한 작업 공간의 다음 마감 중 가장 이른 시각에 Windows 작업 한 건을 예약함.
   - 분기 마감은 3월, 6월, 9월, 12월 말일임.
-  - `run`은 두 주기의 마감을 함께 확인하며 마감이 겹쳐도 완료 알림은 한 번만 표시함.
+  - 연간 마감은 설정한 시간대의 12월 31일임.
+  - `run`은 활성화한 모든 주기의 마감을 함께 확인하며 마감이 겹쳐도 완료 알림은 한 번만 표시함.
   - 시간대는 `local`, `UTC`, 고정 시차 또는 설치된 표준 시간대 이름을 지원함.
   - `--notify`를 추가하면 업무 내용 없이 완료를 한 번 알림.
   - 설치 경로나 시간대가 바뀌면 다시 설정함.

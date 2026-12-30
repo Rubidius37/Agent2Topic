@@ -1,4 +1,4 @@
-/* Read-only monthly and quarterly boards. No network or storage outside the local viewer. */
+/* Read-only recap boards. No network or storage outside the local viewer. */
 function createRecap(host) {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -131,6 +131,10 @@ function createRecap(host) {
     sample_size: "표본 수",
     conditions: "조건",
     exclusions: "제외 범위",
+    metric: "지표",
+    aggregation: "집계 방식",
+    turning_point: "판단이 바뀐 계기",
+    career_statement: "커리어 문장",
   };
 
   const englishReasons = {
@@ -169,8 +173,10 @@ function createRecap(host) {
   const number = (n) => n.toLocaleString(t("ko-KR", "en-US"));
   const date = (iso) => t(Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8)) + "일", iso);
   const quarter = (p) => p.includes("-Q");
-  const valid = (p) => /^(?!0000)\d{4}-(?:0[1-9]|1[0-2]|Q[1-4])$/.test(p);
-  const viewFor = (p) => (quarter(p) ? "map" : "grid");
+  const annual = (p) => /^\d{4}$/.test(p);
+  const overview = (p) => annual(p) || quarter(p);
+  const valid = (p) => /^(?!0000)\d{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]))?$/.test(p);
+  const viewFor = (p) => (overview(p) ? "map" : "grid");
   const dayMode = () => $("area").value === "days";
   const units = () => (dayMode() ? t("일", " d") : t("건", " records"));
   const sum = (a) => a.reduce((s, v) => s + v, 0);
@@ -178,10 +184,12 @@ function createRecap(host) {
   const weight = (list) => (dayMode() ? new Set(list.map((r) => r.date)).size : list.length);
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function label(p) {
+    if (annual(p)) return t(p + "년", p);
     const m = Number(p.slice(-2));
     return quarter(p) ? t(p.at(-1) + "분기", p.slice(-2)) : t(m + "월", monthNames[m - 1]);
   }
   function fullLabel(p) {
+    if (annual(p)) return label(p);
     return t(p.slice(0, 4) + "년 " + label(p), label(p) + " " + p.slice(0, 4));
   }
   function localMonth() {
@@ -192,6 +200,10 @@ function createRecap(host) {
     return String(year).padStart(4, "0") + "-" + (isQuarter ? "Q" + index : String(index).padStart(2, "0"));
   }
   function shift(p, step) {
+    if (annual(p)) {
+      const next = Number(p) + step;
+      return next < 1 || next > 9999 ? null : String(next).padStart(4, "0");
+    }
     const isQ = quarter(p),
       length = isQ ? 4 : 12;
     const offset = Number(p.slice(0, 4)) * length + Number(p.slice(isQ ? 6 : 5)) - 1 + step;
@@ -210,6 +222,14 @@ function createRecap(host) {
     for (const y of [...years].sort((a, b) => b - a)) {
       const group = el("optgroup", "", null, select);
       group.label = String(y);
+      const whole = String(y).padStart(4, "0");
+      add(
+        group,
+        label(whole) +
+          t(" 종합 결산", " in review") +
+          (data?.periods?.includes(whole) ? t(" · 저장", " · Saved") : ""),
+        whole,
+      );
       for (let q = 4; q >= 1; q--) {
         const p = periodOf(y, q, true);
         add(group, fullLabel(p) + (data?.periods?.includes(p) ? t(" · 저장", " · Saved") : ""), p);
@@ -228,10 +248,14 @@ function createRecap(host) {
     $("next").disabled = !shift(current, 1);
   }
   function translate() {
-    const views = quarter(current) ? ["map-mode", "grid", "kanban"] : ["grid", "kanban", "map-mode"];
+    const views = overview(current) ? ["map-mode", "grid", "kanban"] : ["grid", "kanban", "map-mode"];
     $("modes").replaceChildren(...views.map($));
     const names = {
-      "period-label": quarter(current) ? t("분기 결산", "Quarterly recap") : t("월간 결산", "Monthly recap"),
+      "period-label": annual(current)
+        ? t("연간 결산", "Annual recap")
+        : quarter(current)
+          ? t("분기 결산", "Quarterly recap")
+          : t("월간 결산", "Monthly recap"),
       "private-label": t("비공개", "Private"),
       "doc-label": t("문서", "Documents"),
       "recap-lang": t("EN", "한글"),
@@ -264,27 +288,100 @@ function createRecap(host) {
     $("area").options[1].textContent = t("기록일 수 기준", "By active days");
     fillPeriodOptions();
   }
+  function yearFlow(year, panel) {
+    const names = {
+      unknown: ["미확인", "Unknown"],
+      unreviewed: ["검토 전", "Unreviewed"],
+      credited: ["확정 실적", "Credited"],
+      no_results: ["실적 없음", "No results"],
+      pending: ["기록 대기", "Pending"],
+      future: ["예정", "Upcoming"],
+    };
+    const active = year.months.filter((m) => m.records);
+    const first = active[0],
+      last = active.at(-1);
+    const change = !first
+      ? "No records in scope."
+      : first === last
+        ? number(first.records) + " records in " + label(first.month) + " only."
+        : "Monthly records from " +
+          label(first.month) +
+          " (" +
+          number(first.records) +
+          ") to " +
+          label(last.month) +
+          " (" +
+          number(last.records) +
+          ").";
+    const title = el("div", "flow-title", null, panel);
+    el("strong", "", t("월별 기록", "Monthly records"), title);
+    el("span", "", t(year.change, change), title);
+    const strip = el("div", "months", null, panel);
+    const peak = Math.max(1, ...active.map((m) => m.records));
+    for (const m of year.months) {
+      const button = el("button", "month " + m.status, null, strip);
+      button.title =
+        fullLabel(m.month) +
+        " · " +
+        t(...names[m.status]) +
+        " · " +
+        t("기록 ", "Records ") +
+        number(m.records) +
+        " · " +
+        t("확정 실적 ", "Credited ") +
+        number(m.credited);
+      button.setAttribute("aria-label", button.title);
+      button.onclick = () => load(m.month);
+      el("b", "", m.records ? number(m.records) : "–", button);
+      el("div", "volume", null, button).style.setProperty("--ratio", m.records / peak);
+      el("span", "", label(m.month), button);
+    }
+    const keys = el("div", "flow-keys", null, panel);
+    for (const [status, labels] of Object.entries(names)) {
+      const count = year.months.filter((m) => m.status === status).length;
+      if (count) el("span", status, t(...labels) + " " + count + t("개월", " mo"), keys);
+    }
+  }
+  const reviewTitle = () =>
+    data.annual ? t("연간 결산 상세", "Annual review") : t("분기 포트폴리오", "Quarterly portfolio");
   function summary() {
-    const q = quarter(data.period);
-    $("headline").textContent = t(
-      label(data.period) + "의 하이라이트",
-      fullLabel(data.period) + " highlights",
-    );
+    const q = overview(data.period);
+    const year = data.annual;
+    page.classList.toggle("yearly", !!year);
+    $("headline").textContent = year
+      ? label(data.period) + t(" 종합 결산", " in review")
+      : t(label(data.period) + "의 하이라이트", fullLabel(data.period) + " highlights");
     document.title = fullLabel(data.period) + t(" 결산", " recap") + " · Agent2Topic";
-    const items = [
-      [t("대표 후보", "Highlights"), data.highlight_count],
-      [t("전체 기록", "Records"), data.record_count],
-      [t("기록일", "Active days"), data.active_days],
-      [t("확정", "Confirmed"), data.confirmed_cases],
-    ];
+    const items = year
+      ? [
+          [t("확정 실적", "Credited"), year.credited_count],
+          [t("근거", "Evidence"), year.evidence_count],
+          [t("전체 기록", "Records"), data.record_count],
+          [t("프로젝트", "Projects"), data.project_count],
+        ]
+      : [
+          [t("대표 후보", "Highlights"), data.highlight_count],
+          [t("전체 기록", "Records"), data.record_count],
+          [t("기록일", "Active days"), data.active_days],
+          [t("확정", "Confirmed"), data.confirmed_cases],
+        ];
     $("metrics").replaceChildren();
     for (const [key, v] of items) {
       const m = el("div", "metric", null, $("metrics"));
       el("b", "", number(v), m);
       el("span", "", key, m);
     }
-    const chart = $("activity");
+    const panel = $("year-flow"),
+      chart = $("activity");
+    panel.replaceChildren();
     chart.replaceChildren();
+    panel.hidden = !year;
+    chart.hidden = !!year;
+    if (year) yearFlow(year, panel);
+    else activity(chart, q);
+    notices(q);
+  }
+  function activity(chart, q) {
     el(
       "div",
       "chart-title",
@@ -313,6 +410,8 @@ function createRecap(host) {
         cell,
       );
     });
+  }
+  function notices(q) {
     const notice = $("notice");
     notice.replaceChildren();
     if (data.pending_in_scope)
@@ -325,7 +424,7 @@ function createRecap(host) {
     if (!portfolio.hidden) {
       portfolio.replaceChildren();
       icon(portfolio, "book");
-      el("strong", "", t("분기 포트폴리오", "Quarterly portfolio"), portfolio);
+      el("strong", "", reviewTitle(), portfolio);
       el(
         "span",
         "",
@@ -336,7 +435,7 @@ function createRecap(host) {
         "span",
         "",
         t(
-          "이번 분기 확정 실적 " + number(review.credited_count) + "건",
+          (data.annual ? "올해" : "이번 분기") + " 확정 실적 " + number(review.credited_count) + "건",
           number(review.credited_count) + " credited",
         ),
         portfolio,
@@ -403,6 +502,15 @@ function createRecap(host) {
   }
   function monthBars(g, parent, full = false) {
     const datesHere = g.months;
+    if (data.annual && !full) {
+      const bars = el("div", "spark", null, parent);
+      for (const [i, v] of g.points.entries()) {
+        const bar = el("span", "", null, bars);
+        bar.style.setProperty("--ratio", v / 100);
+        bar.title = label(datesHere[i]) + " · " + pct(v);
+      }
+      return;
+    }
     const p = el("div", full ? "trend-panel" : "mini-bars", null, parent);
     if (full)
       el(
@@ -700,7 +808,11 @@ function createRecap(host) {
         item.origin_period +
         t(" · 귀속 월 ", " · Credit month ") +
         label +
-        (item.credited_here ? t(" · 이번 분기 실적", " · Credited this quarter") : ""),
+        (item.credited_here
+          ? data.annual
+            ? t(" · 올해 실적", " · Credited this year")
+            : t(" · 이번 분기 실적", " · Credited this quarter")
+          : ""),
       section,
     );
     const info = el("details", "", null, section);
@@ -719,12 +831,103 @@ function createRecap(host) {
     }
     el("code", "", t("사례 버전 ", "Revision ") + item.revision, info);
   }
+  function annualDetails(year, parent) {
+    function block(title) {
+      const section = el("article", "case", null, parent);
+      el("h4", "", title, section);
+      return section;
+    }
+    const scope = block(t("검토 범위", "Coverage"));
+    el(
+      "p",
+      "",
+      year.year +
+        " · " +
+        t(
+          "기록 " + year.recorded_months + "개월 · 미확인 " + year.unknown_months.length + "개월",
+          year.recorded_months + " months with records · " + year.unknown_months.length + " unknown",
+        ),
+      scope,
+    );
+    el(
+      "p",
+      "",
+      t(
+        "근거는 사례·후보의 중복을 뺀 원문과 직접 지정한 증빙을 합한 수입니다. 미확인 월에는 실적 유무를 판단하지 않습니다.",
+        "Evidence counts distinct case and candidate sources plus manual references. Unknown months have no assumed outcome.",
+      ),
+      scope,
+    );
+    if (year.representative_ids.length) {
+      const featured = block(t("대표 사례와 후보", "Featured cases and candidates"));
+      featured.classList.add("annual-picks");
+      for (const id of year.representative_ids) {
+        const item = data.portfolio.cases.find((c) => c.case_id === id);
+        const pick = el("details", "", null, featured);
+        const title = item.topic.replace(/^Projects\//, "") + " · " + item.title;
+        el("summary", "", title, pick);
+        caseArticle(item, pick);
+      }
+    }
+    if (year.top_projects.length) {
+      const projects = block(t("후보가 많은 프로젝트", "Projects by candidate count"));
+      for (const p of year.top_projects)
+        el(
+          "p",
+          "",
+          p.topic.replace(/^Projects\//, "") + " · " + number(p.candidates) + t("건", " candidates"),
+          projects,
+        );
+    }
+    if (!year.statements.length)
+      el(
+        "p",
+        "quiet",
+        t(
+          "올해에 귀속된 확정 사례가 없습니다. 전체 탭에서 후보와 근거를 검토하세요.",
+          "No confirmed cases credited this year. Check candidates and sources under All.",
+        ),
+        parent,
+      );
+    for (const s of year.statements) {
+      const article = block(s.topic.replace(/^Projects\//, ""));
+      for (const [title, value] of [
+        [t("커리어 문장", "Career statement"), s.career_statement],
+        [t("내 역할", "My role"), s.role],
+        [t("판단이 바뀐 계기", "Turning point"), s.turning_point],
+        [t("내 판단", "Decision"), s.decision],
+      ]) {
+        if (!value) continue;
+        el("strong", "", title, article);
+        el("p", "", value, article);
+      }
+      el("code", "", t("사례 ", "Case ") + s.case_id, article);
+      el("code", "", t("근거 ", "Evidence ") + s.sources.join(" · "), article);
+    }
+    for (const m of year.metrics) {
+      const article = block(m.metric + " · " + t("합계", "Total"));
+      el("p", "", m.before + " → " + m.after + " " + m.unit, article);
+      for (const k of ["baseline", "conditions", "sample_size", "exclusions"])
+        if (m[k]) el("p", "", t(fieldLabels[k], k.replaceAll("_", " ")) + " · " + m[k], article);
+      el("code", "", t("사례 ", "Cases ") + m.case_ids.join(" · "), article);
+    }
+    if (year.manual_sources.length) {
+      const sources = block(t("직접 지정한 증빙", "Manual references"));
+      for (const ref of year.manual_sources)
+        el("p", "", ref.date + " · " + ref.topic + " · " + ref.source, sources);
+    }
+    if (year.corrections.length) {
+      const updates = block(t("원문 정정", "Source corrections"));
+      for (const link of year.corrections)
+        el("code", "", link.date + " · " + link.source_id + " → " + link.superseded_by, updates);
+    }
+  }
   $("portfolio").onclick = () => {
     const review = data.portfolio;
     const dialog = $("drawer");
     tone(dialog, { color: 0 });
     $("drawer-label").textContent = fullLabel(current);
-    $("drawer-title").textContent = t("분기 포트폴리오", "Quarterly portfolio");
+    $("drawer-title").textContent = reviewTitle();
     const host = $("entries");
     host.replaceChildren();
     el(
@@ -738,6 +941,15 @@ function createRecap(host) {
     );
     const tabs = el("div", "tabs", null, host);
     const results = el("div", "results", null, host);
+    if (data.annual) {
+      const tab = el("button", "", t("연간 요약", "Overview"), tabs);
+      tab.onclick = () => {
+        for (const b of tabs.children) b.setAttribute("aria-pressed", String(b === tab));
+        results.replaceChildren();
+        host.scrollTop = 0;
+        annualDetails(data.annual, results);
+      };
+    }
     const filters = [
       [t("전체", "All"), () => true],
       [t("확정 실적", "Credited"), (c) => c.credited_here],
@@ -1055,7 +1267,7 @@ function createRecap(host) {
           " 프로젝트를 선택하면 월별 비중과 대표 후보를 볼 수 있습니다.",
           " Select a project to see monthly shares and highlights.",
         )
-      : (quarter(current)
+      : (overview(current)
           ? t("월별 대표 후보를 모았습니다.", "Highlights are collected from each month.")
           : t("프로젝트당 최대 3건을 선별합니다.", "Up to three highlights per project.")) +
         t(" 직접 검토한 사례만 확정으로 표시합니다.", " Only cases you confirm count as confirmed.");
@@ -1077,6 +1289,7 @@ function createRecap(host) {
     groups = [];
     for (const id of [
       "entries",
+      "year-flow",
       "portfolio",
       "board",
       "map",

@@ -29,6 +29,7 @@ py-modules = [
     "agent_cli",
     "atomic_io",
     "career_cases",
+    "annual_recap",
     "portfolio",
     "codex_hooks",
     "collection_content",

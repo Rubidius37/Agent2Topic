@@ -453,7 +453,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 periods = query.get("period", [])
                 if len(periods) != 1:
-                    raise ReviewError("Select one month or quarter.", HTTPStatus.BAD_REQUEST)
+                    raise ReviewError("Select one month, quarter or year.", HTTPStatus.BAD_REQUEST)
                 index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
                                      "organizer_metadata.json")
                 try:
