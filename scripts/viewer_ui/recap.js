@@ -182,7 +182,7 @@ function createRecap(host) {
   const annual = (p) => /^\d{4}$/.test(p);
   const overview = (p) => annual(p) || quarter(p);
   const valid = (p) => /^(?!0000)\d{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]))?$/.test(p);
-  const viewFor = (p) => (overview(p) ? "map" : "grid");
+  const viewFor = () => "map";
   const dayMode = () => $("area").value === "days";
   const units = () => (dayMode() ? t("일", " d") : t("건", " records"));
   const sum = (a) => a.reduce((s, v) => s + v, 0);
@@ -254,9 +254,10 @@ function createRecap(host) {
     $("next").disabled = !shift(current, 1);
   }
   function translate() {
-    const views = overview(current) ? ["map-mode", "grid", "kanban"] : ["grid", "kanban", "map-mode"];
+    const views = ["map-mode", "grid", "kanban"];
     $("modes").replaceChildren(...views.map($));
     const names = {
+      "switch-section": homeMode ? t("내 결산", "My recaps") : t("홈", "Home"),
       "period-label": annual(current)
         ? t("연간 결산", "Annual recap")
         : quarter(current)
@@ -292,7 +293,7 @@ function createRecap(host) {
     }
     $("area").options[0].textContent = t("후보 수 기준", "By candidates");
     $("area").options[1].textContent = t("기록일 수 기준", "By active days");
-    fillPeriodOptions();
+    if (!homeMode) fillPeriodOptions();
   }
   function yearFlow(year, panel) {
     const names = {
@@ -683,6 +684,7 @@ function createRecap(host) {
     if (row.review_state === "confirmed") el("b", "confirmed", t("확정", "Confirmed"), parent);
   }
   function cta(g) {
+    if (homeMode) return t("기록 탐색", "Explore records");
     return g.picks.length
       ? t("대표 후보 " + g.picks.length + "건 보기", "View highlights (" + g.picks.length + ")")
       : t("기록 살펴보기", "View records");
@@ -789,6 +791,7 @@ function createRecap(host) {
     el("span", "", item.topic.replace(/^Projects\//, ""), meta);
     el("span", "review", t(states[item.review_state], englishStates[item.review_state]), meta);
     el("h4", "", item.title, section);
+    sourceButtons(item, section);
     function pair(key, value) {
       if (!value) return;
       el("strong", "", key, section);
@@ -1022,6 +1025,7 @@ function createRecap(host) {
           if (row.review_state !== "confirmed")
             el("span", "review", t(states[row.review_state], englishStates[row.review_state]), meta);
           el("h4", "", row.title, item);
+          sourceButtons(row, item);
           if (row.fields?.outcome || row.excerpt) el("p", "", row.fields?.outcome || row.excerpt, item);
           const info = el("details", "", null, item);
           el(
@@ -1133,14 +1137,15 @@ function createRecap(host) {
   function wire(b, g) {
     tone(b, g);
     b.setAttribute("aria-label", g.description);
-    b.setAttribute("aria-haspopup", "dialog");
+    if (!homeMode) b.setAttribute("aria-haspopup", "dialog");
     b.onpointerenter = () => hilite(g);
     b.onpointerleave = () => hilite(null);
     b.onfocus = () => hilite(g);
     b.onblur = () => hilite(null);
     b.onclick = () => {
       hilite(null);
-      details(g);
+      if (homeMode) drill(g.path, g.path.length === trail.length);
+      else details(g);
     };
     if (g.tile === b)
       b.onpointermove = (e) => {
@@ -1183,7 +1188,7 @@ function createRecap(host) {
     const wide = w >= 247 && h >= 202;
     b.classList.add(wide ? "wide" : "mid");
     const head = el("div", "map-head", null, b);
-    const title = el("h3", "", short, head);
+    const title = el("h3", "", short.replaceAll("/", "/\u200b"), head);
     const font = Math.min(wide ? 25 : 18, Math.max(15, (w - (wide ? 92 : 24)) / (short.length * 0.57)));
     title.style.fontSize = font + "px";
     mark(head, g);
@@ -1195,7 +1200,7 @@ function createRecap(host) {
       const row = g.picks[0];
       const tag = el("span", "", null, pick);
       icon(tag, "mark");
-      el("span", "", date(row.date) + t(" · 대표 후보", " · Highlight"), tag);
+      el("span", "", (row.date ? date(row.date) : "") + (homeMode ? t(" · 최근 기록", " · Latest") : t(" · 대표 후보", " · Highlight")), tag);
       el("div", "", headline(row, g), pick);
     }
     if (wide && h >= 210) monthBars(g, b);
@@ -1224,6 +1229,7 @@ function createRecap(host) {
   }
   function distribution() {
     plots = compute();
+    $("map").replaceChildren();
     $("list").replaceChildren();
     for (const g of plots) {
       const b = el("button", "project-item", null, $("list"));
@@ -1307,7 +1313,197 @@ function createRecap(host) {
       return data?.period === period;
     },
   });
+  let sourceRequest = 0;
+  const reader = $("source-reader");
+  function closeSource() {
+    sourceRequest++;
+    if (reader.open) reader.close();
+    $("source-body").replaceChildren();
+    $("source-label").textContent = "";
+  }
+  $("source-close").onclick = closeSource;
+  reader.onclose = () => { if (!reader.open) closeSource(); };
+  reader.onclick = (event) => { if (event.target === reader) closeSource(); };
+  async function readSource(sid, label) {
+    const id = ++sourceRequest;
+    const body = $("source-body");
+    $("source-label").textContent = label;
+    $("source-close").setAttribute("aria-label", t("닫기", "Close"));
+    body.textContent = t("불러오는 중…", "Loading…");
+    if (!reader.open) reader.showModal();
+    body.scrollTop = 0;
+    try {
+      const res = await fetch("/api/source?id=" + encodeURIComponent(sid), { cache: "no-store" });
+      if (!res.ok) throw Error();
+      const source = await res.json();
+      if (id !== sourceRequest || !reader.open || !host.check(source)) return;
+      body.innerHTML = host.markdown(source.content, source.path);
+    } catch {
+      if (id === sourceRequest) body.textContent = t(
+        "원문이 변경되었거나 열 수 없습니다. 색인을 갱신해 주세요.",
+        "This record changed or is unavailable. Refresh the index.",
+      );
+    }
+  }
+  function sourceButtons(row, parent) {
+    const ids = row.sources || [row.source_id];
+    ids.forEach((sid, i) => {
+      if (!sid) return;
+      const label = t("원문 보기", "Read source") + (ids.length > 1 ? " " + (i + 1) : "");
+      el("button", "read-source", label, parent).onclick = () => readSource(sid, row.title);
+    });
+  }
+
+  let homeMode = false;
+  let trail = [];
+  function setHome(on) {
+    homeMode = on;
+    page.classList.toggle("home", on);
+    page.classList.remove("leaf");
+    $("explore").hidden = $("feed").hidden = !on;
+    $("modes").hidden = $("prev").hidden = $("next").hidden = on;
+    if (on) {
+      page.classList.remove("yearly");
+      $("year-flow").hidden = $("portfolio").hidden = $("notice").hidden = true;
+      $("arrows").hidden = $("filter-choice").hidden = board.hidden = true;
+    }
+  }
+  function home(lang) {
+    clear();
+    language = lang;
+    setHome(true);
+    direct = false;
+    trail = [];
+    current = localMonth();
+    mode = "map";
+    $("documents-page").hidden = true;
+    page.hidden = $("screen").hidden = false;
+    $("waiting").hidden = true;
+    $("area").value = "count";
+    const periods = new Set();
+    for (const { date: d } of host.rows()) {
+      if (!valid(d.slice(0, 7))) continue;
+      const y = d.slice(0, 4);
+      periods.add(y);
+      periods.add(y + "-Q" + Math.ceil(Number(d.slice(5, 7)) / 3));
+      periods.add(d.slice(0, 7));
+    }
+    el("option", "", "", $("period")).value = "";
+    for (const p of [...periods].sort().reverse()) el("option", "", fullLabel(p), $("period")).value = p;
+    $("period").value = "";
+    window.history.replaceState(null, "", "/");
+    renderHome();
+    page.scrollTop = 0;
+  }
+  let direct = false;
+  function drill(path, onlyDirect = false) {
+    direct = onlyDirect;
+    trail = path;
+    renderHome();
+    page.scrollTop = 0;
+    $("crumbs").children[0].focus({ preventScroll: true });
+  }
+  function matchesPeriod(d, p) {
+    if (!quarter(p)) return d.startsWith(p);
+    return d.startsWith(p.slice(0, 4)) && Math.ceil(Number(d.slice(5, 7)) / 3) === Number(p.at(-1));
+  }
+  function renderHome() {
+    translate();
+    document.title = "Agent2Topic · " + t("홈", "Home");
+    $("period-label").textContent = t("기록 탐색", "Explore");
+    $("period").setAttribute("aria-label", t("기록 기간", "Record period"));
+    $("period").title = $("period").getAttribute("aria-label");
+    for (const opt of $("period").children) opt.textContent = opt.value ? fullLabel(opt.value) : t("전체 기간", "All time");
+    $("area").options[0].textContent = t("기록 수 기준", "By records");
+    const input = $("find-record");
+    input.placeholder = t("제목, 주제, 날짜 검색", "Search titles, topics, dates");
+    input.setAttribute("aria-label", input.placeholder);
+    const terms = input.value.trim().toLowerCase().split(/\s+/);
+    const period = $("period").value;
+    const rows = host.rows().filter((r) =>
+      matchesPeriod(r.date, period) && trail.every((part, i) => r.category[i] === part) &&
+      (!direct || r.category.length === trail.length) &&
+      terms.every((term) => [r.title, r.date, ...r.category].join(" ").toLowerCase().includes(term))
+    ).sort((a, b) => b.date.localeCompare(a.date));
+    const crumbs = $("crumbs");
+    crumbs.replaceChildren();
+    el("button", "", t("전체 기록", "All records"), crumbs).onclick = () => drill([]);
+    const nameOf = (path) => path.join("/").replace(/^Projects\//, "") || t("미분류", "Unclassified");
+    for (let i = trail.length === 1 ? 1 : 2; i <= trail.length; i++) {
+      el("span", "", "›", crumbs);
+      const label = i === 2 ? nameOf(trail.slice(0, i)) : trail[i - 1];
+      el("button", "", label, crumbs).onclick = () => drill(trail.slice(0, i), false);
+    }
+    $("home-heading").textContent = trail.length ? trail.at(-1) : t("프로젝트 지도", "Project map");
+    if (direct) el("span", "", t("직접 기록", "Direct records"), crumbs);
+    const dates = [...new Set(rows.map((r) => r.date).filter(Boolean))];
+    $("home-stats").textContent = number(rows.length) + t("건", " records") +
+      (dates.length ? "   ·   " + number(dates.length) + t("일", " days") + "   ·   " + dates.at(-1) + " – " + dates[0] : "");
+    const buckets = new Map();
+    const depth = trail.length ? trail.length + 1 : 2;
+    const hasChildren = rows.some((r) => r.category.length > trail.length);
+    if (hasChildren) for (const row of rows) {
+      const path = row.category.slice(0, depth);
+      const key = JSON.stringify(path);
+      if (!buckets.has(key)) {
+        const topic = path.join("/");
+        const name = !trail.length ? nameOf(path) :
+          path.length === trail.length ? t("이 주제에 직접 기록", "Direct records") : path.at(-1);
+        buckets.set(key, { path, name, topic, rows: [], picks: [row], ...identity(topic) });
+      }
+      buckets.get(key).rows.push(row);
+    }
+    groups = [...buckets.values()];
+    const months = [...new Set(dates.map((d) => d.slice(0, 7)))].slice(0, 12).reverse();
+    data = { entries: rows, annual: true, month_counts: Object.fromEntries(months.map((m) => [m, 0])) };
+    const label = trail.length ? t("하위 주제", "Subtopics") : t("프로젝트", "Projects");
+    $("projects-label").textContent = label;
+    $("count").textContent = groups.length;
+    $("directory-title").textContent = label + t("별 비중", " shares");
+    $("panorama").hidden = $("area-choice").hidden = !groups.length;
+    page.classList.toggle("leaf", !groups.length);
+    $("no-entries").hidden = !!rows.length;
+    $("no-entries").textContent = t("이 조건에 맞는 기록이 없습니다.", "No matching records.");
+    distribution();
+    renderFeed(rows);
+    $("caption").textContent = t("열람 가능한 기록 전체를 표시합니다. 결산에는 포함 설정이 적용됩니다.",
+      "Shows all visible records. Recaps follow your inclusion settings.");
+  }
+  function renderFeed(rows) {
+    const feed = $("feed");
+    feed.replaceChildren();
+    if (!rows.length) return;
+    el("h2", "", t("최근 기록", "Recent records"), feed);
+    const list = el("div", "records", null, feed);
+    const more = el("button", "load", t("더 보기", "Show more"), feed);
+    let cursor = 0;
+    more.onclick = () => {
+      for (const row of rows.slice(cursor, cursor + 18)) {
+        const b = el("button", "record", null, list);
+        const topic = row.category.slice(0, 2).join("/");
+        const badge = el("span", "badge", null, b);
+        const g = identity(topic);
+        tone(b, g);
+        mark(badge, g);
+        const info = el("span", "", null, b);
+        el("small", "", row.category.join(" / ").replace(/^Projects \/ /, ""), info);
+        el("strong", "", row.title || row.date, info);
+        el("time", "", row.date, b);
+        b.onclick = () => readSource(row.source_id, row.title);
+      }
+      cursor += 18;
+      more.hidden = cursor >= rows.length;
+    };
+    more.onclick();
+  }
+  $("find-record").oninput = renderHome;
+  $("switch-section").onclick = () => homeMode
+    ? open(language, $("period").value ? "?period=" + $("period").value : "")
+    : home(language);
   function clearResults() {
+    closeSource();
+    for (const id of ["crumbs", "feed", "home-heading", "home-stats"]) $(id).replaceChildren();
+    $("find-record").value = "";
     wrapped.clear();
     if ($("drawer").open) $("drawer").close();
     hilite(null);
@@ -1342,6 +1538,7 @@ function createRecap(host) {
   }
   async function load(period, view = viewFor(period), project = "") {
     const id = ++request;
+    setHome(false);
     clearResults();
     current = period;
     mode = view;
@@ -1391,18 +1588,19 @@ function createRecap(host) {
   };
   $("recap-lang").onclick = () => {
     language = host.language();
+    if (homeMode) return renderHome();
     translate();
     if (!data) return load(current, mode);
     fillProjects($("project").value);
     summary();
     render();
   };
-  $("recap-refresh").onclick = () => load(current, mode, $("project").value);
+  $("recap-refresh").onclick = () => homeMode ? host.refresh() : load(current, mode, $("project").value);
   $("prev").onclick = () => load(shift(current, -1));
   $("next").onclick = () => load(shift(current, 1));
-  $("period").onchange = () => load($("period").value);
+  $("period").onchange = () => homeMode ? renderHome() : load($("period").value);
   $("project").onchange = render;
-  $("area").onchange = render;
+  $("area").onchange = () => homeMode ? renderHome() : render();
   for (const [id, value] of [
     ["grid", "grid"],
     ["kanban", "kanban"],
@@ -1415,5 +1613,5 @@ function createRecap(host) {
   }
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(drawMap).observe($("map"));
   else window.addEventListener("resize", drawMap);
-  return { open, clear };
+  return { open, home, clear };
 }

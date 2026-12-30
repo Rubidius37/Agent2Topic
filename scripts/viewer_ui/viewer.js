@@ -96,6 +96,7 @@
     els.appTitle.textContent = t("title");
     const ko = state.lang === "ko";
     els.recapLabel.textContent = ko ? "내 결산" : "My recaps";
+    document.getElementById("my-home").textContent = ko ? "홈" : "Home";
     renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");
@@ -382,6 +383,7 @@
       const cleanLabel = label.replace(/\\([\[\]\\])/g, "$1");
       const resolved = resolveRelativeTarget(currentFilePath, rawUrl);
       if (resolved.external) {
+        if (!/^(?:https?:|mailto:|#)/i.test(resolved.url)) return cleanLabel;
         return `<a href="${escapeHtml(resolved.url)}" target="_blank" rel="noopener noreferrer">${cleanLabel}</a>`;
       }
       if (resolved.isMarkdown) {
@@ -689,10 +691,14 @@
     els.tocList.parentElement.scrollTop = 0;
   }
 
+  let homeRows = [];
   const recaps = createRecap({
+    rows: () => homeRows,
+    markdown: (text, path) => renderMarkdownToHtml(text, path, false, []),
+    refresh: () => loadTree(true),
     documents() {
       document.getElementById("documents-page").hidden = false;
-      if (window.history) window.history.replaceState(null, "", "/");
+      if (window.history) window.history.replaceState(null, "", "/documents");
       document.title = t("title");
       if (!state.currentPath && state.defaultFile) return openFile(state.defaultFile, true);
       els.recaps.focus();
@@ -711,6 +717,15 @@
     },
   });
   let readerRequest = 0;
+  document.getElementById("source-body").addEventListener("click", (e) => {
+    const path = e.target.closest("a")?.getAttribute("data-md-path");
+    if (!path) return;
+    e.preventDefault();
+    recaps.clear();
+    document.getElementById("documents-page").hidden = false;
+    window.history.replaceState(null, "", "/documents");
+    openFile(path, true);
+  });
 
   function remember(path, pushHistory) {
     if (pushHistory && state.history[state.historyIndex] !== path) {
@@ -765,6 +780,8 @@
   let disconnected = false;
 
   function discardPrivateView() {
+    disconnected = true;
+    homeRows = [];
     recaps.clear();
     document.body.replaceChildren();
     window.location.reload();
@@ -802,12 +819,15 @@
         state.lang = data.language === "en" ? "en" : "ko";
       }
       state.sections = data.sections || [];
+      homeRows = data.home || [];
       state.defaultFile = data.default_file;
       state.reviewEntries = data.review_entries || [];
       if (!state.reviewEntries.length) state.reviewOnly = false;
       applyLanguageUI();
       if (selectDefault && window.location.pathname === "/recap") {
         await recaps.open(state.lang, window.location.search);
+      } else if (selectDefault && window.location.pathname !== "/documents" && (homeRows.length || !data.default_file)) {
+        recaps.home(state.lang);
       } else if (selectDefault && !state.currentPath && data.default_file) {
         await openFile(data.default_file, true);
       }

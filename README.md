@@ -221,7 +221,7 @@ Merge the event handlers in [hooks.json](https://github.com/Rubidius37/Agent2Top
 a2t view
 ```
 
-Opens `http://127.0.0.1:8000` with folder tree navigation, real-time filtering, on-page TOC, and Markdown HTML rendering. Closing all browser tabs automatically stops the server after 3 seconds.
+Opens `http://127.0.0.1:8000` with the project heatmap. Choose **Documents** for folder tree navigation, real-time filtering, an on-page TOC and rendered Markdown. Closing all browser tabs automatically stops the server after 3 seconds.
 
 Daily logs open **By topic**. The article and outline group repeated H1–H5 paths in first-seen order. Each topic lists its own H6 entries before its subtopics. **Chronological** uses the sequence in source ID comments to restore recording order within the file. Unnumbered entries appear first in file order. **Markdown** shows the file as stored. Inserting entries can shift line numbers, so use source IDs for references. Switching views never rewrites a log or changes source IDs.
 
@@ -279,7 +279,9 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-Open **My recaps** and select a month, quarter or year. Months open in **Cards**. Quarters and years open in **Heatmap**. Switch between **Cards**, **Kanban** and **Heatmap** for any period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
+The viewer opens on a project heatmap of all visible records. Filter by period or search titles, topics and dates. Choose a project and subtopic, then open a single verified record from the list. **Documents** opens the folder reader. Recap-only exclusions remain readable on Home. Blocked sessions and topics stay hidden.
+
+Open **My recaps** and select a month, quarter or year. All periods start in **Heatmap**. Switch between **Heatmap**, **Cards** and **Kanban** for any period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
 
 Size heatmap tiles by candidate count or by active days per project. A day with work on two projects counts once for each. The project list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
 
@@ -346,7 +348,7 @@ Generated drafts live under `Career/private/annual/`. User annotations stay sepa
 
 ### Wrapped and offline portfolios
 
-Open **My recaps → Wrapped** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Playback advances every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. **Video** renders a silent, private activity summary from counts only. **Public preview** is separate and lists only current approvals.
+Open **My recaps → Wrapped** to play responsive cards. Switch month, quarter and year, use the arrow keys or Home and End, or pause to inspect evidence. Playback advances every six seconds. Opening evidence or hiding the tab pauses playback. Reduced motion starts paused. **Video** renders a private activity summary. Annual stories show project names and omit journal text. **Public preview** lists only current approvals.
 
 Annual Wrapped looks for up to seven patterns in eligible candidates. These include consecutive days,
 a change of monthly leader, projects recorded together, recurring activity types, the most projects
@@ -359,6 +361,8 @@ The private annual movie can pause for a calendar tap, a prediction on a bar cha
 Select **쭉 이어 보기** to watch continuously. **Save private HTML** keeps the video and interactions in one
 offline file. Use a JavaScript-enabled browser. The file includes personal statistics and stays independent
 of later privacy changes. Plain MP4 and approved portfolio exports play without prompts.
+
+Start the annual movie to hear transition and touch effects. Pick music in the player for the current playback only. For automatic offline music, set `AGENT2TOPIC_MUSIC_DIR` to an absolute, dedicated folder before launching the viewer. Only use tracks suitable for embedding. The full selected track travels with the private HTML. A matching year filename such as `2026.mp3` takes priority. Other four-digit years are reserved. Remaining tracks rotate by year in filename order. One track repeats every year. Supported files are MP3, M4A, OGG and WAV up to 12 MiB each, subject to browser support. Sound effects work without music.
 
 The interactive cards and portfolio HTML require no extra packages. For PDF and PNG, install `python -m pip install "agent2topic[export]"` and a Korean-capable TrueType font such as Malgun Gothic or NanumGothic. The CLI accepts an embeddable font via `--font`. Video also requires FFmpeg with libx264 on PATH.
 

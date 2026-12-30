@@ -504,7 +504,7 @@ function createWrapped({
     const info = el(
       "p",
       "",
-      t("집계 숫자만으로 비공개 영상을 만드는 중입니다.", "Rendering a private, counts-only video…"),
+      t("개인용 영상을 만드는 중입니다.", "Rendering your private movie…"),
       host,
     );
     try {
@@ -513,7 +513,8 @@ function createWrapped({
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true }),
+        body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true,
+          personal: !!data.annual, music: !!data.annual }),
       });
       if (!res.ok) throw Error();
       const blob = await res.blob();
@@ -523,7 +524,10 @@ function createWrapped({
       frame.title = t("개인용 Wrapped 영상", "Private Wrapped movie");
       videoUrl = URL.createObjectURL(blob);
       frame.src = videoUrl;
-      info.textContent = t("비공개 · 프로젝트명과 원문 제외", "Private · Counts only");
+      info.textContent = (data.annual && data.wrapped_stories?.length
+        ? t("개인용 HTML · 프로젝트명 포함", "Private HTML · Includes project names")
+        : t("개인용 HTML · 집계만 포함", "Private HTML · Counts only")) +
+        (res.headers?.get("X-Wrapped-Music") === "1" ? t(" · 음원 포함", " · Includes music") : "");
       const save = el("a", "w-action", t("개인용 HTML 저장", "Save private HTML"), nav);
       save.href = videoUrl;
       save.download = "wrapped-private-" + data.period + ".html";

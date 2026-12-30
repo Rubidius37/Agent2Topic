@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import re
 from pathlib import Path
 import sys
 import time
@@ -14,6 +15,7 @@ import urllib.parse
 import webbrowser
 import visibility
 import career_cases
+import hierarchical_classifier as hc
 
 from atomic_io import filesystem_path
 from document_utils import normalize_rel_path, source_date_key
@@ -22,6 +24,8 @@ from review_ops import (
     DASHBOARD_CLOSE_GRACE_SECONDS,
     DASHBOARD_SESSION_ID_RE,
     DashboardLifecycle,
+    clean_source_preview,
+    locate_source_unit,
     ReviewError,
     is_allowed_local_host,
     is_local_origin,
@@ -199,6 +203,50 @@ def _access(vault_dir, metadata=None):
         raise ReviewError("Privacy settings require a refresh.", HTTPStatus.FORBIDDEN) from exc
 
 
+def _home_row(state, sid, entry):
+    # Reading a document and including it in a career recap are separate choices.
+    if not re.fullmatch(r"[0-9a-f]{8,64}", sid) or not entry.get("source_fingerprint"):
+        return None
+    paths = visibility.paths(entry)
+    heading = entry.get("source_heading_path") or []
+    primary = entry.get("primary_category") or (paths[0] if paths else heading[:-1])
+    if (sid in state.retired or entry.get("state") == "superseded"
+            or state.hidden(sid, [primary, heading, *paths], entry.get("session"))):
+        return None
+    title = entry.get("source_heading") or ""
+    category = list(primary)
+    if len(category) > 2 and category[-1] == title:
+        category.pop()
+    return dict(source_id=sid, title=title, date=entry.get("date") or "", category=category)
+
+
+def read_workspace_source(vault_dir, sid):
+    """Read just one unchanged indexed unit, never a surrounding daily file."""
+    try:
+        index = Path(resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)) / "organizer_metadata.json"
+        metadata = load_metadata(str(index))
+        state = _access(vault_dir, metadata)
+        version = state.revision + state.choices_version + state.cases_version
+        entry = metadata["entries"][sid]
+        if not _home_row(state, sid, entry):
+            raise ValueError()
+        path = entry["source_path"]
+        _, normalized = resolve_safe_workspace_path(vault_dir, path)
+        if normalized != path or not path.startswith("Daily_Logs/") or not path.endswith(".md"):
+            raise ValueError()
+        tree = hc.parse_rules_from_markdown(Path(vault_dir) / "Classification_Rules.md")
+        if tree.errors:
+            raise ValueError()
+        *_, unit = locate_source_unit(vault_dir, tree, sid, entry, parse_cache={"visibility": state})
+        if (hc.source_unit_fingerprint(unit) != entry["source_fingerprint"]
+                or list(unit.heading_path) != entry.get("source_heading_path")
+                or visibility.revision(vault_dir) != version):
+            raise ValueError()
+        return dict(visibility=version, path=path, content=clean_source_preview(unit.content))
+    except (KeyError, ValueError, RuntimeError, ReviewError, OSError):
+        raise ReviewError("Source unavailable. Check the index.", HTTPStatus.NOT_FOUND) from None
+
+
 def build_workspace_tree(vault_dir, metadata_path=None):
     vault_real = os.path.realpath(vault_dir)
     if metadata_path is None:
@@ -268,6 +316,8 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         "default_file": default_file,
         "stats": stats,
         "review_entries": _review_entries(metadata, sections),
+        "home": [row for sid, entry in metadata.get("entries", {}).items()
+                 if (row := _home_row(state, sid, entry))],
         "sections": sections,
     }
 
@@ -425,7 +475,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         path = parsed.path
         try:
             self.validate_request_security()
-            if path in {"/", "/index.html", "/recap"}:
+            if path in {"/", "/index.html", "/recap", "/documents"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
             elif path in {"/viewer.css", "/recap.css", "/wrapped.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
@@ -462,6 +512,11 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                     raise ReviewError("Recap unavailable. Check the period and index.",
                                       HTTPStatus.CONFLICT) from None
                 self.send_json(report)
+            elif path == "/api/source":
+                ids = urllib.parse.parse_qs(parsed.query, keep_blank_values=True).get("id", [])
+                if len(ids) != 1 or not re.fullmatch(r"[0-9a-f]{8,64}", ids[0]):
+                    raise ReviewError("Select one source.", HTTPStatus.BAD_REQUEST)
+                self.send_json(read_workspace_source(self.vault_dir, ids[0]))
             elif path == "/api/file":
                 qs = urllib.parse.parse_qs(parsed.query)
                 raw_target = qs.get("path", [""])[0]
@@ -485,7 +540,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             )
 
     def send_activity(self):
-        # Only aggregate counts are rendered. No approval or persistent export is created.
+        # The encoder gets counts only. Project names require a separate private HTML request.
         import recap_activity
         try:
             payload = self.read_json_payload()
@@ -495,17 +550,21 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 raise ValueError()
             index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
                                  "organizer_metadata.json")
+            interactive = payload.get("interactive") is True
+            personal = interactive and payload.get("personal") is True and len(period) == 4
             def read():
                 report = career_cases.show(self.vault_dir, index, period, viewer=True)
                 if report["visibility"] != revision:
                     raise ValueError()
-                return recap_activity.counts(report)
-            stats = read()
+                return recap_activity.counts(report), recap_activity.scene_names(report) if personal else None
+            stats, names = read()
             movie = recap_activity.movie(stats)
-            interactive = payload.get("interactive") is True
+            music = None
             if interactive:
-                movie = recap_activity.interactive(stats, movie)
-            if read() != stats:
+                if personal and payload.get("music") is True:
+                    music = recap_activity.soundtrack(period)
+                movie = recap_activity.interactive(stats, movie, names=names, music=music)
+            if read() != (stats, names):
                 raise ValueError()
         except ReviewError as exc:
             return self.send_error_json(exc)
@@ -513,6 +572,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             return self.send_error_json(ReviewError("Check activity, font and video support.", HTTPStatus.CONFLICT))
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8" if interactive else "video/mp4")
+        self.send_header("X-Wrapped-Music", "1" if music else "0")
         self.send_header("Content-Length", str(len(movie)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

@@ -1,6 +1,8 @@
 """Animated private recap. The renderer receives counts only, never project names or entries."""
 
 from functools import lru_cache
+from pathlib import Path
+import os
 import math
 
 from recap_video import W, H, FPS, _ease, encode_frames, player
@@ -57,8 +59,42 @@ def cues(stats):
     return events
 
 
-def interactive(stats, video):
-    return player(stats["period"], video, cues=cues(stats))
+def scene_names(report):
+    """Personal HTML only. Do not feed titles, notes or names to the video encoder."""
+    return [[topic.removeprefix("Projects/") for topic in story.get("topics", ())][:4]
+            for story in report.get("wrapped_stories", ())]
+
+
+def soundtrack(year):
+    """A dedicated opt-in directory. Never scan the workspace or a media library."""
+    directory = os.environ.get("AGENT2TOPIC_MUSIC_DIR")
+    if not directory or len(year) != 4 or not year.isdigit():
+        return None
+    types = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav"}
+    limit = 12 * 1024 * 1024
+    try:
+        root = Path(directory)
+        if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+            return None
+        tracks = sorted((p for p in root.iterdir() if p.suffix.lower() in types
+                         and not p.is_symlink() and p.is_file() and p.resolve().parent == root.resolve()
+                         and 0 < p.stat().st_size <= limit), key=lambda p: (p.name.casefold(), p.name))
+        pool = [p for p in tracks if not (len(p.stem) == 4 and p.stem.isdigit())]
+        track = next((p for p in tracks if p.stem == year), None)
+        if track is None and pool:
+            track = pool[int(year) % len(pool)]
+        if track:
+            with track.open("rb") as stream:
+                raw = stream.read(limit + 1)
+            if 0 < len(raw) <= limit:
+                return types[track.suffix.lower()], raw
+    except OSError:
+        pass
+    return None
+
+
+def interactive(stats, video, *, names=None, music=None):
+    return player(stats["period"], video, cues=cues(stats), names=names, music=music)
 
 
 def _caption(kind, values):
@@ -81,30 +117,84 @@ def _caption(kind, values):
     raise ValueError("Unknown story.")
 
 
-def _story_art(draw, text, kind, values, reveal, accent, ink):
+def _story_art(draw, text, kind, values, reveal, accent, ink, t):
+    # A distinct visual motif per fact. Time continues after the number lands.
+    gold, coral = "#ffb835", "#ff785c"
+
+    def dot(x, y, radius, fill, outline=None):
+        draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill, outline, width=3)
+
+    def star(x, y, r, angle=0, fill=gold):
+        draw.polygon([(x + r * scale * math.cos(angle + j * math.pi/4),
+                       y + r * scale * math.sin(angle + j * math.pi/4))
+                      for j, scale in enumerate([1, .32] * 4)], fill)
+
     if kind == "overtake":
         _, a, b, c, d = values
         for k, (left, right) in enumerate(((a, c), (b, d))):
-            y = 566 + k * 105
+            y = 572 + k * 121
+            color = accent if not k else coral
             text(54, y, "AB"[k], 37, ink, True)
-            width = int(610 * (left + (right - left) * reveal) / max(a, b, c, d))
-            draw.rounded_rectangle((125, y+60, 125+max(2, width), y+80), 10, fill=accent)
-            text(125, y, f"{left:,} → {right:,}", 38, ink, True)
-        return
-    amount = total = values[0]
-    if kind in ("duet", "signature"):
-        amount, total = values[-2:]
-    # Each mark represents one day (one project on the crossroads card).
-    # A dense single day may have more projects than can be drawn individually.
-    if total > 366:
-        return
-    columns = 7 if kind == "streak" and total <= 70 else math.ceil(total / math.ceil(total / 24))
-    cell = min(68, 740 // columns)
-    height = min(cell, 54, 248 // math.ceil(total / columns))
-    for k in range(total):
-        x, y = 56 + k % columns * cell, 540 + k // columns * height
-        fill = accent if k < round(amount * reveal) else "white"
-        draw.rounded_rectangle((x, y, x + cell - 4, y + height - 4), 4, fill=fill)
+            text(122, y, f"{left:,} → {right:,}", 37, ink, True)
+            x = 90 + 668 * (left + (right - left) * reveal) / max(a, b, c, d)
+            draw.line((66, y+74, 793, y+74), "white", 8)
+            draw.line((66, y+74, x, y+74), color, 13)
+            for j in range(3):
+                draw.line((x-54, y+56+j*16, x-16, y+56+j*16), color, 4)
+            star(x, y+74, 30, t * 2, color)
+            dot(x, y+74, 8, "white")
+    elif kind == "streak":
+        # A day-by-day chain, wrapped around a travelling wave.
+        n = max(1, min(values[0], 366))
+        points = [(68 + 726*i/max(1, n-1), 675 + 74*math.sin(10*i/n + t*2)) for i in range(n)]
+        if n > 1:
+            draw.line(points, "white", 15, joint="curve")
+        end = min(n, 1 + int(reveal*n))
+        if end > 1:
+            draw.line(points[:end], accent, 7, joint="curve")
+        for i, (x, y) in enumerate(points):
+            dot(x, y, max(2, min(17, 300//n)), accent if i < end else "white")
+        star(*points[end-1], 42, t*2, coral)
+    elif kind == "duet":
+        for k in range(2):
+            x = 432 + (1-2*k) * (245 - 124*reveal)
+            for j in range(6):
+                w, h = 190-j*9, 120-j*6
+                draw.ellipse((x-w, 674-h, x+w, 674+h), outline=accent if k else coral, width=3)
+            angle = (t*2.2+k*math.pi)
+            dot(x+190*math.cos(angle), 674+120*math.sin(angle), 22, "white")
+        star(432, 674, 30 + 18*reveal, t)
+    elif kind == "signature":
+        for i in range(72):
+            x = 66+i*10
+            level = .55 + .32*math.cos(i*.23 + 4*t) + .13*math.sin(i*.54-t*6)
+            h = (16 + 100*level)*reveal
+            color = accent if i < 72 * values[1]/max(1, values[2]) else "white"
+            draw.rounded_rectangle((x, 670-h, x+7, 670+h), 3, fill=color)
+        star(66+710*reveal, 670, 34, -t)
+    elif kind == "crossroads":
+        for i in range(min(48, values[0])):
+            a = i * math.tau / min(48, values[0]) + t*.48
+            x, y = 432+321*math.cos(a)*reveal, 670+104*math.sin(a)*reveal
+            draw.line((432, 670, x, y), accent, 4)
+            dot(x, y, 23, (coral, accent, gold)[i%3], "white")
+        star(432, 670, 55, t, ink)
+    elif kind == "return":
+        for i in range(57):
+            v = i / 56
+            x, y = 74+700*v, 752-174*math.sin(math.pi*v)
+            dot(x, y, 4, accent if v <= reveal else "white")
+        for i in range(15, -1, -1):
+            v = max(0, reveal-i*.012)
+            dot(74+700*v, 752-174*math.sin(math.pi*v), 21-i, gold if i else coral)
+        star(774, 750, 16+24*reveal, t, "white")
+    elif kind == "debut":
+        for i in range(32):
+            a = i * 2.4 + t*.35
+            x, y = 432 + (170+i*6)*math.cos(a)*reveal, 680+(52+i*2)*math.sin(a)*reveal
+            star(x, y, 8+i%6*2, a+t, (gold, accent, coral)[i%3])
+        star(432, 672, 109*reveal, t*.55, accent)
+        star(432, 672, 56*reveal, t*.55, "white")
 
 
 def _frames(period, months, first_month, days, highlights, projects, stories=()):
@@ -152,8 +242,8 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
             bg, ink, accent = colors[palette]
             image = Image.new("RGB", (W, H), bg)
             draw = ImageDraw.Draw(image)
-            text(54, 58, "Agent2Topic", 32, ink, True)
-            text(635, 62, f"비공개   /   {j + 1:02}", 23, ink, True)
+            text(54, 123, "Agent2Topic", 28, ink, True)
+            text(635, 124, f"비공개   /   {j + 1:02}", 23, ink, True)
             if scene == "title":
                 for k in range(13):
                     x = 366 + k * 18 - int(102 * _ease(t / 4))
@@ -163,13 +253,13 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
                 text(48, 507, "Wrapped", 134, ink, True)
                 subtitle = f"내 기록 속 {len(stories)}개의 이야기" if stories else f"기록으로 돌아보는 {len(active)}개월"
                 text(58, 724, subtitle, 46, ink, True)
-                text(58, 840, "개인용 활동 요약   ·   일지 기록 기준", 28, accent)
+                text(462, 841, "일지 기록 기준", 28, accent)
             elif scene == "story":
                 text(54, 186, question, 50, ink, True)
                 reveal = _ease((t - 1.35) / .92)
                 if reveal > 0:
                     text(48, 314 + int(36 * (1-reveal)), result, 115, accent, True)
-                    _story_art(draw, text, kind, values, reveal, accent, ink)
+                    _story_art(draw, text, kind, values, reveal, accent, ink, t)
                     text(54, 840, detail, 32, ink)
                     text(54, 914, "결산에 포함된 기록 기준", 26, ink)
             elif scene == "records":

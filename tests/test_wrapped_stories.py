@@ -5,11 +5,15 @@ import base64
 import hashlib
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from test_career_cases import MonthlyVault
 import career_cases
 import recap_activity
 import wrapped_stories
+import workspace_viewer
 
 
 def record(sid, day, topic="A", **extra):
@@ -128,7 +132,47 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(recap_activity.cues(dict(stories=[("return", (50,))])))
 
 
+class MusicTests(unittest.TestCase):
+    def test_local_rotation_override_and_public_separation(self):
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", AGENT2TOPIC_MUSIC_DIR=tmp):
+            root = Path(tmp)
+            self.assertIsNone(recap_activity.soundtrack("2026"))
+            (root / "a.mp3").write_bytes(b"One")
+            self.assertEqual(recap_activity.soundtrack("2025"), ("audio/mpeg", b"One"))
+            (root / "b.ogg").write_bytes(b"Two")
+            self.assertEqual(recap_activity.soundtrack("2025"), ("audio/ogg", b"Two"))
+            self.assertEqual(recap_activity.soundtrack("2026"), ("audio/mpeg", b"One"))
+            (root / "2026.wav").write_bytes(b"Three")
+            music = recap_activity.soundtrack("2026")
+            self.assertEqual(music, ("audio/wav", b"Three"))
+            self.assertIsNone(recap_activity.soundtrack("2026-12"))
+            stats = dict(period="2026", stories=[("streak", (10,))])
+            html = recap_activity.interactive(stats, b"movie", names=[["X</script>"]], music=music)
+            self.assertIn(b"data:audio/wav;base64,VGhyZWU=", html)
+            self.assertNotIn(b"X</script>", html)
+            self.assertNotIn(tmp.encode(), html)
+            self.assertNotIn(b"data:audio/", recap_activity.interactive(stats, b"movie"))
+
+
 class ViewerStoryTests(MonthlyVault):
+    def test_home_source_is_single_verified_unit_even_after_recap_exclusion(self):
+        other = self.append("Another heading")
+        self.cli("privacy", "exclude", "--id", other)
+        tree = workspace_viewer.build_workspace_tree(self.root)
+        rows = {r["source_id"]:r for r in tree["home"]}
+        self.assertIn(other, rows)
+        self.assertEqual(set(rows[other]), {"title", "date", "category", "source_id"})
+        single = workspace_viewer.read_workspace_source(self.root, self.sid)
+        self.assertEqual(single["visibility"], tree["visibility"])
+        self.assertNotIn("Another heading", single["content"])
+        self.assertNotIn("source-id:", single["content"])
+        file = Path(self.root) / single["path"]
+        file.write_text(file.read_text(encoding="utf-8").replace("February fix", "Changed"), encoding="utf-8")
+        with self.assertRaises(workspace_viewer.ReviewError):
+            workspace_viewer.read_workspace_source(self.root, self.sid)
+        with self.assertRaises(workspace_viewer.ReviewError):
+            workspace_viewer.read_workspace_source(self.root, "../private")
+
     def test_full_year_before_pagination_and_privacy_changes(self):
         first = self.append("First", "2024-02-25")
         for d in (26, 27, 28):

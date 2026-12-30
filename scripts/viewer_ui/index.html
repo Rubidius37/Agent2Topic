@@ -25,6 +25,7 @@
         </div>
         <div id="stats-bar" class="stats-bar"></div>
         <div id="version-notice" role="status" hidden></div>
+        <a id="my-home" href="/">홈</a>
         <a id="my-recaps" href="/recap">
           <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <rect x="2" y="4" width="16" height="14" rx="3"/>
@@ -75,7 +76,8 @@
     <header class="mast">
       <div class="wrap head-row">
         <div class="brand"><img src="/a2t.svg" alt="" width="31" height="31"><strong>Agent2Topic</strong></div>
-        <span class="section" id="period-label">프로젝트 결산</span>
+        <button class="section" id="switch-section"></button>
+        <span id="period-label">프로젝트 결산</span>
         <span class="private"><i data-icon="lock"></i><span id="private-label">비공개</span></span>
         <div class="calendar">
           <button id="documents" class="ic" aria-label="문서 보기"><i data-icon="book"></i><span id="doc-label">문서</span></button>
@@ -90,6 +92,14 @@
     <main class="wrap">
       <div id="waiting" role="status">결산 기록을 확인하고 있습니다.</div>
       <div id="screen" hidden>
+        <section id="explore" hidden>
+          <nav id="crumbs"></nav>
+          <div class="find-row">
+            <h1 id="home-heading"></h1>
+            <input type="search" id="find-record" autocomplete="off">
+          </div>
+          <div id="home-stats"></div>
+        </section>
         <section class="hero" aria-labelledby="headline">
           <div><div class="hero-line"><h1 id="headline"></h1><button id="wrapped-open" aria-haspopup="dialog"><i data-icon="sparkles"></i>Wrapped</button></div><div id="metrics"></div></div>
           <div id="activity"></div>
@@ -118,6 +128,7 @@
           <aside id="directory"><h3 id="directory-title">프로젝트별 비중</h3><div id="list"></div></aside>
         </section>
         <p id="no-entries" class="quiet" hidden></p>
+        <section id="feed" hidden></section>
         <div id="notice" hidden></div>
         <footer><span id="caption"></span><span id="time"></span></footer>
       </div>
@@ -126,6 +137,10 @@
       <div class="w-head"><strong>Wrapped</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
       <div id="w-body" aria-live="polite"></div>
       <div id="w-nav"></div>
+    </dialog>
+    <dialog id="source-reader" aria-labelledby="source-label">
+      <header><strong id="source-label"></strong><button id="source-close" class="ic"><i data-icon="close"></i></button></header>
+      <article class="markdown-body" id="source-body"></article>
     </dialog>
     <dialog id="drawer" aria-labelledby="drawer-title">
       <header><div><div id="drawer-label"></div><h2 id="drawer-title"></h2></div><button class="ic" id="close" aria-label="상세 닫기"><i data-icon="close"></i></button></header>

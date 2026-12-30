@@ -246,9 +246,15 @@ class PrivacyTests(unittest.TestCase):
         return str(self.root)
 
     def test_block_rejects_asset_untrusted_review_and_changed_source(self):
-        self.append("First")
+        hidden = self.append("First")
         sid = self.append("Second", topic=self.other)
         self.call("privacy", "block", "--topic", self.topic)
+        home = viewer.build_workspace_tree(self.root)["home"]
+        self.assertNotIn(hidden, {r["source_id"] for r in home})
+        self.assertIn(sid, {r["source_id"] for r in home})
+        with self.assertRaises(viewer.ReviewError):
+            viewer.read_workspace_source(self.root, hidden)
+        self.assertIn("Second", viewer.read_workspace_source(self.root, sid)["content"])
         with self.assertRaises(viewer.ReviewError):
             viewer.WorkspaceViewerHandler.send_workspace_asset(self, "attachments/private.png")
         rel = self.call("context", "--topic", self.other)["review_path"]

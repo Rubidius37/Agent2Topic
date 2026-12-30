@@ -18,24 +18,29 @@ W, H = 864, 1080
 _BUSY = threading.BoundedSemaphore(1)
 
 
-def player(period, video, *, cues=()):
+def player(period, video, *, cues=(), names=None, music=None):
     """Offline playback. Only private activity movies can opt in to interaction."""
     title = escape(period) + " · Wrapped"
     src = base64.b64encode(video).decode("ascii")
-    css = script = policy = ""
-    if cues:
+    css = script = policy = audio = ""
+    if cues or names is not None:
         assets = Path(__file__).parent / "viewer_ui"
         css = (assets / "story_player.css").read_text(encoding="utf-8")
         code = (assets / "story_player.js").read_text(encoding="utf-8")
         data = json.dumps(cues, separators=(",", ":")).replace("<", r"\u003c")
-        code += f'\nplayStories(document.querySelector(".story-stage"),{data});'
+        labels = json.dumps(names or [], separators=(",", ":")).replace("<", r"\u003c")
+        code += f'\nplayStories(document.querySelector(".story-stage"),{data},false,{labels});'
+        if music:
+            mime, raw = music
+            encoded = base64.b64encode(raw).decode("ascii")
+            audio = f'<audio loop preload="metadata" src="data:{escape(mime)};base64,{encoded}"></audio>'
         digest = base64.b64encode(hashlib.sha256(code.encode("utf-8")).digest()).decode("ascii")
         policy = f"; script-src 'sha256-{digest}'"
         script = f"<script>{code}</script>"
     return (f'<!doctype html><html lang="ko"><meta charset="utf-8"><title>{title}</title>'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-            f'media-src data:; style-src \'unsafe-inline\'{policy}">'
+            f'media-src data: blob:; style-src \'unsafe-inline\'{policy}">'
             '<style>*{box-sizing:border-box}body{margin:0;background:#f3f6fc;display:grid;min-height:100vh;'
             'min-height:100dvh;place-items:center;font:600 15px system-ui;color:#13284a}'
             'main{width:min(100%,720px,calc((100dvh - 70px)*.8));padding:0 8px 8px}'
@@ -45,7 +50,7 @@ def player(period, video, *, cues=()):
             f'{css}</style><body><main>'
             f'<header><b>Agent2Topic</b><span>{title}</span></header>'
             f'<div class="story-stage"><video controls playsinline muted preload="auto" aria-label="{title}" '
-            f'src="data:video/mp4;base64,{src}"></video></div></main>{script}</body></html>').encode("utf-8")
+            f'src="data:video/mp4;base64,{src}"></video>{audio}</div></main>{script}</body></html>').encode("utf-8")
 
 
 def _ease(t):

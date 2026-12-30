@@ -563,7 +563,7 @@ html, body {
   text-align: center;
 }
 
-#my-recaps {
+#my-home, #my-recaps {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -576,6 +576,6 @@ html, body {
   font-weight: 650;
   text-decoration: none;
 }
-#my-recaps:hover { background: var(--sidebar-hover); }
+#my-home:hover, #my-recaps:hover { background: var(--sidebar-hover); }
 
 .app-shell[hidden] { display: none; }

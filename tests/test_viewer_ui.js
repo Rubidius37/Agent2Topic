@@ -62,7 +62,8 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     json: async () => url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
       : url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
-      ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0 }
+      ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0, home: privacy.home }
+      : url.startsWith("/api/source?id=") ? privacy.source(url)
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
@@ -105,8 +106,38 @@ function boardData(period = "2024-02") {
 
 const recapPage = privacy => viewer("Example", [], undefined, {}, { route: "/recap", ...privacy });
 
+test("home filters and drills down without opening the entire daily file", async () => {
+  const home = [
+    { source_id: "abcdef01", category: ["Projects","Alpha","Build"], title: "Run", date: "2024-03-02" },
+    { source_id: "abcdef02", category: ["Projects","Alpha"], title: "Notes", date: "2024-06-01" },
+    { source_id: "abcdef03", category: ["Projects","Beta"], title: "Sign off", date: "2024-06-02" },
+  ];
+  const opt = { home, source(url) {
+    assert.equal(url, "/api/source?id=abcdef01");
+    return { visibility:0, content:"**First**", path:"Daily_Logs/a.md" };
+  } };
+  const ui = await viewer("Not selected", [], undefined, {}, opt);
+  assert.equal(ui.map.children.length, 2);
+  ui.map.children[0].onclick();
+  assert.equal(ui["home-heading"].textContent, "Alpha");
+  assert.equal(ui.list.children.length, 2);
+  ui.period.value = "2024-Q1";
+  ui.period.onchange();
+  assert.equal(ui.list.children.length, 1);
+  ui.list.children[0].onclick();
+  assert.equal(ui.map.children.length, 0);
+  await ui.feed.querySelector(".records").children[0].onclick();
+  assert.match(ui["source-body"].html, /<strong>First/);
+  ui["source-close"].onclick();
+  ui.crumbs.children[0].onclick();
+  ui["find-record"].value = "nothing";
+  ui["find-record"].oninput();
+  assert.equal(ui.feed.children.length, 0);
+  assert.equal(ui["no-entries"].hidden, false);
+});
+
 test("monthly cards show project names and open text-only evidence in batches", async () => {
-  const privacy = { route: "/recap", search: "?period=2024-02", recap: boardData() };
+  const privacy = { route: "/recap", search: "?period=2024-02&view=grid", recap: boardData() };
   const ui = await viewer("Example", [], undefined, {}, privacy);
   assert.equal(ui.screen.hidden, false);
   assert.equal(ui.grid["aria-pressed"], "true");
@@ -137,7 +168,7 @@ test("monthly cards show project names and open text-only evidence in batches", 
   assert.equal(ui.headline.textContent, "2월의 하이라이트");
   assert.equal(ui.project.value, "Projects/B");
   await ui.documents.onclick();
-  assert.equal(privacy.url, "/");
+  assert.equal(privacy.url, "/documents");
   assert.equal(ui.recap.hidden, true);
   assert.equal(ui.board.children.length, 0);
   assert.equal(ui.entries.children.length, 0);
@@ -152,8 +183,9 @@ test("all three views switch locally and period changes restore the appropriate 
   } };
   const ui = await viewer("Example", [], undefined, {}, privacy);
   assert.equal(ui.period.value, "2024-02");
-  assert.deepEqual(ui.modes.children, [ui.grid, ui.kanban, ui["map-mode"]]);
-  const color = ui.board.children[0].style["--paper"];
+  assert.deepEqual(ui.modes.children, [ui["map-mode"], ui.grid, ui.kanban]);
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
+  const color = ui.map.children[0].style["--paper"];
   assert.ok(color);
   assert.ok(ui.period.children.some(group => group.children.some(o => o.textContent.includes("Saved"))));
   ui.kanban.onclick();
@@ -162,7 +194,7 @@ test("all three views switch locally and period changes restore the appropriate 
   assert.equal(ui.map.children.length, 2);
   ui.area.value = "days";
   ui.area.onchange();
-  assert.equal(privacy.url, "/recap?period=2024-02&view=map&area=days");
+  assert.equal(privacy.url, "/recap?period=2024-02&area=days");
   assert.equal(ui.list.children[0].children.at(-1).textContent, "50.0%");
   ui.grid.onclick();
   assert.deepEqual(requests, ["2024-02"]);
@@ -185,10 +217,10 @@ test("all three views switch locally and period changes restore the appropriate 
   await ui.prev.onclick();
   ui.period.value = "2024-12";
   await ui.period.onchange();
-  assert.deepEqual(ui.modes.children, [ui.grid, ui.kanban, ui["map-mode"]]);
-  assert.equal(ui.grid["aria-pressed"], "true");
+  assert.deepEqual(ui.modes.children, [ui["map-mode"], ui.grid, ui.kanban]);
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
   await ui.next.onclick();
-  assert.equal(privacy.url, "/recap?period=2025-01");
+  assert.equal(privacy.url, "/recap?period=2025-01&area=days");
   assert.deepEqual(requests, ["2024-02", "2024-Q4", "2025-Q1", "2024-Q4", "2024-12", "2025-01"]);
 });
 
@@ -230,7 +262,7 @@ test("annual review has twelve monthly shortcuts, evidence, statements and separ
   assert.equal(ui.period.value, "2024-12");
   assert.equal(ui["year-flow"].hidden, true);
   assert.equal(ui.activity.hidden, false);
-  assert.equal(ui.grid["aria-pressed"], "true");
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
 });
 
 test("quarterly portfolio drawer separates credited cases and changed evidence", async () => {
@@ -449,7 +481,7 @@ test("tiny tiles use the same artwork as the ranked list, with an accessible pro
 });
 
 test("project symbols follow the same path across ranking and period changes", async () => {
-  const ui = await recapPage({ search: "?period=2024-02", recap: url => {
+  const ui = await recapPage({ search: "?period=2024-02&view=grid", recap: url => {
     const data = boardData(url.split("=")[1]);
     if (data.period.includes("Q")) for (const row of data.entries) {
       row.topic = row.topic === "Projects/A" ? "Projects/B" : "Projects/A";

@@ -18,6 +18,62 @@
   height: 100%;
 }
 .story-stage [hidden] { display: none !important }
+.story-stage .story-start, .story-sound, .story-music {
+  position: absolute;
+  border: none;
+  background: white;
+  color: #2345bd;
+  padding: 1.8cqw 2.4cqw;
+  border-radius: 9cqw;
+  font: 700 max(11px, 3cqw) "Segoe UI", "Malgun Gothic", sans-serif;
+  cursor: pointer;
+  box-shadow: 0 3px 12px #182f5d1a;
+}
+.story-sound { top: 4.4%; left: 34% }
+.story-music { top: 4.4%; left: 5% }
+.story-music input { opacity: 0; position: absolute; width: 1px; height: 1px }
+.story-music:focus-within { outline: 3px solid #ffb200 }
+.story-stage .story-start { left: 6%; top: 74%; font-size: 4.5cqw; padding: 3cqw 5cqw; z-index: 1 }
+.story-stage:has(.story-reply:not([hidden])) :is(.story-sound, .story-music) { visibility: hidden }
+.story-stage .story-reply { max-width: 88%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.story-stage video::-webkit-media-controls-mute-button { display: none }
+.story-stage video::-webkit-media-controls-volume-slider { display: none }
+.story-bars b { max-width: 53%; overflow-wrap: anywhere; font-size: 3.8cqw; text-align: left }
+.story-bars span { font-size: 3.4cqw }
+.story-names {
+  position: absolute;
+  pointer-events: none;
+  left: 6.2%;
+  top: 41.6%;
+  max-width: 88%;
+  font-size: 4.2cqw;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  color: #173d9e;
+}
+.story-names.many { font-size: 3.05cqw }
+.story-names span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  padding: .45cqw 1.4cqw; border-radius: 1.4cqw; background: #ffffffeb;
+  animation: tag-in .36s cubic-bezier(.17,.8,.18,1.22);
+}
+.story-stage:has(.story-prompt:not([hidden])) .story-names { top: 23.5%; }
+.story-stage:has(.prompt-overtake:not([hidden])) .story-names { display: none }
+.story-fx { position: absolute; left: 50%; top: 51%; pointer-events: none }
+.story-fx i {
+  position: absolute; height: 2.4cqw; width: 1.1cqw; background: #ff8264;
+  border-radius: .4cqw; animation: scatter .85s ease-out both;
+}
+.story-fx i:nth-child(3n) { background: #51d5be; border-radius: 100%; width: 2cqw }
+.story-fx i:nth-child(3n + 1) { background: #ffbf39 }
+@keyframes tag-in { from { opacity: 0; transform: translateY(2cqw) scale(.94) } }
+@keyframes scatter {
+  0% { transform: scale(.2); opacity: 0 }
+  12% { opacity: 1 }
+  100% { transform: translate(var(--x),var(--y)) rotate(var(--turn)); opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) { .story-names span { animation: none } }
 .story-stage .story-toggle,
 .story-stage .story-prompt button {
   cursor: pointer;

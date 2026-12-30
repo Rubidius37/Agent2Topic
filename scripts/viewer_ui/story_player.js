@@ -1,7 +1,7 @@
-/* Only numeric aggregates and fixed scene codes enter this player. */
-function playStories(stage, cues, english = false) {
+/* Only the personal player receives names. Labels always use textContent. */
+function playStories(stage, cues, english = false, labels = []) {
   const video = stage.querySelector("video");
-  if (!video || !cues.length) return () => {};
+  if (!video) return () => {};
   const t = (ko, en) => english ? en : ko;
   function add(parent, tag, cls, text) {
     const item = document.createElement(tag);
@@ -21,8 +21,148 @@ function playStories(stage, cues, english = false) {
   const names = english
     ? ["Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review"]
     : ["실험", "측정", "기능 추가", "버그 수정", "의사 결정", "배포", "검토"];
+  const projects = (time) => labels[Math.floor(time / 4) - 1] || [];
+  const namesBox = add(stage, "div", "story-names");
+  const fx = add(stage, "div", "story-fx");
+  fx.setAttribute("aria-hidden", "true");
+  const sound = add(stage, "button", "story-sound");
+  const starter = add(stage, "button", "story-start", t("▶  이야기 시작", "▶  Play story"));
+  const chooser = add(stage, "label", "story-music");
+  const musicLabel = add(chooser, "span", "");
+  chooser.title = t("이 재생에만 사용 · HTML에 저장되지 않음", "For this playback only · Not saved in HTML");
+  const file = add(chooser, "input", "");
+  file.type = "file";
+  file.accept = "audio/*";
+  let track = stage.querySelector("audio");
+  let enabled = true, context, localUrl, scene = -1, revealed = -1, printed = "";
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function soundLabel() {
+    sound.textContent = enabled ? t("소리 켜짐", "Sound on") : t("소리 꺼짐", "Sound off");
+    sound.setAttribute("aria-pressed", String(enabled));
+    musicLabel.textContent = track?.src ? t("♫  음악 변경", "♫  Music") : t("♫  음악 선택", "♫  Music");
+  }
+  function unlock() {
+    if (!enabled) return;
+    try {
+      context ??= new (window.AudioContext || window.webkitAudioContext)();
+      if (context.state === "suspended") context.resume().catch(() => {});
+    } catch { /* The movie and local audio can still play without Web Audio. */ }
+  }
+  // Short filtered noise envelopes for a swipe, a tap and a paper burst.
+  function hit(type) {
+    if (!enabled || context?.state !== "running") return;
+    const swipe = type === "swipe", pop = type === "pop";
+    const seconds = swipe ? .36 : pop ? .16 : .09;
+    const now = context.currentTime;
+    const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * seconds), context.sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < channel.length; i++) channel[i] = Math.random() * 2 - 1;
+    const node = context.createBufferSource();
+    node.buffer = buffer;
+    const filter = context.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(swipe ? 380 : pop ? 2100 : 950, now);
+    filter.frequency.exponentialRampToValueAtTime(swipe ? 3200 : pop ? 400 : 210, now + seconds);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(swipe ? .13 : .28, now + (swipe ? .12 : .005));
+    gain.gain.exponentialRampToValueAtTime(.0001, now + seconds);
+    node.connect(filter).connect(gain).connect(context.destination);
+    node.start(now);
+  }
+  function syncTrack() {
+    if (!track?.duration || !Number.isFinite(track.duration)) return;
+    track.playbackRate = video.playbackRate;
+    track.currentTime = video.currentTime % track.duration;
+  }
+  function pauseTrack() {
+    if (track?.src) track.pause();
+  }
+  function startTrack() {
+    if (video.paused || video.ended || video.seeking || !enabled || !track?.src) return;
+    track.volume = .32;
+    syncTrack();
+    track.play().catch(() => {
+      if (enabled && !video.paused) musicLabel.textContent = t("♫  음악 재선택", "♫  Choose music");
+    });
+  }
+  file.onchange = () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    pauseTrack();
+    if (localUrl) URL.revokeObjectURL(localUrl);
+    track ??= add(stage, "audio", "");
+    track.loop = true;
+    track.src = localUrl = URL.createObjectURL(selected);
+    track.onloadedmetadata = syncTrack;
+    enabled = true;
+    unlock();
+    soundLabel();
+    startTrack();
+    file.value = "";
+  };
+  sound.onclick = () => {
+    enabled = !enabled;
+    soundLabel();
+    if (enabled) {
+      unlock();
+      startTrack();
+      hit("tap");
+    } else {
+      pauseTrack();
+      context?.suspend().catch(() => {});
+    }
+  };
+  starter.onclick = () => {
+    unlock();
+    video.play().then(() => hit("tap")).catch(() => { starter.hidden = false; });
+  };
+  video.addEventListener("pointerdown", unlock);
+  video.addEventListener("keydown", unlock);
+  soundLabel();
+  function burst() {
+    if (reduced) return;
+    fx.replaceChildren();
+    for (let i = 0; i < 28; i++) {
+      const dot = add(fx, "i", "");
+      const angle = i * 2.4;
+      const distance = 26 + (i * 17) % 32;
+      dot.style.setProperty("--x", Math.cos(angle) * distance + "cqw");
+      dot.style.setProperty("--y", Math.sin(angle) * distance + "cqw");
+      dot.style.setProperty("--turn", i * 71 + "deg");
+    }
+  }
+  function paintLabels(time) {
+    const tick = time % 4;
+    const list = projects(time);
+    const race = cues.some(c => c.kind === "overtake" && Math.floor(c.at/4) === Math.floor(time/4));
+    const value = tick >= .46 ? list.map((label, i) => (race ? "AB"[i] + "  " : "") + label).join("   ·   ") : "";
+    if (printed === value) return;
+    printed = value;
+    namesBox.replaceChildren();
+    namesBox.classList.toggle("many", value.length > 34);
+    if (value) add(namesBox, "span", "", value);
+  }
+  function animate() {
+    const time = video.currentTime;
+    const index = Math.floor(time / 4);
+    paintLabels(time);
+    if (scene !== index) {
+      if (scene >= 0 && time % 4 < .35) hit("swipe");
+      scene = index;
+    }
+    if (index && revealed !== index && time % 4 >= 1.36) {
+      revealed = index;
+      if (time % 4 < 1.65) {
+        hit("tap");
+        burst();
+      }
+    }
+  }
   function answer(text, picked) {
     if (!active) return;
+    hit("pop");
+    burst();
     seen.add(active.at);
     const focused = panel.contains(document.activeElement);
     active = null;
@@ -80,7 +220,7 @@ function playStories(stage, cues, english = false) {
       for (const [i, count] of [left, right].entries()) {
         const option = add(bars, "button", "");
         option.style.setProperty("--amount", 100 * count / Math.max(left, right) + "%");
-        add(option, "b", "", "AB"[i]);
+        add(option, "b", "", projects(cue.at)[i] || "AB"[i]);
         add(option, "span", "", t((month-1) + "월 · " + count.toLocaleString() + "건",
                                  "Month " + (month-1) + " · " + count.toLocaleString()));
         option.onclick = () => {
@@ -90,8 +230,9 @@ function playStories(stage, cues, english = false) {
             bar.querySelector("span").textContent = t(month + "월 · " + n.toLocaleString() + "건",
               "Month " + month + " · " + n.toLocaleString());
           });
-          answer(i === 1 ? t("맞혔어요! B가 앞섰어요", "Correct! B took the lead")
-            : t("반전이에요! B가 앞섰어요", "A twist! B took the lead"), option);
+          const winner = projects(cue.at)[1] || "B";
+          answer((i === 1 ? t("맞혔어요! ", "Correct! ") : t("반전이에요! ", "A twist! ")) +
+            winner + t(" 1위", " took the lead"), option);
         };
       }
     } else {
@@ -106,17 +247,25 @@ function playStories(stage, cues, english = false) {
     if (stage.contains(document.activeElement)) panel.querySelector("button").focus({preventScroll:true});
   }
   function check() {
-    if (active || automatic || video.seeking || video.paused || video.ended) return;
+    if (active || video.seeking || video.paused || video.ended) return;
+    animate();
+    if (automatic) {
+      frame = requestAnimationFrame(check);
+      return;
+    }
     const cue = cues.find(c => !seen.has(c.at) && video.currentTime >= c.at && video.currentTime < c.at + 0.55);
     if (cue) ask(cue);
     else frame = requestAnimationFrame(check);
   }
   function play() {
     cancelAnimationFrame(frame);
+    if (!video.paused) starter.hidden = true;
     if (active) video.pause();
     else check();
   }
   function seeked() {
+    syncTrack();
+    paintLabels(video.currentTime);
     if (active && Math.abs(video.currentTime - active.at) > 0.1) {
       active = null;
       panel.hidden = true;
@@ -132,8 +281,10 @@ function playStories(stage, cues, english = false) {
     toggle.textContent = automatic ? t("참여하며 보기", "Make interactive") : t("쭉 이어 보기", "Play straight through");
     toggle.setAttribute("aria-pressed", String(automatic));
   }
+  toggle.hidden = !cues.length;
   updateToggle();
   toggle.onclick = () => {
+    unlock();
     automatic = !automatic;
     updateToggle();
     if (active) answer();
@@ -141,6 +292,12 @@ function playStories(stage, cues, english = false) {
     else play();
   };
   video.addEventListener("play", play);
+  video.addEventListener("playing", startTrack);
+  video.addEventListener("pause", pauseTrack);
+  video.addEventListener("waiting", pauseTrack);
+  video.addEventListener("seeking", pauseTrack);
+  video.addEventListener("ratechange", syncTrack);
+  video.addEventListener("ended", pauseTrack);
   video.addEventListener("seeked", seeked);
   video.addEventListener("timeupdate", play);
   document.addEventListener("visibilitychange", visibility);
@@ -152,6 +309,14 @@ function playStories(stage, cues, english = false) {
     video.removeEventListener("play", play);
     video.removeEventListener("seeked", seeked);
     video.removeEventListener("timeupdate", play);
+    video.removeEventListener("pointerdown", unlock);
+    video.removeEventListener("keydown", unlock);
+    video.removeEventListener("playing", startTrack);
+    video.removeEventListener("ratechange", syncTrack);
+    for (const event of ["pause", "waiting", "seeking", "ended"]) video.removeEventListener(event, pauseTrack);
+    pauseTrack();
+    if (localUrl) URL.revokeObjectURL(localUrl);
+    context?.close();
     video.pause();
   };
 }
