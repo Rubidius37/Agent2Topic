@@ -394,6 +394,16 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 state_dir = resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir)
                 meta_path = os.path.join(state_dir, "organizer_metadata.json")
                 self.send_json(build_workspace_tree(self.vault_dir, meta_path))
+            elif path == "/api/version":
+                # Never accept a repository URL, command or installation request via HTTP.
+                version = getattr(self.server, "app_version", None)
+                if version:
+                    from a2t_upgrade import version_info
+                    info = version_info(version, automatic=True)
+                    self.send_json({"latest": info["latest_version"] if info.get("update_available") else None,
+                                    "managed": bool(info["upgrade_commands"])})
+                else:
+                    self.send_json({"latest": None})
             elif path == "/api/file":
                 qs = urllib.parse.parse_qs(parsed.query)
                 raw_target = qs.get("path", [""])[0]
@@ -446,12 +456,13 @@ def parse_args(argv=None):
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--vault-dir", default=None)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--no-update-check", action="store_true")
     parser.add_argument("--refresh", action="store_true", help="Run classifier update before starting viewer.")
     parser.add_argument("--no-refresh", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv=None, *, version=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
@@ -486,6 +497,7 @@ def main(argv=None):
     lifecycle = DashboardLifecycle(close_delay=DASHBOARD_CLOSE_GRACE_SECONDS)
     lifecycle.attach(server)
     server.dashboard_lifecycle = lifecycle
+    server.app_version = None if args.no_update_check else version
 
     url = f"http://127.0.0.1:{args.port}"
     print(f"Workspace read-only viewer: {url}")

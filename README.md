@@ -247,13 +247,14 @@ Daily logs open **By topic**. The article and outline group repeated H1–H5 pat
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |
-| `version` | `a2t version [--check] [--json]` | Show installed version and manually check GitHub Releases for updates. |
+| `version` | `a2t version [--check] [--json]` | Show installation details. Add `--check` for a fresh release lookup. |
+| `upgrade` | `a2t upgrade [--dry-run] [--version X.Y.Z] [--yes] [--json]` | Preview or install a stable release using the original manager. |
 
 ---
 
 ## Updating
 
-Use the command that matches your installation method. Run the pip command in the same environment you used for installation.
+From 1.3.0, run `a2t upgrade --dry-run` to preview the target and command, then `a2t upgrade` to confirm. `a2t update` still refreshes the workspace index. To upgrade **from 1.2.0** or earlier, use the original installer in the same environment.
 
 | Installation | Update |
 | --- | --- |
@@ -262,7 +263,10 @@ Use the command that matches your installation method. Run the pip command in th
 | pipx | `pipx upgrade agent2topic` |
 | Git | `git pull --ff-only` |
 
-Run `a2t --version` to verify the installed version. `a2t version --check` checks GitHub Releases on demand.
+- `a2t version --check` queries PyPI for pip, uv tool and pipx installations or GitHub Releases for a source checkout. `--repo` overrides the lookup only. Git upgrades require a clean official checkout on `main` and fast-forward to the exact release tag. Source archives require manual installation.
+- Use `--version X.Y.Z` to select a stable release. Downgrades are blocked. Noninteractive installs require `--yes`. On Windows a running launcher must exit before installation. A `started` response points to a JSON result file. Wait for `upgraded` or `error` and verify with `a2t --version`.
+- Close active writers first. Use `a2t --vault-dir PATH upgrade --dry-run` for an external workspace. Only the selected or discovered workspace is checked for invalid rules, unsupported index versions and pending or held work. Without a workspace, no queue is checked.
+- The viewer checks the release channel once per 24 hours, caching the result outside the workspace. It sends no journal content. Use `a2t view --no-update-check` or set `AGENT2TOPIC_NO_UPDATE_CHECK=1` to disable automatic checks. Recording, hooks and retrieval never check for releases. The viewer cannot install packages.
 
 ---
 

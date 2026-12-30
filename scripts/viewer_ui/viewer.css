@@ -28,6 +28,17 @@ html, body {
   background: var(--bg);
 }
 
+#version-notice {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 3px solid #5eead4;
+  background: #16334a;
+  color: #ccfbf1;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .app-shell {
   display: grid;
   grid-template-columns: 320px 1fr;

@@ -590,13 +590,13 @@ class AgentCliTests(unittest.TestCase):
                     }
                 ).encode("utf-8")
 
-        with patch.object(agent_cli.urllib.request, "urlopen", return_value=FakeResponse()):
-            code, checked, _ = self.run_cli_json("version", "--check")
+        with patch("urllib.request.urlopen", return_value=FakeResponse()):
+            code, checked, _ = self.run_cli_json("version", "--check", "--repo", "Rubidius37/Agent2Topic")
             self.assertEqual(code, 0)
             self.assertTrue(checked["checked_remote"])
             self.assertTrue(checked["update_available"])
             self.assertEqual(checked["latest_version"], "9.9.0")
-            self.assertIn("uv tool upgrade agent2topic", checked["upgrade_commands"])
+            self.assertEqual(checked["channel"], "github")
 
 
 if __name__ == "__main__":

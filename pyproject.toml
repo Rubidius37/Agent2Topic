@@ -25,6 +25,7 @@ include-package-data = true
 package-dir = {"" = "scripts"}
 packages = ["viewer_ui"]
 py-modules = [
+    "a2t_upgrade",
     "agent_cli",
     "atomic_io",
     "codex_hooks",

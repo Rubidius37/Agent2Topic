@@ -313,13 +313,16 @@ a2t view
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |
-| `a2t version [--check] [--json]` | 현재 버전 확인 및 GitHub 최신 릴리스 수동 조회 |
+| `a2t version [--check] [--json]` | 설치 정보 확인 및 설치 경로에 맞는 최신 버전 수동 조회 |
+| `a2t upgrade [--dry-run] [--version X.Y.Z] [--yes] [--json]` | 프로그램 업그레이드 미리 보기 및 설치 |
 
 ---
 
 ## 업데이트 방법
 
-설치 방식에 맞는 명령 하나를 선택합니다. pip로 설치했다면 설치할 때 사용한 가상환경에서 실행합니다.
+- 1.3.0부터 `a2t upgrade --dry-run`으로 대상 버전과 실행 명령을 확인한 후 `a2t upgrade`로 설치를 승인함.
+  - 기존 `a2t update`는 일지 색인 갱신에 사용함.
+- 1.2.0 이하에서는 처음 설치한 환경에서 아래 명령 중 하나로 먼저 업그레이드함.
 
 | 설치 방식 | 업데이트 명령 |
 | --- | --- |
@@ -328,7 +331,24 @@ a2t view
 | pipx | `pipx upgrade agent2topic` |
 | Git | `git pull --ff-only` |
 
-설치된 버전은 `a2t --version`으로 확인합니다. `a2t version --check`는 GitHub의 최신 릴리스를 조회합니다.
+- `a2t version --check`는 pip·uv tool·pipx 설치 시 PyPI를, 소스 설치 시 GitHub 릴리즈를 조회함.
+  - `--repo`는 조회에만 적용함.
+  - Git은 공식 저장소의 변경 사항 없는 `main`에서 지정한 릴리즈 태그까지 fast-forward 방식으로만 갱신함.
+  - 소스 압축 파일은 수동 설치가 필요함.
+- `--version X.Y.Z`로 정식 버전을 지정할 수 있음.
+  - 이전 버전으로의 변경은 차단함.
+  - 비대화형 설치에는 `--yes`가 필요함.
+  - Windows에서는 실행 파일이 종료된 뒤 설치하므로 `started` 응답의 결과 파일에서 `upgraded` 또는 `error`를 확인함.
+  - 설치 버전은 `a2t --version`으로 확인함.
+- 기록 작업을 마친 뒤 업그레이드함.
+  - 외부 작업 공간은 `a2t --vault-dir PATH upgrade --dry-run`으로 지정함.
+  - 선택하거나 자동으로 찾은 작업 공간의 분류 규칙과 색인 버전, 미처리·보류 기록을 검사함.
+  - 작업 공간을 찾지 못하면 대기열 검사를 생략함.
+- 뷰어는 24시간마다 한 번 최신 버전을 조회하고 결과를 작업 공간 밖에 저장함.
+  - 일지 내용은 전송하지 않음.
+  - `a2t view --no-update-check` 또는 `AGENT2TOPIC_NO_UPDATE_CHECK=1`로 자동 조회를 끌 수 있음.
+  - 기록·검색·훅은 자동 조회하지 않음.
+  - 뷰어에서는 설치를 실행할 수 없음.
 
 ---
 

@@ -52,6 +52,7 @@
     sections: [],
     reviewEntries: [],
     reviewOnly: false,
+    release: null,
     currentPath: null,
     currentContent: "",
     viewMode: "rendered",
@@ -66,6 +67,7 @@
     langToggle: document.getElementById("lang-toggle"),
     refreshTree: document.getElementById("refresh-tree"),
     statsBar: document.getElementById("stats-bar"),
+    versionNotice: document.getElementById("version-notice"),
     treeSearch: document.getElementById("tree-search"),
     expandAll: document.getElementById("expand-all"),
     collapseAll: document.getElementById("collapse-all"),
@@ -90,6 +92,7 @@
   function applyLanguageUI() {
     document.documentElement.lang = state.lang;
     els.appTitle.textContent = t("title");
+    renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");
     els.collapseAll.textContent = t("collapseAll");
@@ -709,6 +712,16 @@
     }
   }
 
+  function renderVersionNotice() {
+    const { latest, managed } = state.release || {};
+    if (!/^\d+\.\d+\.\d+$/.test(latest)) return;
+    const ko = state.lang === "ko";
+    const hint = managed ? "a2t upgrade --dry-run" :
+      (ko ? "기존 설치 방법으로 업데이트하세요." : "Use your original installer.");
+    els.versionNotice.textContent = (ko ? "새 버전 " : "Update available ") + "v" + latest + " · " + hint;
+    els.versionNotice.hidden = false;
+  }
+
   async function loadTree(selectDefault) {
     const res = await fetch("/api/tree");
     const data = await res.json();
@@ -813,4 +826,8 @@
 
   setupSessionLifecycle();
   loadTree(true);
+  fetch("/api/version").then(res => res.ok ? res.json() : null).then(data => {
+    state.release = data;
+    renderVersionNotice();
+  }).catch(() => {}); // An offline check must never block the local reader.
 })();

@@ -8,8 +8,6 @@ import re
 import secrets
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 
 import collection_policy as policy
 import recording_queue
@@ -65,8 +63,7 @@ from workspace_paths import (
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_VAULT_DIR = resolve_workspace_dir(SCRIPT_DIR)
-PAGENT_VERSION = "1.2.0"
-DEFAULT_GITHUB_REPO = "Rubidius37/Agent2Topic"
+PAGENT_VERSION = "1.3.0"
 
 DEFAULT_CONTEXT_MAX_CHARS = 12000
 DEFAULT_REVIEW_ENTRY_CHARS = 1200
@@ -865,61 +862,22 @@ def _compact_rules(args, categories):
                      args.offset, _validate_max_chars(args.max_chars), True)
 
 
-def _parse_semver_tuple(raw_version):
-    cleaned = str(raw_version or "").strip().lstrip("vV")
-    nums = re.findall(r"\d+", cleaned)
-    return tuple(int(n) for n in nums[:4]) if nums else (0,)
+def _version(args):
+    import a2t_upgrade
 
-
-def check_remote_version(repo=None, timeout=5):
-    target_repo = (
-        str(repo or "").strip()
-        or os.environ.get("AGENT2TOPIC_GITHUB_REPO", "").strip()
-        or os.environ.get("PAGENT_GITHUB_REPO", "").strip()
-        or DEFAULT_GITHUB_REPO
-    )
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", target_repo):
-        raise ValueError(f"Invalid GitHub repository identifier: {target_repo}")
-    url = f"https://api.github.com/repos/{target_repo}/releases/latest"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"agent2topic/{PAGENT_VERSION}",
-        },
-        method="GET",
-    )
-    upgrade_cmds = [
-        "uv tool upgrade agent2topic",
-        "pipx upgrade agent2topic",
-        "git pull --ff-only",
-    ]
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        tag_name = str(data.get("tag_name") or "").strip()
-        latest_clean = tag_name.lstrip("vV") or PAGENT_VERSION
-        update_available = _parse_semver_tuple(latest_clean) > _parse_semver_tuple(PAGENT_VERSION)
-        return {
-            "version": PAGENT_VERSION,
-            "checked_remote": True,
-            "repo": target_repo,
-            "latest_version": latest_clean,
-            "latest_tag": tag_name,
-            "update_available": update_available,
-            "release_url": data.get("html_url") or f"https://github.com/{target_repo}/releases",
-            "upgrade_commands": upgrade_cmds,
-        }
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        return {
-            "version": PAGENT_VERSION,
-            "checked_remote": False,
-            "repo": target_repo,
-            "latest_version": None,
-            "update_available": False,
-            "check_error": str(exc),
-            "upgrade_commands": upgrade_cmds,
-        }
+    info = a2t_upgrade.version_info(PAGENT_VERSION, check=args.check, repo=args.repo)
+    lines = [f"agent2topic {PAGENT_VERSION} ({info['manager']})"]
+    if args.check:
+        if info.get("update_available"):
+            lines.append(f"Update available: v{info['latest_version']} ({info['release_url']})")
+            if info["upgrade_commands"]:
+                lines.append("Preview with 'a2t upgrade --dry-run'.")
+        elif info["checked_remote"]:
+            lines.append(f"Up to date (latest: v{info['latest_version']}).")
+        else:
+            lines.append(f"Remote check unavailable: {info.get('check_error')}")
+    _emit(dict(status="ok", **info), args.json, lines)
+    return 0
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -949,10 +907,16 @@ def build_parser():
     p_version.add_argument(
         "--check",
         action="store_true",
-        help="Check GitHub Releases API for a newer version (read-only, never auto-installs).",
+        help="Check PyPI or GitHub Releases now (read-only).",
     )
     p_version.add_argument("--repo", default=None, help="Override GitHub owner/repo for --check.")
     p_version.add_argument("--json", action="store_true")
+
+    p_upgrade = sub.add_parser("upgrade", help="Upgrade Agent2Topic with its original installer.")
+    p_upgrade.add_argument("--dry-run", action="store_true", help="Show commands without installing.")
+    p_upgrade.add_argument("--version", help="Select an exact stable version, e.g. 1.3.0.")
+    p_upgrade.add_argument("--yes", "-y", action="store_true", help="Approve installation without prompting.")
+    p_upgrade.add_argument("--json", action="store_true")
 
     p_init = sub.add_parser("init", help="Initialize Workspace folders and Classification_Rules.md.")
     p_init.add_argument("--here", action="store_true", help="Initialize ./Workspace in the current working directory.")
@@ -1081,6 +1045,7 @@ def build_parser():
     p_view = sub.add_parser("view", help="Open the read-only local web viewer (folder tree + Markdown renderer).")
     p_view.add_argument("--port", type=int, default=8000, help="Local port (default: 8000).")
     p_view.add_argument("--no-browser", action="store_true", help="Do not open browser automatically.")
+    p_view.add_argument("--no-update-check", action="store_true", help="Keep this viewer session offline.")
     p_view.add_argument("--refresh", action="store_true", help="Run classifier update before opening viewer.")
     p_view.add_argument("--no-refresh", action="store_true", help=argparse.SUPPRESS)
 
@@ -1296,34 +1261,19 @@ def main(argv=None):
             args.limit = 5 if args.compact else 10
     try:
         if args.subcommand == "version":
-            if args.check:
-                info = check_remote_version(repo=args.repo)
-            else:
-                info = {
-                    "version": PAGENT_VERSION,
-                    "checked_remote": False,
-                    "upgrade_commands": [
-                        "uv tool upgrade agent2topic",
-                        "pipx upgrade agent2topic",
-                        "git pull --ff-only",
-                    ],
-                }
-            payload = {"status": "ok", **info}
-            lines = [f"agent2topic {PAGENT_VERSION}"]
-            if args.check:
-                if info.get("checked_remote"):
-                    if info.get("update_available"):
-                        lines.append(
-                            f"Update available: v{info['latest_version']} ({info['release_url']})"
-                        )
-                        lines.append(
-                            f"Upgrade via: {'  |  '.join(info['upgrade_commands'])}"
-                        )
-                    else:
-                        lines.append(f"Up to date (latest: v{info['latest_version']}).")
-                else:
-                    lines.append(f"Remote check skipped/unavailable: {info.get('check_error')}")
-            _emit(payload, args.json, lines)
+            return _version(args)
+        if args.subcommand == "upgrade":
+            import a2t_upgrade
+
+            result = a2t_upgrade.upgrade(PAGENT_VERSION, args)
+            lines = [f"{result['status']}: {result['manager']} {PAGENT_VERSION} -> {result['target']}"]
+            if not result["workspace_checked"]:
+                lines.append("No workspace detected. Use --vault-dir to check an external workspace.")
+            if result.get("result_file"):
+                lines.append(f"Windows will finish after exit. Check {result['result_file']} and a2t --version.")
+            if args.dry_run:
+                lines.extend(subprocess.list2cmdline(step) for step in result.get("commands", []))
+            _emit(result, args.json, lines)
             return 0
 
         explicit_vault = args.vault_dir
@@ -1749,9 +1699,11 @@ def main(argv=None):
             view_argv = ["--port", str(args.port), "--vault-dir", vault_dir]
             if args.no_browser:
                 view_argv.append("--no-browser")
+            if args.no_update_check:
+                view_argv.append("--no-update-check")
             if args.refresh and not args.no_refresh:
                 view_argv.append("--refresh")
-            return workspace_viewer.main(view_argv)
+            return workspace_viewer.main(view_argv, version=PAGENT_VERSION)
 
     except policy.Denied:
         if args.subcommand == "codex-hook":

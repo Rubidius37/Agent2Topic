@@ -24,7 +24,7 @@ class Element {
 
 const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 
-async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md") {
+async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md", release = {}) {
   const elements = {};
   const document = {
     documentElement: {},
@@ -33,7 +33,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   };
   const fetch = async url => ({
     ok: true,
-    json: async () => url === "/api/tree"
+    json: async () => url === "/api/version" ? release : url === "/api/tree"
       ? { status: "ok", language: "en", review_entries: entries, default_file: file }
       : { status: "ok", path: file, content },
   });
@@ -42,6 +42,16 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   await nextFrame();
   return elements;
 }
+
+test("update notice uses text only and never runs an installer", async () => {
+  const ui = await viewer("Example", [], undefined, { latest: "2.0.1", managed: true });
+  assert.equal(ui["version-notice"].hidden, false);
+  assert.match(ui["version-notice"].textContent, /Update available v2.0.1.*a2t upgrade --dry-run/);
+  ui["lang-toggle"].click();
+  assert.match(ui["version-notice"].textContent, /새 버전/);
+  const offline = await viewer("Example", [], undefined, { latest: "<p>test</p>" });
+  assert.ok(!offline["version-notice"].textContent);
+});
 
 test("review toggle shows pending entries with missing files and filters by ID", async () => {
   const ui = await viewer("Example", [

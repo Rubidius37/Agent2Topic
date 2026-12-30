@@ -60,4 +60,5 @@ This repository uses **Agent2Topic** (`agent2topic` / `a2t` / `python scripts/ag
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" --json` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id <ID> [--max-chars N] --json` | Inspect the original log file, line number, metadata (`kind`, `files`, `commit`), and full content of a `Source ID`. |
 | `view` | `a2t view [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`) for human inspection. |
-| `version` | `a2t version [--check] --json` | Show installed version and optionally check GitHub Releases for updates. |
+| `version` | `a2t version [--check] --json` | Show installed version and optionally check the corresponding release channel. |
+| `upgrade` | `a2t upgrade --dry-run` | Preview a program upgrade. Only install when the user explicitly requests it. |

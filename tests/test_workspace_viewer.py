@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -143,6 +144,16 @@ class WorkspaceViewerTests(unittest.TestCase):
         base_url = f"http://127.0.0.1:{server.server_port}"
 
         try:
+            with urllib.request.urlopen(f"{base_url}/api/version", timeout=5) as resp:
+                self.assertEqual(json.load(resp), {"latest": None})
+            server.app_version = "1.3.0"
+            with patch("a2t_upgrade.version_info", return_value={
+                    "update_available": True, "latest_version": "1.4.0",
+                    "upgrade_commands": ["a2t upgrade"], "repo": "ignored"}) as check:
+                with urllib.request.urlopen(f"{base_url}/api/version?repo=ignored", timeout=5) as resp:
+                    self.assertEqual(json.load(resp), {"latest": "1.4.0", "managed": True})
+                check.assert_called_once_with("1.3.0", automatic=True)
+
             # 1. GET /api/tree
             with urllib.request.urlopen(f"{base_url}/api/tree", timeout=5) as resp:
                 tree_data = json.loads(resp.read().decode("utf-8"))
