@@ -145,6 +145,7 @@ test("all three views switch locally and period changes restore the appropriate 
   } };
   const ui = await viewer("Example", [], undefined, {}, privacy);
   assert.equal(ui.period.value, "2024-02");
+  assert.deepEqual(ui.modes.children, [ui.grid, ui.kanban, ui["map-mode"]]);
   const color = ui.board.children[0].style["--paper"];
   assert.ok(color);
   assert.ok(ui.period.children.some(group => group.children.some(o => o.textContent.includes("Saved"))));
@@ -161,6 +162,7 @@ test("all three views switch locally and period changes restore the appropriate 
   ui.period.value = "2024-Q4";
   await ui.period.onchange();
   assert.equal(ui["map-mode"]["aria-pressed"], "true");
+  assert.deepEqual(ui.modes.children, [ui["map-mode"], ui.grid, ui.kanban]);
   assert.equal(ui.board.hidden, true);
   assert.equal(ui.map.children[0].style["--paper"], color);
   ui.list.children[0].onclick();
@@ -176,10 +178,26 @@ test("all three views switch locally and period changes restore the appropriate 
   await ui.prev.onclick();
   ui.period.value = "2024-12";
   await ui.period.onchange();
+  assert.deepEqual(ui.modes.children, [ui.grid, ui.kanban, ui["map-mode"]]);
   assert.equal(ui.grid["aria-pressed"], "true");
   await ui.next.onclick();
   assert.equal(privacy.url, "/recap?period=2025-01");
   assert.deepEqual(requests, ["2024-02", "2024-Q4", "2025-Q1", "2024-Q4", "2024-12", "2025-01"]);
+});
+
+test("tiny tiles use the same artwork as the ranked list, with an accessible project label", async () => {
+  const data = boardData("2024-Q1");
+  const ui = await recapPage({ search: "?period=2024-Q1", recap: data });
+  const tile = ui.map.children[1];
+  const listed = ui.list.children[1];
+  assert.equal(tile.className, "tile symbol");
+  assert.equal(tile.children.length, 1);
+  assert.equal(tile.children[0].tag, "svg");
+  assert.match(tile["aria-label"], /^B · /);
+  assert.equal(listed.querySelector(".idx").textContent, "02");
+  assert.equal(JSON.stringify(tile.children[0]), JSON.stringify(listed.querySelector(".badge").children[0]));
+  tile.onclick();
+  assert.equal(ui["drawer-title"].textContent, "B");
 });
 
 test("project symbols follow the same path across ranking and period changes", async () => {

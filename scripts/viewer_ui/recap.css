@@ -968,10 +968,14 @@
   .tile.mid {
     padding: 12px;
   }
-  .tile .rank {
-    color: var(--ink);
-    font-weight: 700;
-    font-size: 12px;
+  .tile.symbol {
+    padding: 0;
+  }
+  .tile.symbol .mark {
+    position: static;
+    width: min(80%, 44px);
+    height: min(80%, 44px);
+    pointer-events: none;
   }
   .tile.mini {
     gap: 4px;

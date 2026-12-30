@@ -225,6 +225,8 @@ function createRecap(host) {
     $("next").disabled = !shift(current, 1);
   }
   function translate() {
+    const views = quarter(current) ? ["map-mode", "grid", "kanban"] : ["grid", "kanban", "map-mode"];
+    $("modes").replaceChildren(...views.map($));
     const names = {
       "period-label": quarter(current) ? t("분기 결산", "Quarterly recap") : t("월간 결산", "Monthly recap"),
       "private-label": t("비공개", "Private"),
@@ -790,6 +792,11 @@ function createRecap(host) {
         tip.style.top = Math.max(6, Math.min(innerHeight - tip.offsetHeight - 8, e.clientY + 17)) + "px";
       };
   }
+  function symbolTile(b, g) {
+    b.className = "tile symbol";
+    b.replaceChildren();
+    mark(b, g);
+  }
   function fillTile(g, x, y, w, h) {
     const b = el("button", "tile", null, $("map"));
     Object.assign(b.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
@@ -797,7 +804,7 @@ function createRecap(host) {
     wire(b, g);
     const short = g.name;
     if (w < 86 || h < 46) {
-      if (Math.min(w, h) >= 26) el("b", "rank", String(g.rank).padStart(2, "0"), b);
+      symbolTile(b, g);
       return;
     }
     if (w < 174 || h < 113) {
@@ -807,7 +814,7 @@ function createRecap(host) {
         (w - 15) / Array.from(short).reduce((n, s) => n + (s.charCodeAt(0) > 255 ? 1 : 0.6), 0),
       );
       if (font >= 10.5) el("strong", "short", short, b).style.fontSize = font + "px";
-      else el("b", "rank", String(g.rank).padStart(2, "0"), b);
+      else return symbolTile(b, g);
       if (h > 50) el("span", "", pct(g.share), b);
       if (h > 95 && w > 100) el("small", "", number(g.count) + units(), b);
       return;
@@ -850,11 +857,7 @@ function createRecap(host) {
       const b = g.tile;
       if (!b) continue;
       if (b.scrollHeight > b.clientHeight + 2 || b.scrollWidth > b.clientWidth + 2) {
-        b.replaceChildren();
-        b.className = "tile mini";
-        if (Math.min(b.clientHeight, b.clientWidth) >= 20)
-          el("b", "rank", String(g.rank).padStart(2, "0"), b);
-        if (b.clientHeight >= 55 && b.clientWidth >= 58) el("span", "", pct(g.share), b);
+        symbolTile(b, g);
       }
     }
   }
