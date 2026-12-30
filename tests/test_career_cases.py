@@ -103,6 +103,45 @@ class MonthlyVault(unittest.TestCase):
 
 
 class CareerTests(MonthlyVault):
+    def test_quarter_merges_monthly_highlights_without_saving_or_reclassifying(self):
+        january = self.append("Verified January", "2024-01-08", "--kind", "verification")
+        march = self.append("Released March", "2024-03-10", "--kind", "release")
+        self.append("Outside quarter", "2024-04-01")
+        self.review(self.sid, state="confirmed", fields=dict(my_role="I designed tests.", outcome="Passed."))
+        excluded = self.append("Not a candidate")
+        self.review(excluded, state="excluded")
+        self.monthly("refresh")
+        before = self.file.read_bytes()
+        with patch.object(career_cases, "atomic_write_json", side_effect=AssertionError):
+            data = career_cases.show(self.root, self.index, "2024-Q1", viewer=True, all_rows=True)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual(list(self.file.parent.iterdir()), [self.file])
+        self.assertFalse(data["saved"] or data["written"])
+        self.assertEqual(data["month_counts"], {"2024-01": 1, "2024-02": 2, "2024-03": 1})
+        self.assertEqual((data["active_days"], data["confirmed_cases"]), (3, 1))
+        self.assertEqual(data["project_counts"], {"Projects/Alpha": 3})
+        self.assertEqual(data["highlight_count"], 3)
+        self.assertEqual([r["source_id"] for r in data["entries"]], [march, self.sid, january])
+        self.assertNotIn(excluded, json.dumps(data))
+        self.assertNotIn("previous", data)
+        self.cli("recap", "show", "--period", "2024-Q1", code=1)
+
+    def test_monthly_comparison_only_returns_eligible_counts_across_year_boundary(self):
+        self.append("Start of year", "2024-01-03")
+        december = self.append("Previous month", "2023-12-31")
+        self.append("Same day", "2023-12-31")
+        self.cli("append", "--path", "Projects/Beta", "--create-rule", "--date", "2023-12-12",
+                 "--title", "Other project", "--content", "Other outcome.")
+
+        def previous():
+            return career_cases.show(self.root, self.index, "2024-01", viewer=True)["previous"]
+
+        self.assertEqual(previous(), dict(period="2023-12", count=3, days=2,
+                                          projects={"Projects/Alpha": dict(count=2, days=1)}))
+        self.cli("privacy", "exclude", "--id", december)
+        self.assertEqual(previous()["projects"], {"Projects/Alpha": dict(count=1, days=1)})
+        self.assertNotIn("previous", self.monthly())
+
     def test_manual_no_rewrite_recent_changes_and_read_only_preview(self):
         self.assertFalse(self.monthly()["saved"])
         self.assertFalse(self.private.exists())
@@ -281,10 +320,22 @@ class CareerTests(MonthlyVault):
                 get(path)
         url = "/api/recap?period=2024-02"
         with urlopen(f"http://127.0.0.1:{server.server_port}/recap?period=2024-02", timeout=4) as resp:
-            self.assertIn(b'<article id="monthly"', resp.read())
+            page = resp.read()
+            self.assertIn(b'<div id="recap"', page)
+            for asset in ("a2t.svg", "recap.js", "recap.css"):
+                self.assertIn(("/" + asset).encode(), page)
+                with urlopen(f"http://127.0.0.1:{server.server_port}/" + asset, timeout=4) as resource:
+                    self.assertEqual(resource.read(), (Path(workspace_viewer.STATIC_DIR) / asset).read_bytes())
         report = get(url)
         self.assertEqual(report["active_days"], 2)
         self.assertEqual(report["highlight_count"], 1)
+        quarter = get("/api/recap?period=2024-Q1")
+        self.assertEqual(quarter["entries"], report["entries"])
+        self.assertEqual(quarter["month_counts"], {"2024-01": 0, "2024-02": 2, "2024-03": 0})
+        self.assertEqual(quarter["visibility"], get("/api/visibility")["visibility"])
+        for label in ("2024", "2024-Q5", "2024-Q1&period=", "2024-1"):
+            with self.assertRaises(HTTPError):
+                get("/api/recap?period=" + label)
         self.assertEqual(report["entries"][0]["source_id"], pick)
         self.assertEqual(report["entries"][0]["excerpt"], "Sample result.")
         self.assertNotIn("excerpt", report["entries"][1])
@@ -296,6 +347,7 @@ class CareerTests(MonthlyVault):
         self.assertEqual(report["highlight_count"], 0)
         self.assertEqual(report["active_days"], 1)
         self.assertNotIn(pick, json.dumps(report))
+        self.assertNotIn(pick, json.dumps(get("/api/recap?period=2024-Q1")))
         self.cli("privacy", "exclude", "--id", self.sid)
         self.assertNotEqual(old, get("/api/visibility"))
         self.assertEqual(get(url)["entries"], [])

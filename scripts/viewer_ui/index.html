@@ -5,14 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent2Topic Viewer</title>
   <link rel="stylesheet" href="/viewer.css">
+  <link rel="stylesheet" href="/recap.css">
+  <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" id="documents-page">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="brand-row">
           <div class="brand-title">
-            <span class="brand-badge">A2T</span>
+            <img src="/a2t.svg" alt="" width="25" height="25">
             <span id="app-title">Agent2Topic Viewer</span>
           </div>
           <div class="header-actions">
@@ -46,8 +48,6 @@
         <div class="nav-buttons">
           <button id="history-back" class="toolbar-btn" type="button" disabled title="뒤로">←</button>
           <button id="history-forward" class="toolbar-btn" type="button" disabled title="앞으로">→</button>
-          <button id="toggle-files" class="toolbar-btn recap-menu" type="button" aria-controls="sidebar" aria-expanded="false">파일</button>
-          <button id="toggle-projects" class="toolbar-btn recap-menu" type="button" aria-controls="toc-panel" aria-expanded="false">목차</button>
         </div>
         <div id="breadcrumb" class="breadcrumb">문서를 선택하세요</div>
         <div id="view-modes" class="view-mode-switch">
@@ -55,34 +55,77 @@
           <button id="mode-chronological" class="mode-btn" type="button" hidden>시간순</button>
           <button id="mode-raw" class="mode-btn" type="button">Markdown</button>
         </div>
-        <div class="monthly-controls" id="monthly-controls" hidden>
-          <input type="month" id="monthly-period" required pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM">
-          <select id="monthly-saved" hidden></select>
-          <select id="monthly-project"></select>
-          <button type="button" class="toolbar-btn" id="close-monthly">문서 보기</button>
-        </div>
+
       </header>
 
       <div class="reader-body-grid">
         <div id="reader-scroll" class="reader-scroll">
           <article id="markdown-view" class="markdown-body"></article>
           <pre id="raw-view" class="raw-body" hidden></pre>
-          <article id="monthly" hidden aria-labelledby="monthly-heading">
-            <header class="monthly-header">
-              <h1 id="monthly-heading"></h1>
-              <span id="monthly-private"></span>
-            </header>
-            <div id="monthly-content" aria-live="polite"></div>
-          </article>
         </div>
         <aside id="toc-panel" class="toc-panel" aria-label="On-page table of contents">
           <div id="toc-title" class="toc-title">목차</div>
           <nav id="toc-list" class="toc-list"></nav>
-          <div id="monthly-distribution" hidden></div>
         </aside>
       </div>
     </main>
   </div>
+  <div id="recap" hidden>
+    <header class="mast">
+      <div class="wrap head-row">
+        <div class="brand"><img src="/a2t.svg" alt="" width="31" height="31"><strong>Agent2Topic</strong></div>
+        <span class="section" id="period-label">프로젝트 결산</span>
+        <span class="private"><i data-icon="lock"></i><span id="private-label">비공개</span></span>
+        <div class="calendar">
+          <button id="documents" class="ic" aria-label="문서 보기"><i data-icon="book"></i><span id="doc-label">문서</span></button>
+          <button class="ic" id="recap-lang" aria-label="Switch language">EN</button>
+          <button class="ic" id="recap-refresh" aria-label="새로고침"><i data-icon="refresh"></i></button>
+          <button class="ic" id="prev" aria-label="이전 기간"><i data-icon="left"></i></button>
+          <label class="month"><i data-icon="calendar"></i><select id="period" aria-label="결산 기간"></select><i data-icon="down"></i></label>
+          <button class="ic" id="next" aria-label="다음 기간"><i data-icon="right"></i></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="waiting" role="status">결산 기록을 확인하고 있습니다.</div>
+      <div id="screen" hidden>
+        <section class="hero" aria-labelledby="headline">
+          <div><h1 id="headline"></h1><div id="metrics"></div></div>
+          <div id="activity"></div>
+        </section>
+        <div class="controls">
+          <h2><span id="projects-label">프로젝트</span> <b id="count"></b></h2>
+          <div class="tools">
+            <label class="choice" id="area-choice"><i data-icon="tiles"></i><select id="area" aria-label="면적 기준"><option value="count">후보 수 기준</option><option value="days">기록일 수 기준</option></select><i data-icon="down"></i></label>
+            <label class="choice" id="filter-choice" hidden><i data-icon="filter"></i><select id="project" aria-label="프로젝트 필터"></select><i data-icon="down"></i></label>
+            <div id="modes" class="mode" role="group" aria-label="결산 보기">
+              <button id="grid" aria-pressed="true"><i data-icon="grid"></i><span id="label-grid">한눈에</span></button>
+              <button id="kanban" aria-pressed="false"><i data-icon="columns"></i><span id="label-columns">칸반</span></button>
+              <button id="map-mode" aria-pressed="false"><i data-icon="tiles"></i><span id="label-tiles">히트맵</span></button>
+            </div>
+            <div class="arrows" id="arrows" hidden>
+              <button class="ic" id="back" aria-label="이전 프로젝트"><i data-icon="left"></i></button>
+              <button class="ic" id="forward" aria-label="다음 프로젝트"><i data-icon="right"></i></button>
+            </div>
+          </div>
+        </div>
+        <div id="board" aria-live="polite"></div>
+        <section id="panorama" aria-label="프로젝트별 기록 분포" hidden>
+          <div id="map"></div>
+          <aside id="directory"><h3 id="directory-title">프로젝트별 비중</h3><div id="list"></div></aside>
+        </section>
+        <p id="no-entries" class="quiet" hidden></p>
+        <div id="notice" hidden></div>
+        <footer><span id="caption"></span><span id="time"></span></footer>
+      </div>
+    </main>
+    <dialog id="drawer" aria-labelledby="drawer-title">
+      <header><div><div id="drawer-label"></div><h2 id="drawer-title"></h2></div><button class="ic" id="close" aria-label="상세 닫기"><i data-icon="close"></i></button></header>
+      <div id="entries"></div>
+    </dialog>
+    <div id="tip" role="tooltip" hidden></div>
+  </div>
+  <script src="/recap.js"></script>
   <script src="/viewer.js"></script>
 </body>
 </html>

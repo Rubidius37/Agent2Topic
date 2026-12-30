@@ -427,10 +427,12 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path == "/viewer.css":
-                self.send_static("viewer.css", "text/css; charset=utf-8")
-            elif path == "/viewer.js":
-                self.send_static("viewer.js", "text/javascript; charset=utf-8")
+            elif path in {"/viewer.css", "/recap.css"}:
+                self.send_static(path[1:], "text/css; charset=utf-8")
+            elif path in {"/viewer.js", "/recap.js"}:
+                self.send_static(path[1:], "text/javascript; charset=utf-8")
+            elif path == "/a2t.svg":
+                self.send_static("a2t.svg", "image/svg+xml")
             elif path == "/api/tree":
                 state_dir = resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir)
                 meta_path = os.path.join(state_dir, "organizer_metadata.json")
@@ -448,16 +450,16 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             elif path == "/api/visibility":
                 self.send_json({"visibility": visibility.revision(self.vault_dir)})
             elif path == "/api/recap":
-                query = urllib.parse.parse_qs(parsed.query)
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 periods = query.get("period", [])
                 if len(periods) != 1:
-                    raise ReviewError("Select one month.", HTTPStatus.BAD_REQUEST)
+                    raise ReviewError("Select one month or quarter.", HTTPStatus.BAD_REQUEST)
                 index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
                                      "organizer_metadata.json")
                 try:
                     report = career_cases.show(self.vault_dir, index, periods[0], all_rows=True, viewer=True)
                 except (ValueError, OSError, RuntimeError):
-                    raise ReviewError("Monthly recap unavailable. Check the month and index.",
+                    raise ReviewError("Recap unavailable. Check the period and index.",
                                       HTTPStatus.CONFLICT) from None
                 self.send_json(report)
             elif path == "/api/file":

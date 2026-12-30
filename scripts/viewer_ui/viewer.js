@@ -64,22 +64,7 @@
 
   const els = {
     recaps: document.getElementById("my-recaps"),
-    sidebar: document.getElementById("sidebar"),
-    toolbar: document.getElementById("reader-toolbar"),
-    filesMenu: document.getElementById("toggle-files"),
-    projectsMenu: document.getElementById("toggle-projects"),
     recapLabel: document.getElementById("recap-label"),
-    viewModes: document.getElementById("view-modes"),
-    monthlyControls: document.getElementById("monthly-controls"),
-    monthlyPrivate: document.getElementById("monthly-private"),
-    distribution: document.getElementById("monthly-distribution"),
-    monthly: document.getElementById("monthly"),
-    monthlyHeading: document.getElementById("monthly-heading"),
-    closeMonthly: document.getElementById("close-monthly"),
-    period: document.getElementById("monthly-period"),
-    savedMonths: document.getElementById("monthly-saved"),
-    project: document.getElementById("monthly-project"),
-    report: document.getElementById("monthly-content"),
     appTitle: document.getElementById("app-title"),
     langToggle: document.getElementById("lang-toggle"),
     refreshTree: document.getElementById("refresh-tree"),
@@ -111,20 +96,13 @@
     els.appTitle.textContent = t("title");
     const ko = state.lang === "ko";
     els.recapLabel.textContent = ko ? "내 결산" : "My recaps";
-    els.filesMenu.textContent = ko ? "파일" : "Files";
-    els.projectsMenu.textContent = ko ? "목차" : "Contents";
-    els.monthlyPrivate.textContent = ko ? "비공개" : "Private";
-    els.period.setAttribute("aria-label", ko ? "결산 월" : "Month");
-    els.savedMonths.setAttribute("aria-label", ko ? "저장한 월" : "Saved months");
-    els.project.setAttribute("aria-label", ko ? "프로젝트" : "Project");
-    els.closeMonthly.textContent = ko ? "문서 보기" : "Documents";
     renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");
     els.collapseAll.textContent = t("collapseAll");
     els.tocTitle.textContent = t("tocTitle");
     updateModeButtons();
-    if (!state.currentPath && !state.month) {
+    if (!state.currentPath) {
       els.breadcrumb.textContent = t("selectPrompt");
     }
     renderStats();
@@ -711,26 +689,28 @@
     els.tocList.parentElement.scrollTop = 0;
   }
 
-  let readerRequest = 0;
-
-  function togglePanel(button) {
-    if (button) {
-      document.body.style.setProperty("--toolbar-height", els.toolbar.offsetHeight + "px");
-    }
-    for (const [control, panel] of [[els.filesMenu, els.sidebar], [els.projectsMenu, els.tocList.parentElement]]) {
-      const open = control === button && control.getAttribute("aria-expanded") !== "true";
-      panel.classList?.toggle("open", open);
-      control.setAttribute("aria-expanded", String(open));
-    }
-  }
-
-  for (const menu of [els.filesMenu, els.projectsMenu]) {
-    menu.addEventListener("click", () => togglePanel(menu));
-  }
-  window.addEventListener("keydown", event => {
-    if (state.month && event.key === "Escape") togglePanel();
+  const recaps = createRecap({
+    documents() {
+      document.getElementById("documents-page").hidden = false;
+      if (window.history) window.history.replaceState(null, "", "/");
+      document.title = t("title");
+      if (!state.currentPath && state.defaultFile) return openFile(state.defaultFile, true);
+      els.recaps.focus();
+    },
+    language() {
+      state.lang = state.lang === "ko" ? "en" : "ko";
+      applyLanguageUI();
+      return state.lang;
+    },
+    check(data) {
+      if (disconnected || data.visibility !== visibilityRevision) {
+        discardPrivateView();
+        return false;
+      }
+      return true;
+    },
   });
-  els.readerScroll.addEventListener("click", () => { if (state.month) togglePanel(); });
+  let readerRequest = 0;
 
   function remember(path, pushHistory) {
     if (pushHistory && state.history[state.historyIndex] !== path) {
@@ -740,23 +720,14 @@
     updateHistoryButtons();
   }
 
-  function readerPage(month) {
-    togglePanel();
-    state.month = month;
-    document.body.classList?.toggle("recap-page", !!month);
-    els.monthly.hidden = els.monthlyControls.hidden = !month;
-    els.viewModes.hidden = !!month;
-    els.recaps.setAttribute("aria-current", month ? "page" : "false");
-    els.tocTitle.textContent = month ? (state.lang === "ko" ? "프로젝트 목차" : "Projects") : t("tocTitle");
-    if (window.history) {
-      const path = month ? "/recap?period=" + month : "/";
-      if (month || window.location.pathname === "/recap") window.history.replaceState(null, "", path);
-    }
-    clearMonthly();
-  }
+  els.recaps.addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    readerRequest++;
+    return recaps.open(state.lang);
+  });
 
   async function openFile(relPath, pushHistory) {
-    if (relPath.startsWith("recap:")) return loadMonthly(relPath.slice(6), pushHistory);
     const request = ++readerRequest;
     try {
       const res = await fetch("/api/file?path=" + encodeURIComponent(relPath));
@@ -765,7 +736,6 @@
       if (!res.ok || data.status !== "ok") {
         throw new Error(data.message || "HTTP " + res.status);
       }
-      readerPage(null);
       state.currentPath = data.path;
       state.currentContent = data.content;
       els.breadcrumb.textContent = data.path;
@@ -776,10 +746,6 @@
       renderTree();
     } catch (err) {
       if (readerRequest !== request) return;
-      if (state.month) {
-        els.breadcrumb.textContent = t("loadError") + err.message;
-        return;
-      }
       els.markdownView.innerHTML = `<div class="empty-notice">${escapeHtml(t("loadError") + err.message)}</div>`;
     }
   }
@@ -794,272 +760,12 @@
     els.versionNotice.hidden = false;
   }
 
-  const fieldNames = {
-    problem: "문제", my_role: "내 역할", team_role: "팀 역할", ai_role: "AI 역할",
-    outcome: "결과", evidence: "증빙", limitations: "한계", public_copy: "공개용 초안",
-    work_period: "작업 기간", verified_on: "검증일", credit_period: "귀속 월", verification: "검증 단계",
-    before: "변경 전", after: "변경 후", unit: "단위", baseline: "비교 대상", sample_size: "표본 수",
-    conditions: "조건", exclusions: "제외 범위",
-  };
-
-  function monthlyText(parent, type, text) {
-    const child = document.createElement(type);
-    child.textContent = text;
-    parent.appendChild(child);
-    return child;
-  }
-
-  function ui(ko, en) {
-    return state.lang === "ko" ? ko : en;
-  }
-
-  function number(value) {
-    return value.toLocaleString(state.lang === "ko" ? "ko-KR" : "en-US");
-  }
-
-  function block(parent, type, className, text = "") {
-    const node = monthlyText(parent, type, text);
-    node.className = className;
-    return node;
-  }
-
-  function projectName(topic) {
-    return topic.replace(/^Projects\//, "");
-  }
-
-  function projectOutline(groups) {
-    els.tocList.innerHTML = "";
-    els.tocList.parentElement.scrollTop = 0;
-    const peak = Math.max(1, ...groups.map(g => g.rows.length));
-    for (const { name, rows, section } of groups) {
-      const link = block(els.tocList, "a", "toc-item project-link");
-      link.href = "#" + section.id;
-      block(link, "span", "project-link-name", name);
-      block(link, "span", "project-count", number(rows.length));
-      const bar = block(link, "span", "project-bar");
-      bar.style.width = (100 * rows.length / peak) + "%";
-      link.addEventListener("click", event => {
-        event.preventDefault();
-        togglePanel();
-        section.scrollIntoView({ block: "start" });
-      });
-    }
-  }
-
-  function distribution(data) {
-    const panel = els.distribution;
-    panel.innerHTML = "";
-    panel.hidden = !data.record_count;
-    if (panel.hidden) return;
-    block(panel, "h2", "toc-title", ui("월간 기록 분포", "Monthly activity"));
-    const peak = Math.max(1, ...data.weekly_records);
-    const [year, month] = data.period.split("-").map(Number);
-    const last = new Date(year, month, 0).getDate();
-    data.weekly_records.forEach((count, i) => {
-      const first = 7 * i + 1;
-      if (first > last) return;
-      const range = first === last ? first : first + "–" + Math.min(first + 6, last);
-      const cell = block(panel, "div", "week");
-      monthlyText(cell, "span", range + ui("일", ""));
-      const bar = block(cell, "span", "week-bar");
-      block(bar, "span", "week-fill").style.width = (100 * count / peak) + "%";
-      monthlyText(cell, "strong", number(count));
-    });
-  }
-
-  const selectionLabels = {
-    confirmed: ["사용자 확정", "Confirmed by you"], authored: ["결과 작성됨", "Outcome recorded"],
-    completed: ["완료 상태", "Marked complete"], release: ["배포 기록", "Release record"],
-    delivery: ["구현·수정 기록", "Implementation or fix"], verification: ["검증 기록", "Verification record"],
-    experiment: ["실험·측정 기록", "Experiment or measurement"], decision: ["판단·발견 기록", "Decision or finding"],
-    change: ["변경·문서 기록", "Change or documentation"], delivery_title: ["제목에 구현·배포 등 언급", "Delivery terms in title"],
-    check_title: ["제목에 검증 등 언급", "Test terms in title"], commit: ["커밋 연결", "Linked commit"],
-    result_section: ["결과·검증 항목 작성됨", "Result or verification section"],
-    files: ["파일 참조", "File reference"],
-  };
-
-  function renderCandidate(parent, row, highlight) {
-    const item = block(parent, "article", highlight ? "highlight" : "other-entry");
-    const labels = { confirmed: ui("확정", "Confirmed"), draft: ui("검토 중", "Draft"),
-      candidate: ui("검토 후보", "Candidate"), needs_review: ui("근거 변경 · 재검토", "Evidence changed") };
-    const meta = block(item, "div", "entry-meta");
-    block(meta, "span", "review-state " + row.review_state, labels[row.review_state]);
-    monthlyText(meta, "time", row.date);
-    if (row.kind) monthlyText(meta, "span", row.kind);
-    monthlyText(item, "h3", row.title);
-    if (row.fields?.outcome) block(item, "p", "outcome", row.fields.outcome);
-    else if (row.excerpt) block(item, "p", "excerpt", row.excerpt);
-    const detail = block(item, "details", "entry-details");
-    const reasons = (row.selection_reasons || []).map(key => ui(...selectionLabels[key]));
-    monthlyText(detail, "summary", reasons.length ? ui("선정 이유와 근거", "Selection and sources") :
-      ui("근거 보기", "Sources"));
-    if (reasons.length) monthlyText(detail, "p", reasons.join(" · "));
-    for (const [key, value] of Object.entries(row.fields || {})) {
-      if (!value || key === "outcome") continue;
-      const field = monthlyText(detail, "p", "");
-      monthlyText(field, "strong", ui(fieldNames[key], key.replaceAll("_", " ")) + " · ");
-      monthlyText(field, "span", value);
-    }
-    monthlyText(detail, "p", ui("원문 ID ", "Source ID ") + (row.sources || [row.source_id]).join(", ") +
-      " · " + ui("버전 ", "Revision ") + row.revision);
-  }
-
-  function renderProject(group, index) {
-    const { name, topic, rows } = group;
-    const picks = rows.filter(row => row.selection_reasons?.length);
-    const others = rows.filter(row => !row.selection_reasons?.length);
-    const section = block(els.report, "section", "recap-project");
-    section.id = "project-" + index;
-    group.section = section;
-    const header = block(section, "header", "project-heading");
-    const title = block(header, "h2", "project-name", name);
-    title.title = topic;
-    block(header, "span", "project-total", ui("후보 ", "Candidates ") + number(rows.length));
-    const confirmed = rows.filter(r => r.review_state === "confirmed").length;
-    const changed = rows.filter(r => r.review_state === "needs_review").length;
-    const context = [ui("대표 ", "Highlights ") + picks.length, ui("확정 ", "Confirmed ") + confirmed];
-    if (changed) context.push(ui("재검토 ", "Recheck ") + changed);
-    block(section, "div", "project-context", context.join("   ·   "));
-    if (!picks.length) {
-      block(section, "p", "no-picks", ui("대표 후보를 선별할 근거가 부족합니다.", "No highlights with sufficient evidence."));
-    }
-    for (const row of picks) renderCandidate(section, row, true);
-    if (!others.length) return;
-    const more = block(section, "details", "more-entries");
-    monthlyText(more, "summary", ui("나머지 후보 ", "More candidates ") + number(others.length) + ui("건", ""));
-    others.sort((a, b) => Number(b.review_state === "needs_review") - Number(a.review_state === "needs_review")
-      || b.date.localeCompare(a.date));
-    let offset = 0;
-    const list = block(more, "div", "more-list");
-    const next = block(more, "button", "toolbar-btn", ui("다음 20건", "Next 20"));
-    function appendBatch() {
-      for (const row of others.slice(offset, offset + 20)) renderCandidate(list, row, false);
-      offset += 20;
-      next.hidden = offset >= others.length;
-    }
-    more.addEventListener("toggle", () => {
-      if (more.open && !offset) appendBatch();
-    });
-    next.addEventListener("click", appendBatch);
-  }
-
-  function renderMonthly(data) {
-    els.report.innerHTML = "";
-    els.readerScroll.scrollTop = 0;
-    const groups = new Map();
-    for (const row of data.entries) {
-      if (els.project.value && row.topic !== els.project.value) continue;
-      if (!groups.has(row.topic)) groups.set(row.topic, { name: projectName(row.topic), topic: row.topic, rows: [] });
-      groups.get(row.topic).rows.push(row);
-    }
-    const ordered = Array.from(groups.values()).sort((a, b) => b.rows.length - a.rows.length);
-    const metrics = block(els.report, "dl", "monthly-metrics");
-    for (const [label, count] of [
-      [ui("전체 기록", "Records"), data.record_count], [ui("기록일", "Active days"), data.active_days],
-      [ui("프로젝트", "Projects"), data.project_count], [ui("대표 선별", "Highlights"), data.highlight_count],
-      [ui("확정 사례", "Confirmed"), data.confirmed_cases],
-    ]) {
-      const pair = monthlyText(metrics, "div", "");
-      monthlyText(pair, "dt", label);
-      monthlyText(pair, "dd", number(count));
-    }
-    const date = data.as_of.slice(0, 16).replace("T", " ");
-    const status = [date + " (" + data.timezone + ")", data.changed ? ui("미저장 미리보기", "Unsaved preview") :
-      ui("저장된 초안", "Saved draft")];
-    if (data.pending_in_scope) status.push(ui("기록 대기 ", "Pending ") + data.pending_in_scope);
-    block(els.report, "div", "monthly-status", status.join(" · "));
-    if (data.changed) block(els.report, "code", "save-command", "a2t recap refresh --period " + data.period);
-    if (ordered.length) {
-      block(els.report, "p", "selection-hint", ui(
-        "프로젝트별 최대 3건을 선별했습니다. 직접 확인한 사례만 확정 건수에 포함됩니다.",
-        "Up to three highlights per project. Only cases you confirm count as confirmed."));
-    } else {
-      block(els.report, "p", "selection-hint", ui("후보가 없습니다. 선택한 월과 결산 포함 설정을 확인하세요.",
-        "No candidates. Check this month’s records and recap permissions."));
-    }
-    ordered.forEach(renderProject);
-    projectOutline(ordered);
-    distribution(data);
-  }
-
-  function clearMonthly() {
-    els.project.innerHTML = "";
-    els.savedMonths.innerHTML = "";
-    els.savedMonths.hidden = true;
-    els.distribution.hidden = true;
-    els.distribution.innerHTML = "";
-    els.project.onchange = null;
-    els.report.innerHTML = "";
-  }
-
-  function localPeriod() {
-    const now = new Date();
-    return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
-  }
-
-  async function loadMonthly(period, pushHistory = true, project = "") {
-    if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(period)) return;
-    const request = ++readerRequest;
-    state.currentPath = null;
-    readerPage(period);
-    els.period.value = period;
-    els.breadcrumb.textContent = ui("내 결산", "My recaps") + " / " + period;
-    const [year, month] = period.split("-");
-    els.monthlyHeading.textContent = ui(year + "년 " + Number(month) + "월 결산", "Monthly recap · " + period);
-    els.markdownView.hidden = els.rawView.hidden = true;
-    els.tocList.parentElement.hidden = false;
-    els.tocList.innerHTML = "";
-    els.readerScroll.scrollTop = 0;
-    els.project.hidden = true;
-    els.report.textContent = ui("기록을 불러오는 중…", "Loading records…");
-    remember("recap:" + period, pushHistory);
-    renderTree();
-    try {
-      const res = await fetch("/api/recap?period=" + encodeURIComponent(period), { cache: "no-store" });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (request !== readerRequest) return;
-      if (data.periods?.length) {
-        monthlyText(els.savedMonths, "option", ui("저장한 월", "Saved months")).value = "";
-        for (const month of data.periods.slice().reverse()) {
-          monthlyText(els.savedMonths, "option", month).value = month;
-        }
-        els.savedMonths.hidden = false;
-      }
-      monthlyText(els.project, "option", ui("전체 프로젝트", "All projects")).value = "";
-      const topics = new Set(data.entries.map(row => row.topic));
-      for (const topic of topics) monthlyText(els.project, "option", projectName(topic)).value = topic;
-      els.project.value = topics.has(project) ? project : "";
-      els.project.hidden = topics.size === 0;
-      els.project.onchange = () => renderMonthly(data);
-      renderMonthly(data);
-    } catch {
-      if (request !== readerRequest) return;
-      clearMonthly();
-      els.report.textContent = ui("결산을 불러오지 못했습니다. 월과 색인을 확인하세요.",
-        "Cannot open the recap. Check the selected month and workspace index.");
-    }
-  }
-
-  els.recaps.addEventListener("click", event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    return loadMonthly(els.period.value || localPeriod());
-  });
-  els.period.addEventListener("change", () => loadMonthly(els.period.value));
-  els.savedMonths.addEventListener("change", () => {
-    if (els.savedMonths.value) return loadMonthly(els.savedMonths.value);
-  });
-  els.closeMonthly.addEventListener("click", () => {
-    const previous = state.history.slice(0, state.historyIndex).reverse().find(path => !path.startsWith("recap:"));
-    const path = previous || state.defaultFile;
-    if (path) return openFile(path, true);
-  });
 
   let visibilityRevision;
   let disconnected = false;
 
   function discardPrivateView() {
+    recaps.clear();
     document.body.replaceChildren();
     window.location.reload();
   }
@@ -1072,6 +778,7 @@
       if (disconnected || (await res.json()).visibility !== visibilityRevision) discardPrivateView();
     } catch {
       disconnected = true;
+      recaps.clear();
       document.body.replaceChildren();
     }
   }
@@ -1096,15 +803,11 @@
       }
       state.sections = data.sections || [];
       state.defaultFile = data.default_file;
-      els.closeMonthly.disabled = !state.defaultFile && !state.history.some(path => !path.startsWith("recap:"));
       state.reviewEntries = data.review_entries || [];
       if (!state.reviewEntries.length) state.reviewOnly = false;
       applyLanguageUI();
-      if (state.month) {
-        await loadMonthly(state.month, false, els.project.value);
-      } else if (selectDefault && window.location.pathname === "/recap") {
-        const requested = new URLSearchParams(window.location.search).get("period");
-        await loadMonthly(/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : localPeriod());
+      if (selectDefault && window.location.pathname === "/recap") {
+        await recaps.open(state.lang, window.location.search);
       } else if (selectDefault && !state.currentPath && data.default_file) {
         await openFile(data.default_file, true);
       }
@@ -1135,7 +838,6 @@
   els.langToggle.addEventListener("click", () => {
     state.lang = state.lang === "ko" ? "en" : "ko";
     applyLanguageUI();
-    if (state.month) return loadMonthly(state.month, false, els.project.value);
   });
 
   els.refreshTree.addEventListener("click", () => loadTree(false));
@@ -1201,6 +903,7 @@
   loadTree(true);
   window.setInterval?.(checkVisibility, 2000);
   window.addEventListener("focus", checkVisibility);
+  window.addEventListener("pageshow", e => { if (e.persisted) discardPrivateView(); });
   fetch("/api/version").then(res => res.ok ? res.json() : null).then(data => {
     state.release = data;
     renderVersionNotice();

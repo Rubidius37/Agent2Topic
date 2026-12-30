@@ -1,0 +1,1033 @@
+/* Read-only monthly and quarterly boards. No network or storage outside the local viewer. */
+function createRecap(host) {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const paths = {
+    book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+    refresh: "M20 12a8 8 0 1 1-2-5l2 2m0-6v6h-6",
+    tiles: "M3 4h8v16H3z M14 4h7v7h-7z M14 14h7v6h-7z",
+    lock: "M6 10h12a1 1 0 0 1 1 1v9H5v-9a1 1 0 0 1 1-1Zm2 0V7a4 4 0 0 1 8 0v3m-4 4v2",
+    grid: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+    columns: "M4 4h4v14H4z M11 4h3v9h-3z M17 4h3v16h-3z",
+    left: "m15 6-6 6 6 6",
+    right: "m9 6 6 6-6 6",
+    down: "m6 9 6 6 6-6",
+    arrow: "M4 12h16m-7-7 7 7-7 7",
+    open: "M6 18 18 6M7 6h11v11",
+    calendar: "M5 5h14q1 0 1 1v14H4V6q0-1 1-1ZM8 3v4m8-4v4M4 10h16",
+    filter: "M3 7h4m4 0h10M3 17h11m4 0h3M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm7 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+    close: "m6 6 12 12M6 18 18 6",
+    launch: "M5 14c1 2 3 4 5 5l3-4c6-2 7-8 7-11-4 0-9 1-11 7Zm0 3-2 4 4-2m6-12 4 4",
+    check: "m4 12 5 5L20 6",
+    dot: "M7 12a5 5 0 1 1 10 0 5 5 0 1 1-10 0Z",
+    test: "M8 3h8m-6 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8",
+    code: "m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+    wrench: "M20 6l-4 4-2-2 4-4a6 6 0 0 0-8 7l-7 7 3 3 7-7a6 6 0 0 0 7-8Z",
+    mark: "M6 4h12v16l-6-4-6 4Z",
+  };
+  function el(tag, cls, text, parent) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    if (parent) parent.append(n);
+    return n;
+  }
+  function svg(parent, name, attrs) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+    parent.append(n);
+    return n;
+  }
+  function icon(parent, key) {
+    const n = svg(parent, "svg", {
+      viewBox: "0 0 24 24",
+      width: 17,
+      height: 17,
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 1.8,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": true,
+    });
+    svg(n, "path", { d: paths[key] });
+  }
+  $("recap")
+    .querySelectorAll("[data-icon]")
+    .forEach((i) => icon(i, i.dataset.icon));
+  const themes = [
+    ["#e0ebff", "#2551db", "#739bff"],
+    ["#d5f4ed", "#00695c", "#23b69c"],
+    ["#ede6ff", "#6441c2", "#aa87ff"],
+    ["#ffe9d5", "#ab4510", "#ff945b"],
+    ["#ffe3ec", "#ad315c", "#fb739f"],
+    ["#e5f2ce", "#436519", "#8abc32"],
+    ["#fceccb", "#915810", "#f1b54b"],
+    ["#def2fc", "#12638a", "#53b9dd"],
+    ["#f5e6fb", "#8236a0", "#ce85ea"],
+    ["#fce6e1", "#a74029", "#ef8a74"],
+    ["#e6eaff", "#4746ad", "#8f90ed"],
+    ["#dbf1e2", "#196744", "#55b985"],
+  ];
+  const kinds = {
+    release: ["배포", "launch"],
+    deployment: ["배포", "launch"],
+    experiment: ["실험", "test"],
+    measurement: ["측정", "test"],
+    feature: ["기능", "code"],
+    bugfix: ["오류 수정", "wrench"],
+    refactor: ["구조 개선", "code"],
+    implementation: ["구현", "code"],
+    verification: ["검증", "check"],
+    validation: ["검증", "check"],
+    decision: ["의사결정", "mark"],
+    report: ["보고서", "mark"],
+    documentation: ["문서화", "mark"],
+    note: ["기록", "mark"],
+    finding: ["발견", "mark"],
+  };
+  const states = {
+    confirmed: "사용자 확정",
+    candidate: "검토 후보",
+    draft: "검토 중",
+    needs_review: "근거 변경 · 재검토",
+  };
+  const reasons = {
+    confirmed: "사용자 확정",
+    authored: "결과 작성",
+    completed: "완료 상태",
+    release: "배포 기록",
+    delivery: "구현·수정 기록",
+    verification: "검증 기록",
+    experiment: "실험·측정 기록",
+    decision: "판단·발견 기록",
+    change: "변경·문서 기록",
+    delivery_title: "제목에 구현·배포 언급",
+    check_title: "제목에 검증 언급",
+    result_section: "결과·검증 항목",
+    files: "참조 파일",
+    commit: "연결된 커밋",
+  };
+  const fieldLabels = {
+    problem: "문제",
+    my_role: "내 역할",
+    ai_role: "AI 역할",
+    team_role: "팀 역할",
+    outcome: "결과",
+    evidence: "근거",
+    limitations: "한계",
+    public_copy: "공개용 초안",
+    work_period: "작업 기간",
+    verified_on: "검증일",
+    credit_period: "귀속 월",
+    verification: "검증 단계",
+    before: "변경 전",
+    after: "변경 후",
+    unit: "단위",
+    baseline: "비교 대상",
+    sample_size: "표본 수",
+    conditions: "조건",
+    exclusions: "제외 범위",
+  };
+
+  const englishReasons = {
+    confirmed: "Confirmed by you",
+    authored: "Outcome recorded",
+    completed: "Marked complete",
+    release: "Release record",
+    delivery: "Implementation or fix",
+    verification: "Verification record",
+    experiment: "Experiment or measurement",
+    decision: "Decision or finding",
+    change: "Change or documentation",
+    delivery_title: "Delivery terms in title",
+    check_title: "Test terms in title",
+    result_section: "Result or verification section",
+    files: "File reference",
+    commit: "Linked commit",
+  };
+  const englishStates = {
+    confirmed: "Confirmed",
+    candidate: "Candidate",
+    draft: "Draft",
+    needs_review: "Evidence changed",
+  };
+  const board = $("board");
+  const page = $("recap");
+  let data,
+    mode,
+    language,
+    current,
+    active,
+    plots = [],
+    groups = [],
+    request = 0;
+  const t = (ko, en) => (language === "ko" ? ko : en);
+  const number = (n) => n.toLocaleString(t("ko-KR", "en-US"));
+  const date = (iso) => t(Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8)) + "일", iso);
+  const quarter = (p) => p.includes("-Q");
+  const valid = (p) => /^(?!0000)\d{4}-(?:0[1-9]|1[0-2]|Q[1-4])$/.test(p);
+  const viewFor = (p) => (quarter(p) ? "map" : "grid");
+  const dayMode = () => $("area").value === "days";
+  const units = () => (dayMode() ? t("일", " d") : t("건", " records"));
+  const sum = (a) => a.reduce((s, v) => s + v, 0);
+  const pct = (v) => v.toFixed(1) + "%";
+  const weight = (list) => (dayMode() ? new Set(list.map((r) => r.date)).size : list.length);
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function label(p) {
+    const m = Number(p.slice(-2));
+    return quarter(p) ? t(p.at(-1) + "분기", p.slice(-2)) : t(m + "월", monthNames[m - 1]);
+  }
+  function fullLabel(p) {
+    return t(p.slice(0, 4) + "년 " + label(p), label(p) + " " + p.slice(0, 4));
+  }
+  function localMonth() {
+    const now = new Date();
+    return String(now.getFullYear()).padStart(4, "0") + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  }
+  function periodOf(year, index, isQuarter) {
+    return String(year).padStart(4, "0") + "-" + (isQuarter ? "Q" + index : String(index).padStart(2, "0"));
+  }
+  function shift(p, step) {
+    const isQ = quarter(p),
+      length = isQ ? 4 : 12;
+    const offset = Number(p.slice(0, 4)) * length + Number(p.slice(isQ ? 6 : 5)) - 1 + step;
+    const year = Math.floor(offset / length);
+    return year < 1 || year > 9999 ? null : periodOf(year, (offset % length) + 1, isQ);
+  }
+  function fillPeriodOptions() {
+    const select = $("period");
+    select.replaceChildren();
+    const year = Number(current.slice(0, 4));
+    function add(group, text, value) {
+      el("option", "", text, group).value = value;
+    }
+    const years = new Set([year, Number(localMonth().slice(0, 4))]);
+    if (data) for (const p of data.periods || []) if (valid(p)) years.add(Number(p.slice(0, 4)));
+    for (const y of [...years].sort((a, b) => b - a)) {
+      const group = el("optgroup", "", null, select);
+      group.label = String(y);
+      for (let q = 4; q >= 1; q--) {
+        const p = periodOf(y, q, true);
+        add(group, fullLabel(p), p);
+        for (let m = q * 3; m >= q * 3 - 2; m--) {
+          const month = periodOf(y, m, false);
+          add(
+            group,
+            fullLabel(month) + (data?.periods?.includes(month) ? t(" · 저장", " · Saved") : ""),
+            month,
+          );
+        }
+      }
+    }
+    select.value = current;
+    $("prev").disabled = !shift(current, -1);
+    $("next").disabled = !shift(current, 1);
+  }
+  function translate() {
+    const names = {
+      "period-label": quarter(current) ? t("분기 결산", "Quarterly recap") : t("월간 결산", "Monthly recap"),
+      "private-label": t("비공개", "Private"),
+      "doc-label": t("문서", "Documents"),
+      "recap-lang": t("EN", "한글"),
+      "projects-label": t("프로젝트", "Projects"),
+      "label-grid": t("한눈에", "Cards"),
+      "label-columns": t("칸반", "Kanban"),
+      "label-tiles": t("히트맵", "Heatmap"),
+      "directory-title": t("프로젝트별 비중", "Project shares"),
+    };
+    for (const [id, text] of Object.entries(names)) $(id).textContent = text;
+    const actions = {
+      documents: t("문서 보기", "Documents"),
+      "recap-refresh": t("새로고침", "Refresh"),
+      prev: t("이전 기간", "Previous period"),
+      next: t("다음 기간", "Next period"),
+      period: t("결산 기간", "Recap period"),
+      area: t("면적 기준", "Size by"),
+      project: t("프로젝트 필터", "Project"),
+      modes: t("결산 보기", "Recap view"),
+      back: t("이전 프로젝트", "Previous project"),
+      forward: t("다음 프로젝트", "Next project"),
+      panorama: t("프로젝트별 기록 분포", "Project activity"),
+      close: t("상세 닫기", "Close details"),
+    };
+    for (const [id, text] of Object.entries(actions)) {
+      $(id).setAttribute("aria-label", text);
+      $(id).title = text;
+    }
+    $("area").options[0].textContent = t("후보 수 기준", "By candidates");
+    $("area").options[1].textContent = t("기록일 수 기준", "By active days");
+    fillPeriodOptions();
+  }
+  function summary() {
+    const q = quarter(data.period);
+    $("headline").textContent = t(
+      label(data.period) + "의 하이라이트",
+      fullLabel(data.period) + " highlights",
+    );
+    document.title = fullLabel(data.period) + t(" 결산", " recap") + " · Agent2Topic";
+    const items = [
+      [t("대표 후보", "Highlights"), data.highlight_count],
+      [t("전체 기록", "Records"), data.record_count],
+      [t("기록일", "Active days"), data.active_days],
+      [t("확정", "Confirmed"), data.confirmed_cases],
+    ];
+    $("metrics").replaceChildren();
+    for (const [key, v] of items) {
+      const m = el("div", "metric", null, $("metrics"));
+      el("b", "", number(v), m);
+      el("span", "", key, m);
+    }
+    const chart = $("activity");
+    chart.replaceChildren();
+    el(
+      "div",
+      "chart-title",
+      q ? t("월별 기록 수", "Monthly records") : t("주차별 기록 수", "Weekly records"),
+      chart,
+    );
+    const bars = el("div", "bars", null, chart);
+    const counts = q ? Object.values(data.month_counts) : data.weekly_records;
+    const max = Math.max(1, ...counts);
+    const year = Number(data.period.slice(0, 4)),
+      month = Number(data.period.slice(-2));
+    const last = q ? 0 : new Date(2000 + (year % 400), month, 0).getDate();
+    counts.forEach((v, i) => {
+      const start = 7 * i + 1;
+      if (!q && start > last) return;
+      const stop = Math.min(start + 6, last);
+      const cell = el("div", v === max ? "bar peak" : "bar", null, bars);
+      el("strong", "", number(v), cell);
+      el("div", "column", null, cell).style.setProperty("--ratio", v / max);
+      el(
+        "span",
+        "",
+        q
+          ? label(Object.keys(data.month_counts)[i])
+          : start + (start === stop ? "" : "–" + stop) + t("일", ""),
+        cell,
+      );
+    });
+    const notice = $("notice");
+    notice.replaceChildren();
+    if (data.pending_in_scope)
+      el("span", "", t("기록 대기 ", "Pending recordings ") + number(data.pending_in_scope), notice);
+    if (!q && data.changed) el("code", "", "a2t recap refresh --period " + data.period, notice);
+    notice.hidden = !notice.children.length;
+    const info = q
+      ? t("월별 대표 후보 합계 · 읽기 전용", "Monthly highlights combined · Read only")
+      : data.changed
+        ? t("미저장 미리보기", "Unsaved preview")
+        : t("저장된 초안", "Saved draft");
+    $("time").textContent =
+      info + " · " + data.as_of.slice(0, 16).replace("T", " ") + " (" + data.timezone + ")";
+  }
+  // Two independent dimensions keep projects recognizable without storing paths or names.
+  function identity(topic) {
+    let seed = 2166136261;
+    for (const ch of topic.normalize("NFC")) seed = Math.imul(seed ^ ch.codePointAt(0), 16777619) >>> 0;
+    return { color: (seed >>> 8) % themes.length, shape: seed % 12 };
+  }
+  function organize() {
+    const buckets = new Map();
+    for (const r of data.entries) {
+      if (!buckets.has(r.topic)) buckets.set(r.topic, []);
+      buckets.get(r.topic).push(r);
+    }
+    groups = Array.from(buckets, ([topic, rows]) => ({
+      topic,
+      name: topic.replace(/^Projects\//, ""),
+      rows,
+      ...identity(topic),
+      picks: rows.filter((r) => r.selection_reasons?.length),
+    })).sort((a, b) => b.rows.length - a.rows.length || a.topic.localeCompare(b.topic));
+  }
+  function fillProjects(project) {
+    $("project").replaceChildren();
+    el("option", "", t("전체 프로젝트", "All projects"), $("project")).value = "";
+    for (const g of groups) el("option", "", g.name, $("project")).value = g.topic;
+    $("project").value = groups.some((g) => g.topic === project) ? project : "";
+  }
+  function compute() {
+    const months = Object.keys(data.month_counts);
+    const previous = data.previous;
+    const field = dayMode() ? "days" : "count";
+    for (const g of groups) {
+      g.count = weight(g.rows);
+      g.series = months.map((m) => weight(g.rows.filter((r) => r.date.startsWith(m))));
+    }
+    const totals = months.map((_, i) => sum(groups.map((g) => g.series[i])));
+    const total = sum(groups.map((g) => g.count));
+    const sorted = [...groups].sort((a, b) => b.count - a.count);
+    sorted.forEach((g, i) => {
+      g.rank = i + 1;
+      g.share = (100 * g.count) / total;
+      g.points = g.series.map((v, j) => (totals[j] ? (100 * v) / totals[j] : 0));
+      g.months = months.slice();
+      if (previous && previous[field]) {
+        const count = previous.projects[g.topic]?.[field] || 0;
+        g.months.unshift(previous.period);
+        g.series.unshift(count);
+        g.points.unshift((100 * count) / previous[field]);
+      }
+      g.description = g.name + " · " + number(g.count) + units() + " · " + pct(g.share);
+    });
+    return sorted;
+  }
+  function monthBars(g, parent, full = false) {
+    const datesHere = g.months;
+    const p = el("div", full ? "trend-panel" : "mini-bars", null, parent);
+    if (full)
+      el(
+        "h4",
+        "",
+        dayMode()
+          ? t("월별 기록일과 비중", "Monthly active days and share")
+          : t("월별 후보 수와 비중", "Monthly candidates and share"),
+        p,
+      );
+    for (const [i, v] of g.points.entries()) {
+      const row = el("div", "trend-row", null, p);
+      el("span", "", label(datesHere[i]), row);
+      const line = el("div", "track", null, row);
+      el("div", "fill", null, line).style.width = v + "%";
+      if (full) el("span", "", number(g.series[i]) + units(), row);
+      el("strong", "", pct(v), row);
+    }
+  }
+  function tone(node, g) {
+    const [bg, ink, mid] = themes[g.color];
+    node.style.setProperty("--paper", bg);
+    node.style.setProperty("--ink", ink);
+    node.style.setProperty("--mid", mid);
+  }
+  // Geometry is decorative. No inferred project types or performance scores.
+  function mark(inside, g) {
+    const art = svg(inside, "svg", { viewBox: "0 0 92 92", class: "mark", "aria-hidden": true });
+    const [, ink, mid] = themes[g.color];
+    const each = (n, fn) => {
+      for (let i = 0; i < n; i++) fn(i);
+    };
+    switch (g.shape) {
+      case 0:
+        each(12, (i) =>
+          svg(art, "ellipse", {
+            cx: 46,
+            cy: 46,
+            rx: 40,
+            ry: 14,
+            fill: "none",
+            stroke: i % 3 === 1 ? ink : mid,
+            "stroke-width": 2.2,
+            transform: "rotate(" + 15 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 1:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M46 6 85 22 46 39 7 22Z",
+            fill: i % 2 ? mid : ink,
+            transform: "translate(0 " + (46 - i * 9) + ")",
+          }),
+        );
+        break;
+      case 2:
+        each(18, (i) =>
+          svg(art, "path", {
+            d: "M42 5h8l-2 27h-4Z",
+            fill: i % 2 ? mid : ink,
+            transform: "rotate(" + 20 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 3:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M8 44C20 18 30 19 47 31S73 43 85 17",
+            transform: "translate(0 " + (i * 7 - 4) + ")",
+            fill: "none",
+            stroke: i % 2 ? mid : ink,
+            "stroke-width": 4.2,
+          }),
+        );
+        break;
+      case 4:
+        each(8, (i) =>
+          svg(art, "path", {
+            d: "M46 46C40 18 44-2 62 11Q76 25 46 46Z",
+            fill: i % 2 ? mid : ink,
+            transform: "rotate(" + i * 45 + " 46 46)",
+          }),
+        );
+        break;
+      case 5:
+        each(16, (i) =>
+          svg(art, "rect", {
+            x: 7 + (i % 4) * 20,
+            y: 7 + Math.floor(i / 4) * 20,
+            width: 17,
+            height: 17,
+            rx: i % 3 ? 9 : 1,
+            fill: (i + Math.floor(i / 4)) % 2 ? mid : ink,
+          }),
+        );
+        break;
+      case 6:
+        each(5, (i) => svg(art, "circle", { cx: 46, cy: 46, r: 39 - i * 8, fill: i % 2 ? ink : mid }));
+        break;
+      case 7:
+        each(4, (i) =>
+          svg(art, "rect", {
+            x: 9 + i * 18,
+            y: 30 - i * 4,
+            width: 14,
+            height: 49,
+            fill: i % 2 ? mid : ink,
+            rx: 7,
+            transform: "rotate(25 46 46)",
+          }),
+        );
+        break;
+      case 8:
+        each(6, (i) =>
+          svg(art, "path", {
+            d: "M46 46 39 8 52 8 60 23Z",
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 60 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 9:
+        each(4, (i) =>
+          svg(art, "path", {
+            d: "M12 44 46 12V44Z",
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 90 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 10:
+        each(6, (i) =>
+          svg(art, "circle", {
+            cx: 46,
+            cy: 22,
+            r: 13,
+            fill: i % 2 ? ink : mid,
+            transform: "rotate(" + 60 * i + " 46 46)",
+          }),
+        );
+        break;
+      case 11:
+        each(3, (i) =>
+          svg(art, "rect", {
+            x: 11 + i * 10,
+            y: 11 + i * 10,
+            width: 70 - i * 20,
+            height: 70 - i * 20,
+            rx: 17,
+            fill: "none",
+            stroke: i % 2 ? ink : mid,
+            "stroke-width": 6,
+          }),
+        );
+    }
+  }
+  function decorate(parent, row) {
+    const [name, shape] = Object.hasOwn(kinds, row.kind) ? kinds[row.kind] : ["기록", "mark"];
+    const kind = el("span", "kind", null, parent);
+    icon(kind, shape);
+    el("span", "", t(name, row.kind || "Record"), kind);
+    el("time", "", date(row.date), parent);
+    if (row.review_state === "confirmed") el("b", "confirmed", t("확정", "Confirmed"), parent);
+  }
+  function cta(g) {
+    return g.picks.length
+      ? t("대표 후보 " + g.picks.length + "건 보기", "View highlights (" + g.picks.length + ")")
+      : t("기록 살펴보기", "View records");
+  }
+  function headline(row, g) {
+    for (const prefix of [g.name + " · ", g.name + " "]) {
+      if (row.title.startsWith(prefix) && row.title.length > prefix.length + 6)
+        return row.title.slice(prefix.length);
+    }
+    return row.title;
+  }
+  function compact(g, host) {
+    const card = el("button", "card", null, host);
+    tone(card, g);
+    card.setAttribute("aria-haspopup", "dialog");
+    card.onclick = () => details(g);
+    const top = el("div", "card-top", null, card);
+    const title = el("h3", "", g.name, top);
+    title.title = g.topic;
+    el(
+      "span",
+      "subcount",
+      t("후보 " + number(g.rows.length) + "건", number(g.rows.length) + " candidates"),
+      top,
+    );
+    mark(card, g);
+    const row = g.picks[0];
+    const main = el("div", "card-main", null, card);
+    if (row) {
+      decorate(el("div", "meta", null, main), row);
+      const txt = el("div", "lead", headline(row, g), main);
+      txt.title = row.title;
+    } else
+      el(
+        "p",
+        "quiet",
+        t("대표 후보를 고를 근거가 부족합니다.", "No highlights with sufficient evidence."),
+        main,
+      );
+    const foot = el("div", "card-footer", null, card);
+    el("span", "", cta(g), foot);
+    icon(foot, "arrow");
+  }
+  function lane(g, host) {
+    const col = el("section", "lane", null, host);
+    tone(col, g);
+    const header = el("button", "col-head", null, col);
+    mark(header, g);
+    el("h3", "", g.name, header);
+    el(
+      "span",
+      "subcount",
+      t(
+        "대표 " + g.picks.length + "건 · 전체 후보 " + number(g.rows.length) + "건",
+        g.picks.length + " highlights · " + number(g.rows.length) + " candidates",
+      ),
+      header,
+    );
+    header.onclick = () => details(g);
+    if (!g.picks.length)
+      el(
+        "p",
+        "quiet",
+        t("대표 후보를 고를 근거가 부족합니다.", "No highlights with sufficient evidence."),
+        col,
+      );
+    g.picks.forEach((row) => {
+      const b = el("button", "ticket", null, col);
+      b.onclick = () => details(g, row);
+      const meta = el("div", "meta", null, b);
+      decorate(meta, row);
+      icon(meta, "open");
+      el("div", "lead", headline(row, g), b).title = row.title;
+    });
+    const all = el(
+      "button",
+      "all",
+      t("전체 후보 " + number(g.rows.length) + "건 보기", "All candidates (" + number(g.rows.length) + ")"),
+      col,
+    );
+    all.onclick = () => details(g, null, true);
+  }
+  function details(g, focus, showAll = false) {
+    const dialog = $("drawer");
+    tone(dialog, g);
+    $("drawer-label").textContent = g.topic;
+    $("drawer-title").textContent = g.name;
+    const host = $("entries");
+    host.replaceChildren();
+    if (mode === "map") monthBars(g, host, true);
+    const tabbar = el("div", "tabs", null, host);
+    const all = el("button", "", t("전체 후보 ", "All candidates ") + number(g.rows.length), tabbar);
+    const picks = el("button", "", t("대표 후보 ", "Highlights ") + g.picks.length);
+    tabbar.prepend(picks);
+    const box = el("div", "results", null, host);
+    function show(more) {
+      picks.setAttribute("aria-pressed", String(!more));
+      all.setAttribute("aria-pressed", String(more));
+      const rows = more
+        ? [...g.rows].sort(
+            (a, b) =>
+              Number(b.review_state === "needs_review") - Number(a.review_state === "needs_review") ||
+              b.date.localeCompare(a.date),
+          )
+        : g.picks;
+      box.replaceChildren();
+      if (!rows.length) el("p", "quiet", t("선별된 대표 후보가 없습니다.", "No highlights selected."), box);
+      let count = 0;
+      const list = el("div", "", null, box);
+      const moreBtn = el("button", "load", t("다음 20건 더 보기", "Next 20"), box);
+      moreBtn.onclick = () => {
+        rows.slice(count, count + 20).forEach((row) => {
+          const item = el("article", row === focus ? "selected" : "", null, list);
+          const meta = el("div", "meta", null, item);
+          decorate(meta, row);
+          if (row.review_state !== "confirmed")
+            el("span", "review", t(states[row.review_state], englishStates[row.review_state]), meta);
+          el("h4", "", row.title, item);
+          if (row.fields?.outcome || row.excerpt) el("p", "", row.fields?.outcome || row.excerpt, item);
+          const info = el("details", "", null, item);
+          el(
+            "summary",
+            "",
+            row.selection_reasons
+              ? t("선정 이유와 근거", "Selection and sources")
+              : t("근거 보기", "Sources"),
+            info,
+          );
+          if (row.selection_reasons)
+            el(
+              "p",
+              "why",
+              row.selection_reasons.map((k) => t(reasons[k], englishReasons[k]) || k).join(" · "),
+              info,
+            );
+          for (const [key, val] of Object.entries(row.fields || {})) {
+            if (key === "outcome" || !val) continue;
+            el("strong", "", t(fieldLabels[key] || key, key.replaceAll("_", " ")), info);
+            el("p", "", val, info);
+          }
+          el(
+            "code",
+            "",
+            t("원문 ID ", "Source ID ") +
+              (row.sources || [row.source_id]).join(", ") +
+              t(" · 버전 ", " · Revision ") +
+              row.revision,
+            info,
+          );
+        });
+        count += 20;
+        moreBtn.hidden = count >= rows.length;
+      };
+      moreBtn.onclick();
+      host.scrollTop = 0;
+    }
+    picks.onclick = () => show(false);
+    all.onclick = () => show(true);
+    show(showAll || !g.picks.length);
+    dialog.showModal();
+    const selected = box.querySelector(".selected");
+    if (selected) selected.scrollIntoView({ block: "center" });
+  }
+  $("close").onclick = () => $("drawer").close();
+  $("drawer").onclick = (e) => {
+    if (e.clientX < $("drawer").getBoundingClientRect().left && e.target === $("drawer")) $("drawer").close();
+  };
+  function updateArrows() {
+    const max = board.scrollWidth - board.clientWidth;
+    $("arrows").hidden = mode !== "kanban" || max <= 1;
+    $("back").disabled = board.scrollLeft <= 1;
+    $("forward").disabled = board.scrollLeft >= max - 1;
+  }
+  function slide(dir) {
+    const lane = board.querySelector(".lane");
+    if (lane)
+      board.scrollBy({
+        left: dir * (lane.offsetWidth + 14),
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+  }
+  $("back").onclick = () => slide(-1);
+  $("forward").onclick = () => slide(1);
+  board.onscroll = updateArrows;
+  window.addEventListener("resize", updateArrows);
+  // Split along the longer edge near half the weight. No area floors or hidden buckets.
+  function layout(data, x, y, width, height, visit) {
+    if (!data.length) return;
+    if (data.length === 1) {
+      visit(data[0], x, y, width, height);
+      return;
+    }
+    const total = sum(data.map((g) => g.count));
+    let index = 1,
+      subtotal = data[0].count;
+    while (
+      index < data.length - 1 &&
+      Math.abs(subtotal + data[index].count - total / 2) < Math.abs(subtotal - total / 2)
+    ) {
+      subtotal += data[index].count;
+      index++;
+    }
+    const horizontal = width >= height;
+    const cut = ((horizontal ? width : height) * subtotal) / total;
+    layout(data.slice(0, index), x, y, horizontal ? cut : width, horizontal ? height : cut, visit);
+    layout(
+      data.slice(index),
+      horizontal ? x + cut : x,
+      horizontal ? y : y + cut,
+      horizontal ? width - cut : width,
+      horizontal ? height : height - cut,
+      visit,
+    );
+  }
+
+  function hilite(g) {
+    if (active) {
+      active.tile?.classList.remove("lit");
+      active.row?.classList.remove("lit");
+    }
+    active = g;
+    if (g) {
+      g.tile?.classList.add("lit");
+      g.row.classList.add("lit");
+    } else $("tip").hidden = true;
+  }
+  function wire(b, g) {
+    tone(b, g);
+    b.setAttribute("aria-label", g.description);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.onpointerenter = () => hilite(g);
+    b.onpointerleave = () => hilite(null);
+    b.onfocus = () => hilite(g);
+    b.onblur = () => hilite(null);
+    b.onclick = () => {
+      hilite(null);
+      details(g);
+    };
+    if (g.tile === b)
+      b.onpointermove = (e) => {
+        if (e.pointerType !== "mouse") return;
+        const tip = $("tip");
+        tip.textContent = g.description;
+        tip.hidden = false;
+        tip.style.left = Math.max(6, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 15)) + "px";
+        tip.style.top = Math.max(6, Math.min(innerHeight - tip.offsetHeight - 8, e.clientY + 17)) + "px";
+      };
+  }
+  function fillTile(g, x, y, w, h) {
+    const b = el("button", "tile", null, $("map"));
+    Object.assign(b.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+    g.tile = b;
+    wire(b, g);
+    const short = g.name;
+    if (w < 86 || h < 46) {
+      if (Math.min(w, h) >= 26) el("b", "rank", String(g.rank).padStart(2, "0"), b);
+      return;
+    }
+    if (w < 174 || h < 113) {
+      b.classList.add("mini");
+      const font = Math.min(
+        16,
+        (w - 15) / Array.from(short).reduce((n, s) => n + (s.charCodeAt(0) > 255 ? 1 : 0.6), 0),
+      );
+      if (font >= 10.5) el("strong", "short", short, b).style.fontSize = font + "px";
+      else el("b", "rank", String(g.rank).padStart(2, "0"), b);
+      if (h > 50) el("span", "", pct(g.share), b);
+      if (h > 95 && w > 100) el("small", "", number(g.count) + units(), b);
+      return;
+    }
+    const wide = w >= 247 && h >= 202;
+    b.classList.add(wide ? "wide" : "mid");
+    const head = el("div", "map-head", null, b);
+    const title = el("h3", "", short, head);
+    const font = Math.min(wide ? 25 : 18, Math.max(15, (w - (wide ? 92 : 24)) / (short.length * 0.57)));
+    title.style.fontSize = font + "px";
+    if (wide && w >= 270) mark(head, g);
+    const info = el("div", "map-info", null, b);
+    el("strong", "", pct(g.share), info);
+    el("span", "", number(g.count) + units(), info);
+    if (wide && h >= 300 && g.picks.length) {
+      const pick = el("div", "featured", null, b);
+      const row = g.picks[0];
+      const tag = el("span", "", null, pick);
+      icon(tag, "mark");
+      el("span", "", date(row.date) + t(" · 대표 후보", " · Highlight"), tag);
+      el("div", "", headline(row, g), pick);
+    }
+    if (wide && h >= 210) monthBars(g, b);
+    if (!wide && h > 184 && w >= 190) monthBars(g, b);
+    if (wide && h >= 406) {
+      const foot = el("div", "tile-link", null, b);
+      el("span", "", cta(g), foot);
+      icon(foot, "arrow");
+    }
+  }
+  function drawMap() {
+    if (page.hidden || $("panorama").hidden || !data) return;
+    hilite(null);
+    const map = $("map");
+    map.replaceChildren();
+    const { width, height } = map.getBoundingClientRect();
+    if (width && height) layout(plots, 0, 0, width, height, fillTile);
+    // Keep the full name accessible through the project list when the tile is too small.
+    for (const g of plots) {
+      const b = g.tile;
+      if (!b) continue;
+      if (b.scrollHeight > b.clientHeight + 2 || b.scrollWidth > b.clientWidth + 2) {
+        b.replaceChildren();
+        b.className = "tile mini";
+        if (Math.min(b.clientHeight, b.clientWidth) >= 20)
+          el("b", "rank", String(g.rank).padStart(2, "0"), b);
+        if (b.clientHeight >= 55 && b.clientWidth >= 58) el("span", "", pct(g.share), b);
+      }
+    }
+  }
+  function distribution() {
+    plots = compute();
+    $("list").replaceChildren();
+    for (const g of plots) {
+      const b = el("button", "project-item", null, $("list"));
+      g.row = b;
+      wire(b, g);
+      el("span", "idx", String(g.rank).padStart(2, "0"), b);
+      const badge = el("span", "badge", null, b);
+      mark(badge, g);
+      el("span", "p-name", g.name, b).title = g.name;
+      el("strong", "", pct(g.share), b);
+    }
+    drawMap();
+  }
+  function render() {
+    if (!data || page.hidden) return;
+    const isMap = mode === "map";
+    hilite(null);
+    board.replaceChildren();
+    board.hidden = isMap;
+    $("panorama").hidden = !isMap || !groups.length;
+    $("filter-choice").hidden = isMap;
+    $("area-choice").hidden = !isMap;
+    board.className = mode;
+    const visible = groups.filter((g) => isMap || !$("project").value || $("project").value === g.topic);
+    board.classList.toggle("single", visible.length === 1);
+    $("count").textContent = visible.length;
+    $("grid").setAttribute("aria-pressed", String(mode === "grid"));
+    $("kanban").setAttribute("aria-pressed", String(mode === "kanban"));
+    $("map-mode").setAttribute("aria-pressed", String(isMap));
+    if (isMap) distribution();
+    else visible.forEach((g) => (mode === "grid" ? compact : lane)(g, board));
+    $("no-entries").hidden = visible.length > 0;
+    $("no-entries").textContent = t(
+      "결산 대상인 후보가 없습니다. 기간과 결산 포함 설정을 확인하세요.",
+      "No candidates. Check the selected period and recap permissions.",
+    );
+    $("caption").textContent = isMap
+      ? (dayMode()
+          ? t(
+              "면적은 프로젝트별 기록일 비중입니다. 같은 날 여러 프로젝트에 기록할 수 있습니다.",
+              "Area counts each active day once per project. Projects may share days.",
+            )
+          : t(
+              "면적은 전체 후보 중 각 프로젝트의 비중입니다.",
+              "Area shows each project’s share of candidates.",
+            )) +
+        t(
+          " 프로젝트를 선택하면 월별 비중과 대표 후보를 볼 수 있습니다.",
+          " Select a project to see monthly shares and highlights.",
+        )
+      : (quarter(current)
+          ? t("월별 대표 후보를 모았습니다.", "Highlights are collected from each month.")
+          : t("프로젝트당 최대 3건을 선별합니다.", "Up to three highlights per project.")) +
+        t(" 직접 검토한 사례만 확정으로 표시합니다.", " Only cases you confirm count as confirmed.");
+    board.scrollLeft = 0;
+    updateArrows();
+    updateUrl();
+  }
+  function updateUrl() {
+    const params = new URLSearchParams({ period: current });
+    if (mode !== viewFor(current)) params.set("view", mode);
+    if (mode === "map" && dayMode()) params.set("area", "days");
+    window.history.replaceState(null, "", "/recap?" + params);
+  }
+  function clearResults() {
+    if ($("drawer").open) $("drawer").close();
+    hilite(null);
+    data = null;
+    plots = [];
+    groups = [];
+    for (const id of [
+      "entries",
+      "board",
+      "map",
+      "list",
+      "project",
+      "drawer-label",
+      "drawer-title",
+      "tip",
+      "notice",
+      "metrics",
+      "activity",
+      "time",
+      "caption",
+    ])
+      $(id).replaceChildren();
+    $("screen").hidden = true;
+  }
+  function clear() {
+    request++;
+    clearResults();
+    $("period").replaceChildren();
+    page.hidden = true;
+  }
+  async function load(period, view = viewFor(period), project = "") {
+    const id = ++request;
+    clearResults();
+    current = period;
+    mode = view;
+    translate();
+    updateUrl();
+    page.scrollTop = 0;
+    $("waiting").hidden = false;
+    $("waiting").textContent = t("결산 기록을 확인하고 있습니다.", "Loading recap…");
+    try {
+      const response = await fetch("/api/recap?period=" + encodeURIComponent(period), { cache: "no-store" });
+      if (!response.ok) throw Error();
+      const report = await response.json();
+      if (id !== request || page.hidden || !host.check(report)) return;
+      if (report.period !== period || report.entries.length !== report.candidate_count) throw Error();
+      data = report;
+      organize();
+      fillPeriodOptions();
+      fillProjects(project);
+      summary();
+      $("waiting").hidden = true;
+      $("screen").hidden = false;
+      render();
+    } catch {
+      if (id !== request || page.hidden) return;
+      clearResults();
+      $("waiting").hidden = false;
+      $("waiting").textContent = t(
+        "결산을 열지 못했습니다. 기간과 색인을 확인하세요.",
+        "Unable to load the recap. Check the period and index.",
+      );
+      el("button", "load", t("다시 시도", "Retry"), $("waiting")).onclick = () => load(period, view, project);
+    }
+  }
+  function open(lang, search = "") {
+    language = lang;
+    const query = new URLSearchParams(search);
+    const period = valid(query.get("period")) ? query.get("period") : localMonth();
+    const requested = query.get("view");
+    $("area").value = query.get("area") === "days" ? "days" : "count";
+    $("documents-page").hidden = true;
+    page.hidden = false;
+    return load(period, ["grid", "kanban", "map"].includes(requested) ? requested : viewFor(period));
+  }
+  $("documents").onclick = () => {
+    clear();
+    return host.documents();
+  };
+  $("recap-lang").onclick = () => {
+    language = host.language();
+    translate();
+    if (!data) return load(current, mode);
+    fillProjects($("project").value);
+    summary();
+    render();
+  };
+  $("recap-refresh").onclick = () => load(current, mode, $("project").value);
+  $("prev").onclick = () => load(shift(current, -1));
+  $("next").onclick = () => load(shift(current, 1));
+  $("period").onchange = () => load($("period").value);
+  $("project").onchange = render;
+  $("area").onchange = render;
+  for (const [id, value] of [
+    ["grid", "grid"],
+    ["kanban", "kanban"],
+    ["map-mode", "map"],
+  ]) {
+    $(id).onclick = () => {
+      mode = value;
+      render();
+    };
+  }
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(drawMap).observe($("map"));
+  else window.addEventListener("resize", drawMap);
+  return { open, clear };
+}

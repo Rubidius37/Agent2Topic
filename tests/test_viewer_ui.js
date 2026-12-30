@@ -10,8 +10,17 @@ class Element {
     this.tag = tag;
     this.parentElement = {};
     this.children = [];
-    this.classList = { toggle() {} };
-    this.style = { setProperty() {} };
+    this.className = "";
+    this.classList = {
+      toggle: (name, on) => {
+        const names = this.className.split(" ").filter(c => c && c !== name);
+        if (on) names.push(name);
+        this.className = names.join(" ");
+      },
+      add: name => this.classList.toggle(name, true),
+      remove: name => this.classList.toggle(name, false),
+    };
+    this.style = { setProperty(key, value) { this[key] = value; } };
   }
   set innerHTML(value) {
     this.html = value;
@@ -20,6 +29,14 @@ class Element {
   addEventListener(name, callback) { this[name] = callback; }
   setAttribute(name, value) { this[name] = value; }
   appendChild(child) { this.children.push(child); }
+  append(...children) { this.children.push(...children); }
+  prepend(...children) { this.children.unshift(...children); }
+  replaceChildren(...children) { this.children = children; this.textContent = ""; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  focus() { this.focused = true; }
+  getBoundingClientRect() { return { width: 900, height: 440, left: 0 }; }
+  querySelector(selector) { return this.children.find(c => "." + c.className === selector); }
   getAttribute(name) { return this[name]; }
   scrollIntoView() { this.scrolled = true; }
   querySelectorAll() { return []; }
@@ -28,12 +45,17 @@ class Element {
 const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 
 async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md", release = {}, privacy = {}) {
-  const elements = {};
+  const elements = {
+    area: Object.assign(new Element("select"), { options: [{}, {}] }),
+    recap: Object.assign(new Element("section"), { hidden: true }),
+    panorama: Object.assign(new Element("div"), { hidden: true }),
+  };
   const document = {
     body: Object.assign(new Element("body"), { replaceChildren() { privacy.cleared = true; } }),
     documentElement: {},
     createElement: tag => new Element(tag),
-    getElementById: id => (elements[id] = new Element(id)),
+    createElementNS: (_, tag) => new Element(tag),
+    getElementById: id => (elements[id] ??= new Element(id)),
   };
   const fetch = async url => ({
     ok: true,
@@ -43,7 +65,9 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/viewer.js"), "utf8");
+  const js = ["recap.js", "viewer.js"].map(
+    file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
+  ).join("\n");
   const window = new Element("window");
   window.location = { pathname: privacy.route || "/", search: privacy.search || "",
     reload() { privacy.reloaded = true; } };
@@ -57,69 +81,139 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   return elements;
 }
 
-function monthlyData(period = "2024-02") {
+function boardData(period = "2024-02") {
+  const months = period.includes("-Q")
+    ? [2, 1, 0].map(n => period.slice(0, 5) + String(3 * Number(period.at(-1)) - n).padStart(2, "0"))
+    : [period];
   const entries = Array.from({ length: 23 }, (_, i) => ({
-    source_id: String(i), topic: i === 1 ? "Projects/B" : "Projects/A", date: period + "-15",
+    source_id: String(i), topic: i === 1 ? "Projects/B" : "Projects/A", date: months.at(-1) + "-15",
     review_state: "candidate", title: "<a>Untrusted</a>", fields: { outcome: "<img src=x>" },
-    selection_reasons: i < 2 ? ["verification"] : undefined,
+    selection_reasons: i < 2 ? ["verification"] : undefined, revision: 0,
   }));
   return { period, periods: ["2024-01", "2024-02"], candidate_count: 23, record_count: 23,
+    month_counts: Object.fromEntries(months.map(m => [m, m === months.at(-1) ? 23 : 0])),
     weekly_records: [0, 0, 23, 0, 0], confirmed_cases: 0, entries, project_count: 2, active_days: 1,
-    highlight_count: 2, as_of: period + "-20T12:30:00", timezone: "local" };
+    highlight_count: 2, visibility: 0, as_of: months.at(-1) + "-20T12:30:00", timezone: "local" };
 }
 
-test("monthly page groups by project, links the outline and loads other candidates on demand", async () => {
-  const privacy = { recap: monthlyData() };
+const recapPage = privacy => viewer("Example", [], undefined, {}, { route: "/recap", ...privacy });
+
+test("monthly cards show project names and open text-only evidence in batches", async () => {
+  const privacy = { route: "/recap", search: "?period=2024-02", recap: boardData() };
   const ui = await viewer("Example", [], undefined, {}, privacy);
-  const report = ui["monthly-content"];
-  const sections = () => report.children.filter(c => c.tag === "section");
-  await ui["my-recaps"].click({ preventDefault() {} });
-  assert.equal(ui.monthly.hidden, false);
-  assert.equal(ui["monthly-saved"].children[1].textContent, "2024-02");
-  assert.equal(ui["monthly-distribution"].children.length, 6);
-  assert.equal(sections().length, 2);
-  assert.equal(sections()[0].children[0].children[0].textContent, "A");
-  const highlight = sections()[0].children[2];
-  assert.equal(highlight.children[1].textContent, "<a>Untrusted</a>");
-  assert.equal(highlight.children[2].textContent, "<img src=x>");
-  assert.equal(highlight.children[3].children[1].textContent, "Verification record");
-  const more = sections()[0].children.at(-1);
-  assert.equal(more.children[1].children.length, 0);
-  more.open = true;
-  more.toggle();
-  assert.equal(more.children[1].children.length, 20);
-  more.children[2].click();
-  assert.equal(more.children[1].children.length, 21);
-  assert.equal(more.children[2].hidden, true);
-  ui["toggle-projects"].click();
-  ui["toc-list"].children[1].click({ preventDefault() {} });
-  assert.equal(ui["toggle-projects"]["aria-expanded"], "false");
-  assert.ok(sections()[1].scrolled);
-  ui["monthly-project"].value = "Projects/B";
-  ui["monthly-project"].onchange();
-  assert.equal(sections().length, 1);
-  await ui["lang-toggle"].click();
-  assert.equal(sections()[0].children[0].children[0].textContent, "B");
-  assert.equal(ui["toc-title"].textContent, "프로젝트 목차");
-  await ui["close-monthly"].click();
+  assert.equal(ui.screen.hidden, false);
+  assert.equal(ui.grid["aria-pressed"], "true");
+  assert.equal(ui.board.children.length, 2);
+  const card = ui.board.children[0];
+  assert.equal(card.querySelector(".card-top").children[0].textContent, "A");
+  const title = card.querySelector(".card-main").querySelector(".lead");
+  assert.equal(title.textContent, "<a>Untrusted</a>");
+  assert.equal(title.html, undefined);
+  card.onclick();
+  assert.equal(ui.drawer.open, true);
+  assert.equal(ui["drawer-label"].textContent, "Projects/A");
+  const box = ui.entries.querySelector(".results");
+  assert.equal(box.children[0].children.length, 1);
+  const outcome = box.children[0].children[0].children.find(c => c.tag === "p");
+  assert.equal(outcome.textContent, "<img src=x>");
+  assert.equal(outcome.html, undefined);
+  ui.entries.querySelector(".tabs").children[1].onclick();
+  assert.equal(box.children[0].children.length, 20);
+  box.children[1].onclick();
+  assert.equal(box.children[0].children.length, 22);
+  assert.equal(box.children[1].hidden, true);
+  ui.close.onclick();
+  ui.project.value = "Projects/B";
+  ui.project.onchange();
+  assert.equal(ui.board.children.length, 1);
+  ui["recap-lang"].onclick();
+  assert.equal(ui.headline.textContent, "2월의 하이라이트");
+  assert.equal(ui.project.value, "Projects/B");
+  await ui.documents.onclick();
   assert.equal(privacy.url, "/");
-  assert.equal(sections().length, 0);
-  assert.equal(ui["monthly-project"].onchange, null);
+  assert.equal(ui.recap.hidden, true);
+  assert.equal(ui.board.children.length, 0);
+  assert.equal(ui.entries.children.length, 0);
 });
 
-test("direct recap page supports saved months and viewer navigation", async () => {
-  const privacy = { route: "/recap", search: "?period=2024-02", recap: url => monthlyData(url.split("=")[1]) };
+test("all three views switch locally and period changes restore the appropriate default", async () => {
+  const requests = [];
+  const privacy = { route: "/recap", search: "?period=2024-02", recap: url => {
+    const period = url.split("=")[1];
+    requests.push(period);
+    return boardData(period);
+  } };
   const ui = await viewer("Example", [], undefined, {}, privacy);
-  assert.equal(ui["monthly-period"].value, "2024-02");
-  ui["monthly-saved"].value = "2024-01";
-  await ui["monthly-saved"].change();
-  assert.equal(privacy.url, "/recap?period=2024-01");
-  await ui["history-back"].click();
-  assert.equal(ui["monthly-period"].value, "2024-02");
-  await ui["history-forward"].click();
-  assert.equal(ui["monthly-period"].value, "2024-01");
-  await ui["close-monthly"].click();
-  assert.equal(ui.monthly.hidden, true);
+  assert.equal(ui.period.value, "2024-02");
+  const color = ui.board.children[0].style["--paper"];
+  assert.ok(color);
+  assert.ok(ui.period.children.some(group => group.children.some(o => o.textContent.includes("Saved"))));
+  ui.kanban.onclick();
+  assert.equal(ui.board.className, "kanban");
+  ui["map-mode"].onclick();
+  assert.equal(ui.map.children.length, 2);
+  ui.area.value = "days";
+  ui.area.onchange();
+  assert.equal(privacy.url, "/recap?period=2024-02&view=map&area=days");
+  assert.equal(ui.list.children[0].children.at(-1).textContent, "50.0%");
+  ui.grid.onclick();
+  assert.deepEqual(requests, ["2024-02"]);
+  ui.period.value = "2024-Q4";
+  await ui.period.onchange();
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
+  assert.equal(ui.board.hidden, true);
+  assert.equal(ui.map.children[0].style["--paper"], color);
+  ui.list.children[0].onclick();
+  assert.equal(ui["drawer-title"].textContent, "A");
+  ui.close.onclick();
+  ui.grid.onclick();
+  assert.equal(ui.board.children.length, 2);
+  ui.kanban.onclick();
+  assert.equal(privacy.url, "/recap?period=2024-Q4&view=kanban");
+  await ui.next.onclick();
+  assert.equal(ui.period.value, "2025-Q1");
+  assert.equal(ui["map-mode"]["aria-pressed"], "true");
+  await ui.prev.onclick();
+  ui.period.value = "2024-12";
+  await ui.period.onchange();
+  assert.equal(ui.grid["aria-pressed"], "true");
+  await ui.next.onclick();
+  assert.equal(privacy.url, "/recap?period=2025-01");
+  assert.deepEqual(requests, ["2024-02", "2024-Q4", "2025-Q1", "2024-Q4", "2024-12", "2025-01"]);
+});
+
+test("project symbols follow the same path across ranking and period changes", async () => {
+  const ui = await recapPage({ search: "?period=2024-02", recap: url => {
+    const data = boardData(url.split("=")[1]);
+    if (data.period.includes("Q")) for (const row of data.entries) {
+      row.topic = row.topic === "Projects/A" ? "Projects/B" : "Projects/A";
+    }
+    return data;
+  } });
+  const mark = el => el.children.find(c => c.class === "mark");
+  const initial = mark(ui.board.children[0]);
+  assert.ok(initial?.children.length);
+  ui.period.value = "2024-Q1";
+  await ui.period.onchange();
+  const second = ui.list.children[1];
+  assert.equal(second.querySelector(".p-name").textContent, "A");
+  assert.equal(JSON.stringify(mark(second.querySelector(".badge"))), JSON.stringify(initial));
+});
+
+test("explicit view links survive refresh, and empty quarters have no stale tiles", async () => {
+  const ui = await recapPage({ search: "?period=2024-Q1&view=kanban", recap: url => {
+    const data = boardData(url.split("=")[1]);
+    if (data.period === "2024-Q2") Object.assign(data, { entries: [], candidate_count: 0 });
+    return data;
+  } });
+  await ui["recap-refresh"].onclick();
+  assert.equal(ui.kanban["aria-pressed"], "true");
+  ui["map-mode"].onclick();
+  assert.equal(ui.list.children.length, 2);
+  await ui.next.onclick();
+  assert.equal(ui["no-entries"].hidden, false);
+  assert.equal(ui.list.children.length, 0);
+  assert.equal(ui.map.children.length, 0);
 });
 
 test("a late recap cannot replace a reopened document", async () => {
@@ -127,11 +221,27 @@ test("a late recap cannot replace a reopened document", async () => {
   const recap = new Promise(done => { resolve = done; });
   const ui = await viewer("Example", [], undefined, {}, { recap });
   const pending = ui["my-recaps"].click({ preventDefault() {} });
-  await ui["close-monthly"].click();
-  resolve(monthlyData());
+  await ui.documents.onclick();
+  resolve(boardData());
   await pending;
-  assert.equal(ui.monthly.hidden, true);
-  assert.equal(ui["monthly-content"].children.length, 0);
+  assert.equal(ui.recap.hidden, true);
+  assert.equal(ui.board.children.length, 0);
+});
+
+test("a visibility change invalidates displayed and in-flight recap data", async () => {
+  const privacy = { route: "/recap", search: "?period=2024-Q1", revision: 0, recap: boardData("2024-Q1") };
+  const ui = await viewer("Example", [], undefined, {}, privacy);
+  ui.list.children[0].onclick();
+  privacy.revision++;
+  await privacy.check();
+  assert.ok(privacy.cleared && privacy.reloaded);
+  assert.equal(ui.drawer.open, false);
+  assert.equal(ui.entries.children.length, 0);
+  assert.equal(ui.map.children.length, 0);
+  const stale = { ...privacy, cleared: false, reloaded: false, recap: { ...privacy.recap, visibility: 1 } };
+  const page = await viewer("Example", [], undefined, {}, stale);
+  assert.ok(stale.cleared && stale.reloaded);
+  assert.equal(page.recap.hidden, true);
 });
 
 test("a privacy change clears an already open document before reloading", async () => {

@@ -268,7 +268,7 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
 - The command reads the current index, local policies and queue routing fields. It never opens journal bodies or generated documents, updates the index, retries work, writes a draft or schedules a run. Manual edits since the last index build are invisible until you run `a2t update` separately.
 - `--compact` defaults to five candidates and 1,200 JSON characters including metadata. `--json` defaults to ten and 12,000 characters. Pass `next_offset` to `--offset` on the same query and unchanged index. Increase `--max-chars` if the summary and one candidate cannot fit.
 
-## Private monthly drafts
+## Private monthly and quarterly recaps
 
 Use the same workspace throughout. Put `--vault-dir PATH` before `recap` for an external vault. Start with the read-only view, then save a draft when ready.
 
@@ -279,9 +279,11 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-Open **My recaps** in the viewer to see a dedicated monthly page. Choose a month, then jump to a project from the right-hand outline. On narrow screens, open **Contents**. The project name stays visible as you scroll. Expand **More candidates** to see the rest in groups of 20, starting with cases that need another review.
+Open **My recaps** and select a month or quarter. Months open in **Cards**. Quarters open in **Heatmap** and bring together highlights from the three months without saving a separate draft. Switch between **Cards**, **Kanban** and **Heatmap** in either period. Project symbols and colors come from the project path locally.
 
-Each project gets up to three highlights. Selection favors cases you confirmed, outcomes you wrote, completed work, record types, titles and labeled results. It favors different subtopics and avoids duplicate titles and overlapping evidence within a project. **Selection and sources** explains each choice. A project can have no highlights. Only you can confirm a case.
+Size heatmap tiles by candidate count or by active days per project. A day with work on two projects counts once for each. The project list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
+
+Each project gets up to three highlights per month. Selection favors cases you confirmed, outcomes you wrote, completed work, record types, titles and labeled results. It favors different subtopics and avoids duplicate titles and overlapping evidence within a project. **Selection and sources** explains each choice. A project can have no highlights. Only you can confirm a case.
 
 The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across projects. Use `--all` for the full list.
 

@@ -345,18 +345,66 @@ def _viewer_excerpt(monthly, row):
         row["excerpt"] = text if len(text) <= 160 else text[:159] + "…"
 
 
+def _quarter_preview(monthly, period):
+    """Combine the three private previews under one index and visibility snapshot."""
+    parts = [monthly.draft(m) for m in period.months]
+    rows = [r for part in reversed(parts) for r in part["entries"]]
+    totals = {k: sum(p[k] for p in parts) for k in
+              ("record_count", "candidate_count", "highlight_count", "confirmed_cases", "active_days")}
+    counts = {}
+    for part in parts:
+        for name, count in part["project_counts"].items():
+            counts[name] = counts.get(name, 0) + count
+    pending = recap.pending_count(monthly.pending, period, (), monthly.access, monthly.entries,
+                                  through=monthly.through)
+    return dict(status="ok", period=period.label, entries=rows, **totals,
+                month_counts={p["period"]: p["record_count"] for p in parts},
+                project_counts=counts, project_count=len(counts), pending_in_scope=pending,
+                changed=any(p["changed"] for p in parts), saved=False, written=False,
+                as_of=monthly.now.isoformat(timespec="seconds"), timezone="local")
+
+
+def _previous_activity(monthly, period, topics):
+    """Return counts only, for the same visible projects as the requested month."""
+    first = date.fromisoformat(period.label + "-01")
+    if first == date.min:
+        return None
+    previous = date.fromordinal(first.toordinal() - 1).isoformat()[:7]
+    try:
+        report, _, _ = monthly.prepare(previous)
+    except (ValueError, OSError, RuntimeError):
+        # Missing previous evidence must not prevent opening the selected month.
+        return None
+    days = {}
+    for row in report["entries"]:
+        days.setdefault(row["topic"], set()).add(row["date"])
+    return dict(period=previous, count=report["candidate_count"],
+                days=sum(map(len, days.values())),
+                projects={name: {"count": report["project_counts"][name], "days": len(days[name])}
+                          for name in days if name in topics})
+
+
 def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False):
+    period = recap.Period.parse(label)
+    if len(period.months) != 1 and not (viewer and len(period.months) == 3):
+        raise ValueError("Expected a month or a viewer quarter.")
     with queue._database(vault) as db:
         if db is not None:
             db.execute("BEGIN")
         monthly = Monthly(vault, metadata_path, db)
-        result = monthly.draft(label, selected=sid)
+        result = (monthly.draft(label, selected=sid) if len(period.months) == 1
+                  else _quarter_preview(monthly, period))
         result["periods"] = monthly.known
         rows = result["entries"]
         if project:
             rows = [r for r in rows if r.get("topic") == project]
         result["entries"] = rows if all_rows else rows[:3]
         if viewer:
+            access = monthly.access
+            result["visibility"] = access.revision + access.choices_version + access.cases_version
+            result["through"] = monthly.through
+            if len(period.months) == 1 and result["candidate_count"]:
+                result["previous"] = _previous_activity(monthly, period, result["project_counts"])
             for row in result["entries"]:
                 _viewer_excerpt(monthly, row)
         result.update(returned_entries=len(result["entries"]), has_more=len(rows) > len(result["entries"]))
