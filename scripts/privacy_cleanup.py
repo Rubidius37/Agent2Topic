@@ -247,6 +247,8 @@ def _private(vault):
     """Unknown or user-edited exports are never automatic cleanup targets."""
     for path in files(vault / "Career" / "private"):
         data = path.read_bytes()
+        if path == vault / "Career" / "private" / ".gitignore" and data == b"*\n":
+            continue
         try:
             obj = json.loads(data)
         except (ValueError, UnicodeError):

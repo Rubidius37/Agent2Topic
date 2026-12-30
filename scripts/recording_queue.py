@@ -112,7 +112,7 @@ def reserve(vault_dir, task_id, request, today, *, db=None, origin=None):
         from collection_policy import Denied, current, read, remember
         from visibility import get
 
-        if get(db, "job") or get(db, "revoked:" + sha256(task_id.encode()).hexdigest()):
+        if get(db, "job") or get(db, "pause_all") or get(db, "revoked:" + sha256(task_id.encode()).hexdigest()):
             raise Denied()
 
         config = read(db)

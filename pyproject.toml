@@ -28,6 +28,7 @@ py-modules = [
     "a2t_upgrade",
     "agent_cli",
     "atomic_io",
+    "career_cases",
     "codex_hooks",
     "collection_content",
     "collection_policy",
@@ -35,6 +36,7 @@ py-modules = [
     "hierarchical_classifier",
     "process_lock",
     "recap",
+    "recap_schedule",
     "recording_queue",
     "review_content",
     "review_model",
@@ -53,3 +55,6 @@ version = { attr = "agent_cli.PAGENT_VERSION" }
 
 [tool.setuptools.package-data]
 viewer_ui = ["*.html", "*.css", "*.js"]
+
+[tool.setuptools.data-files]
+"share/agent2topic/skills/a2t-career" = ["skills/a2t-career/SKILL.md"]

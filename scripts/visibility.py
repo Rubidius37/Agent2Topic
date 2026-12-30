@@ -59,6 +59,8 @@ class Visibility:
     choices: dict = field(default_factory=dict)
     retired: set = field(default_factory=set)
     revision: int = 0
+    choices_version: int = 0
+    cases_version: int = 0
     deleting: bool = False
     restricted_assets: list = field(default_factory=list)
 
@@ -121,6 +123,8 @@ class Visibility:
 def snapshot(db, *, details=True):
     config = policy.read(db) or {}
     state = Visibility(config=config, revision=get(db, "revision", 0),
+                       choices_version=get(db, "choices_version", 0),
+                       cases_version=get(db, "cases_version", 0),
                        deleting=bool(get(db, "job")), restricted_assets=get(db, "assets", []))
     if config and (details or state.restricted):
         for sid, raw in db.execute("SELECT source_id, data FROM collection_origins"):
@@ -146,7 +150,7 @@ def revision(vault):
         policy.read(db)
         if get(db, "job"):
             raise RuntimeError("Cleanup pending.")
-        return get(db, "revision", 0)
+        return get(db, "revision", 0) + get(db, "choices_version", 0) + get(db, "cases_version", 0)
 
 
 def allowed_files(metadata):

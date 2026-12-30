@@ -63,6 +63,14 @@
   };
 
   const els = {
+    recaps: document.getElementById("my-recaps"),
+    monthly: document.getElementById("monthly"),
+    monthlyHeading: document.getElementById("monthly-heading"),
+    closeMonthly: document.getElementById("close-monthly"),
+    period: document.getElementById("monthly-period"),
+    savedMonths: document.getElementById("monthly-saved"),
+    project: document.getElementById("monthly-project"),
+    report: document.getElementById("monthly-content"),
     appTitle: document.getElementById("app-title"),
     langToggle: document.getElementById("lang-toggle"),
     refreshTree: document.getElementById("refresh-tree"),
@@ -92,6 +100,12 @@
   function applyLanguageUI() {
     document.documentElement.lang = state.lang;
     els.appTitle.textContent = t("title");
+    const ko = state.lang === "ko";
+    els.monthlyHeading.textContent = els.recaps.textContent = ko ? "내 결산" : "My recaps";
+    els.period.setAttribute("aria-label", ko ? "결산 월" : "Month");
+    els.savedMonths.setAttribute("aria-label", ko ? "저장한 월" : "Saved months");
+    els.project.setAttribute("aria-label", ko ? "프로젝트" : "Project");
+    els.closeMonthly.setAttribute("aria-label", ko ? "닫기" : "Close");
     renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");
@@ -721,6 +735,129 @@
     els.versionNotice.textContent = (ko ? "새 버전 " : "Update available ") + "v" + latest + " · " + hint;
     els.versionNotice.hidden = false;
   }
+
+  let monthlyRequest = 0;
+  const fieldNames = {
+    problem: "문제", my_role: "내 역할", team_role: "팀 역할", ai_role: "AI 역할",
+    outcome: "결과", evidence: "증빙", limitations: "한계", public_copy: "공개용 초안",
+    work_period: "작업 기간", verified_on: "검증일", credit_period: "귀속 월", verification: "검증 단계",
+    before: "변경 전", after: "변경 후", unit: "단위", baseline: "비교 대상", sample_size: "표본 수",
+    conditions: "조건", exclusions: "제외 범위",
+  };
+
+  function monthlyText(parent, type, text) {
+    const child = document.createElement(type);
+    child.textContent = text;
+    parent.appendChild(child);
+    return child;
+  }
+
+  function renderMonthly(data, expanded = false) {
+    const ko = state.lang === "ko";
+    const report = els.report;
+    report.innerHTML = "";
+    const rows = data.entries.filter(r => !els.project.value || r.topic === els.project.value);
+    const counts = [data.record_count, data.candidate_count, data.confirmed_cases];
+    const labels = ko ? ["기록", "후보", "확정 사례"] : ["Records", "Candidates", "Confirmed cases"];
+    monthlyText(report, "h3", labels.map((l, i) => l + " " + counts[i]).join(" · "));
+    monthlyText(report, "small", (ko ? "비공개 초안 기준 " : "Private draft as of ") +
+      data.as_of + " (" + data.timezone + ")");
+    if (data.weekly_records?.length && data.record_count) {
+      const weeks = document.createElement("div");
+      weeks.className = "monthly-weeks";
+      const peak = Math.max(...data.weekly_records, 1);
+      const [year, month] = data.period.split("-").map(Number);
+      const last = new Date(year, month, 0).getDate();
+      data.weekly_records.forEach((count, i) => {
+        const first = 7 * i + 1;
+        if (first > last) return;
+        const cell = monthlyText(weeks, "div", "");
+        monthlyText(cell, "small", first + "–" + Math.min(first + 6, last) + (ko ? "일" : ""));
+        const bar = monthlyText(cell, "meter", "");
+        bar.max = peak;
+        bar.value = count;
+        monthlyText(cell, "strong", count + (ko ? "건" : ""));
+      });
+      report.appendChild(weeks);
+    }
+    if (data.changed) monthlyText(report, "p", (ko ? "미저장 미리보기" : "Unsaved preview") +
+      " · a2t recap refresh --period " + data.period);
+    if (data.pending_in_scope) monthlyText(report, "p",
+      (ko ? "기록 대기 " : "Pending records ") + data.pending_in_scope);
+    monthlyText(report, "p", (ko ? "선택 범위 후보 " : "Selected candidates ") + rows.length +
+      (ko ? " · 직접 기여와 수치 근거를 확인하세요." : " · Check individual contributions and numbers."));
+    if (!rows.length) monthlyText(report, "p", ko ? "이 달의 기록과 결산 포함 설정을 확인하세요." :
+      "Check this month’s records and recap permissions.");
+    const states = ko ? { confirmed: "확정", draft: "검토 중", candidate: "근거 미확인",
+      needs_review: "근거 변경 · 재검토 필요" } : { candidate: "Evidence unchecked",
+      confirmed: "Confirmed", draft: "In review", needs_review: "Evidence changed · Review again" };
+    for (const row of expanded ? rows : rows.slice(0, 3)) {
+      const card = monthlyText(report, "section", "");
+      monthlyText(card, "small", [row.date, row.topic, states[row.review_state]].join(" · "));
+      monthlyText(card, "h3", row.title);
+      for (const [key, value] of Object.entries(row.fields || {})) {
+        if (value) monthlyText(card, "p", (ko ? fieldNames[key] : key.replaceAll("_", " ")) + " · " + value);
+      }
+      monthlyText(card, "small", (ko ? "근거 " : "Sources ") + (row.sources || [row.source_id]).join(", ") +
+        " · " + (ko ? "버전 " : "Revision ") + row.revision);
+    }
+    if (!expanded && rows.length > 3) {
+      monthlyText(report, "button", ko ? "후보 모두 보기" : "Show all candidates")
+        .addEventListener("click", () => renderMonthly(data, true));
+    }
+  }
+
+  function clearMonthly() {
+    monthlyRequest++;
+    els.project.innerHTML = "";
+    els.savedMonths.innerHTML = "";
+    els.savedMonths.hidden = true;
+    els.project.onchange = null;
+    els.report.innerHTML = "";
+  }
+
+  async function loadMonthly() {
+    clearMonthly();
+    const request = monthlyRequest;
+    const ko = state.lang === "ko";
+    try {
+      const res = await fetch("/api/recap?period=" + encodeURIComponent(els.period.value), { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (request !== monthlyRequest) return;
+      if (data.periods?.length) {
+        monthlyText(els.savedMonths, "option", ko ? "저장한 월" : "Saved months").value = "";
+        for (const period of data.periods.slice().reverse()) {
+          monthlyText(els.savedMonths, "option", period).value = period;
+        }
+        els.savedMonths.hidden = false;
+      }
+      monthlyText(els.project, "option", ko ? "전체 프로젝트" : "All projects").value = "";
+      for (const project of new Set(data.entries.map(r => r.topic))) {
+        monthlyText(els.project, "option", project).value = project;
+      }
+      els.project.value = "";
+      els.project.onchange = () => renderMonthly(data);
+      renderMonthly(data);
+    } catch {
+      if (request === monthlyRequest) monthlyText(els.report, "p",
+        ko ? "월과 색인 상태를 확인하세요." : "Check the selected month and workspace index.");
+    }
+  }
+
+  els.recaps.addEventListener("click", () => {
+    const now = new Date();
+    if (!els.period.value) els.period.value = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+    els.monthly.showModal();
+    return loadMonthly();
+  });
+  els.period.addEventListener("change", loadMonthly);
+  els.savedMonths.addEventListener("change", () => {
+    if (!els.savedMonths.value) return;
+    els.period.value = els.savedMonths.value;
+    return loadMonthly();
+  });
+  els.monthly.addEventListener("close", clearMonthly);
 
   let visibilityRevision;
   let disconnected = false;

@@ -93,7 +93,7 @@ def handle_event(vault_dir, event, recover=None):
     # Serialize the match and transition so duplicate Stops cannot both continue.
     with transaction(vault_dir) as db:
         from visibility import get
-        if get(db, "job"):
+        if get(db, "job") or get(db, "pause_all"):
             return {}
         config = policy.read(db)
         if config is None:

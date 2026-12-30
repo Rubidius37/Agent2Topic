@@ -19,6 +19,7 @@ class Element {
   addEventListener(name, callback) { this[name] = callback; }
   setAttribute(name, value) { this[name] = value; }
   appendChild(child) { this.children.push(child); }
+  showModal() { this.open = true; }
   querySelectorAll() { return []; }
 }
 
@@ -37,6 +38,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     json: async () => url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
       ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0 }
+      : url.startsWith("/api/recap?") ? privacy.recap
       : { status: "ok", path: file, content },
   });
   const js = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/viewer.js"), "utf8");
@@ -47,6 +49,36 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   await nextFrame();
   return elements;
 }
+
+test("monthly review limits initial candidates, filters projects and renders evidence as text", async () => {
+  const entries = Array.from({ length: 5 }, (_, i) => ({
+    source_id: String(i), topic: i < 3 ? "Project A" : "Project B", date: "2024-02-29",
+    review_state: "candidate", title: "<a>Untrusted</a>", fields: { outcome: "<img src=x>" },
+  }));
+  const ui = await viewer("Example", [], undefined, {}, { recap: {
+    period: "2024-02", periods: ["2024-01", "2024-02"], candidate_count: 5,
+    record_count: 5, weekly_records: [0, 0, 0, 0, 5], confirmed_cases: 0, entries,
+  } });
+  const report = ui["monthly-content"];
+  const cards = () => report.children.filter(c => c.tag === "section");
+  await ui["my-recaps"].click();
+  assert.equal(ui["monthly-saved"].children[1].textContent, "2024-02");
+  ui["monthly-saved"].value = "2024-01";
+  await ui["monthly-saved"].change();
+  assert.equal(ui["monthly-period"].value, "2024-01");
+  assert.equal(report.children.find(c => c.className === "monthly-weeks").children.length, 5);
+  assert.equal(cards().length, 3);
+  assert.equal(cards()[0].children[1].textContent, "<a>Untrusted</a>");
+  assert.equal(cards()[0].children[2].textContent, "outcome · <img src=x>");
+  report.children.at(-1).click();
+  assert.equal(cards().length, 5);
+  ui["monthly-project"].value = "Project B";
+  ui["monthly-project"].onchange();
+  assert.equal(cards().length, 2);
+  ui.monthly.close();
+  assert.equal(cards().length, 0);
+  assert.equal(ui["monthly-project"].onchange, null);
+});
 
 test("a privacy change clears an already open document before reloading", async () => {
   const privacy = { revision: 0 };

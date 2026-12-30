@@ -43,10 +43,15 @@ def artifacts():
 
 
 def inspect(version, wheel, source):
+    skill = "skills/a2t-career/SKILL.md"
+    packaged_skill = f"agent2topic-{version}.data/data/share/agent2topic/{skill}"
     with zipfile.ZipFile(wheel) as archive:
         payload = {p for p in archive.namelist() if ".dist-info/" not in p}
         expected = {p.relative_to("scripts").as_posix() for p in Path("scripts").glob("*.py")}
         expected.update("viewer_ui/" + name for name in ("index.html", "viewer.css", "viewer.js", "__init__.py"))
+        require(packaged_skill in payload and archive.read(packaged_skill) == Path(skill).read_bytes(),
+                "Missing or changed career skill")
+        payload.remove(packaged_skill)
         require(payload == expected, f"Unexpected or missing wheel files: {payload ^ expected}")
         for path in payload:
             require(archive.read(path) == (Path("scripts") / path).read_bytes(), f"Wheel mismatch: {path}")
@@ -59,16 +64,16 @@ def inspect(version, wheel, source):
             path = member.name.split("/", 1)[1]
             require(".." not in Path(path).parts, "Unsafe archive path")
             if path not in {"PKG-INFO", "setup.cfg"} and not path.startswith("scripts/agent2topic.egg-info/"):
-                require(path in {"LICENSE", "README.md", "MANIFEST.in", "pyproject.toml", "tools/release_check.py"}
+                require(path in {"LICENSE", "README.md", "MANIFEST.in", "pyproject.toml", "tools/release_check.py", skill}
                         or path in {"scripts/" + item for item in payload}
                         or re.fullmatch(r"tests/test_\w+\.py", path)
                         or path == "tests/fixtures/reviews/expected.json", f"Unexpected source file: {path}")
                 require(archive.extractfile(member).read() == Path(path).read_bytes(), f"Source mismatch: {path}")
             files.add(path)
         required = {"scripts/" + item for item in payload}
-        required.update({"tools/release_check.py", "tests/fixtures/reviews/expected.json"})
+        required.update({"tools/release_check.py", "tests/fixtures/reviews/expected.json", skill})
         require(required <= files, "Incomplete source archive")
-    print(f"Verified {version}: {len(payload)} package files and {len(files)} source files.")
+    print(f"Verified {version}: {len(payload) + 1} package files and {len(files)} source files.")
 
 
 def pypi(version, wheel, source):

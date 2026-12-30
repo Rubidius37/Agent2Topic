@@ -225,7 +225,7 @@ def bound_turn(db, config, projects):
 def current(db, path, *, automatic=False):
     """Only an unconfigured standalone CLI retains the legacy append contract."""
     from visibility import get
-    if get(db, "job"):
+    if get(db, "job") or get(db, "pause_all"):
         raise Denied()
     config = read(db)
     if config is None:
@@ -342,8 +342,11 @@ def close_turn(vault_dir):
 
 
 def status(vault_dir):
+    from visibility import get
     with _database(vault_dir) as db:
         config = read(db)
+        if get(db, "pause_all"):
+            return dict(protected=bool(config), paused=True, pause_all=True)
         if not config:
             return dict(protected=False)
         held = db.execute("SELECT COUNT(*) FROM recordings WHERE stage='held'").fetchone()[0]

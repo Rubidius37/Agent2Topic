@@ -372,6 +372,84 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
   - 동일한 색인과 조회 조건에서 `next_offset` 값을 다음 호출의 `--offset`에 전달함.
   - 필수 요약과 후보 한 건이 들어가지 않으면 `--max-chars`를 늘려야 함.
 
+## 비공개 월간 결산
+
+- 외부 작업 공간을 쓰는 경우 모든 명령에서 `recap` 또는 `view` 앞에 `--vault-dir PATH`를 지정함.
+- `show`와 뷰어의 **내 결산**은 읽기 전용임.
+  - 이번 달과 저장한 월을 선택하고 프로젝트별로 후보를 좁힐 수 있음.
+  - 첫 화면에 최대 3건을 표시함.
+  - 현재 허용 범위에서 추가 기록과 정정을 반영한 미리보기를 제공함.
+- `refresh`는 선택한 달의 비공개 초안을 저장함.
+  - 이미 준비한 다른 달은 입력이 바뀐 경우에만 갱신함.
+  - 기준일 이후의 기록은 제외하고 입력이 같으면 기존 파일과 기준 시각을 유지함.
+  - 대기 기록 복구, 인공지능 호출 및 외부 전송은 수행하지 않음.
+
+```sh
+a2t recap show --period 2026-04
+a2t recap refresh --period 2026-04
+a2t recap show --period 2026-04 --project "Projects/Alpha" --all
+a2t view --no-update-check
+```
+
+### 사례 수정과 확정
+
+- `show` 결과의 원문 식별자와 버전을 확인함.
+  - 아래 PowerShell 예시의 `ID`를 실제 식별자로 교체함.
+  - 첫 저장은 `--revision 0`을 사용함.
+  - 이후에는 현재 버전이 일치할 때만 수정한 항목을 병합함.
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+a2t source --compact --id ID --max-chars 800
+'{"problem":"간헐적 오류","my_role":"재현 조건 설계","team_role":"코드 수정","outcome":"오류 재현","verification":"시험"}' |
+  a2t recap review --period 2026-04 --id ID --revision 0 --stdin
+a2t recap show --period 2026-04 --id ID
+a2t recap review --period 2026-04 --id ID --revision 1 --state confirmed
+a2t recap refresh --period 2026-04
+```
+
+- 수정한 사례는 기본적으로 검토 중인 초안임.
+  - `--add-id ID`를 반복해 같은 달의 근거를 연결함.
+  - `--state confirmed`는 본인 역할과 결과를 작성한 사례를 비공개로 확정함.
+  - 원문 지문이 바뀌면 재검토 대상으로 표시함.
+  - 개인 기여도와 수치의 타당성은 사용자가 확인함.
+  - `recap review --help`에서 인공지능 역할, 비교 조건, 표본 수, 귀속 월, 공개용 문장 등 지원 항목을 확인함.
+- `--state excluded`로 사례를 후보 목록에서 제외함.
+  - `show --id ID`로 버전을 확인하고 `--state draft`로 복원함.
+  - 집계 수치에서도 제외하려면 `privacy exclude`를 사용함.
+- `Career/private/`에 자동 초안과 사용자 사례를 별도 파일로 저장함.
+  - 사용자 수정 후에는 이전 자동 초안을 무효화함.
+  - 연결한 원문이 차단·삭제되면 결산에서 해당 사례를 숨김.
+  - 사용자가 작성한 파일은 보존되므로 별도로 점검해야 함.
+  - Git 추적에서 제외된 평문 파일이므로 작업 공간 접근 권한을 관리해야 함.
+- 선택형 `a2t-career` 스킬 원본은 저장소의 `skills/a2t-career/`와 설치 경로의 `share/agent2topic/skills/a2t-career/`에 포함됨.
+  - 전역 스킬을 자동 설치하지 않음.
+
+### Windows 월말 예약
+
+```sh
+a2t recap schedule enable --at 18:00 --timezone +09:00
+a2t recap schedule status
+a2t recap schedule pause
+a2t recap schedule resume
+a2t recap schedule disable
+```
+
+- 예약과 알림은 기본적으로 꺼져 있음.
+  - `enable` 실행 시 로그인한 Windows 계정의 작업 스케줄러에 다음 말일 작업 한 건을 등록함.
+  - 시간대는 `local`, `UTC`, 고정 시차 또는 설치된 표준 시간대 이름을 지원함.
+  - `--notify`를 추가하면 업무 내용 없이 완료를 한 번 알림.
+  - 설치 경로나 시간대가 바뀌면 다시 설정함.
+- 에이전트를 열지 않아도 실행되며 장치와 계정이 다시 사용 가능해지면 놓친 달을 보완함.
+  - 최초 설정 전과 의도적으로 정지한 기간은 건너뜀.
+  - `pause`와 `resume`은 예약만 제어함.
+  - `policy pause`는 수집만 정지함.
+  - `recap schedule pause-all`과 `resume-all`은 두 동작을 함께 제어함.
+  - `disable`은 예약을 해제하고 기존 초안은 보존함.
+- `status`에서 예약 등록 여부, 마지막 성공 시각, 미완료 상태, 다음 실행 시각을 확인함.
+  - 색인 문제를 해결한 뒤 `a2t recap schedule run`으로 누락분을 다시 시도함.
+  - 수동 갱신은 예약 여부와 관계없이 지원 운영체제에서 사용할 수 있음.
+
 ## CLI 명령어 요약 (`a2t` / `agent2topic`)
 
 | 명령어 | 설명 |

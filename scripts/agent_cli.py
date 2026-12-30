@@ -11,6 +11,8 @@ import sys
 
 import collection_policy as policy
 import recap
+import recap_schedule
+import career_cases
 import recording_queue
 import visibility
 import topic_controls
@@ -645,44 +647,8 @@ def _indexed_entries(metadata_path, vault=None):
     return metadata.get("entries", {})
 
 
-def _replacements(entries):
-    links = {}
-    for sid, entry in entries.items():
-        old = entry.get("supersedes") if isinstance(entry, dict) else None
-        if not old:
-            continue
-        if old == sid or old in links:
-            raise ValueError("Conflicting replacements in the index. Check the Markdown and run update.")
-        links[old] = sid
-    checked = set()
-    for start in links:
-        chain = set()
-        while start in links and start not in checked:
-            if start in chain:
-                raise ValueError("Circular replacement links. Check the Markdown and run update.")
-            chain.add(start)
-            start = links[start]
-        checked.update(chain)
-    return links
-
-
-def _candidates(entries, topic):
-    prefix = tuple(normalize_name(p) for p in topic)
-    replacements = _replacements(entries)
-    for sid, entry in entries.items():
-        if not isinstance(entry, dict):
-            continue
-        if sid in replacements:
-            entry = dict(entry, state="superseded", superseded_by=replacements[sid])
-        cats = [tuple(m["path"]) for m in entry.get("matched_categories", [])
-                if isinstance(m, dict) and m.get("path")]
-        if prefix and not any(tuple(normalize_name(c) for c in cat[:len(prefix)]) == prefix
-                              for cat in cats):
-            continue
-        path = entry.get("source_path", "")
-        key = (entry.get("date") or source_date_key(path), path, entry.get("source_order", 0),
-               entry.get("source_line", 0), sid)
-        yield key, entry, cats
+_replacements = recap.replacements_for
+_candidates = recap.candidates
 
 
 def _entry_row(key, entry, cats, meta, text, width, compact, query=None, matched=""):
@@ -1067,14 +1033,17 @@ def build_parser():
     p_search.add_argument("--alias", action="append", metavar="TERM=OTHER",
                           help="Supply query alternatives for this request only. Repeatable.")
 
-    p_recap = sub.add_parser("recap", help="Review eligible work by calendar period without opening journals.")
-    p_recap.add_argument("--period", required=True, help="YYYY-MM, YYYY-Q1 through YYYY-Q4, or YYYY.")
+    p_recap = sub.add_parser("recap", help="Review calendar activity or manage private monthly drafts.")
+    p_recap.add_argument("--period", help="YYYY-MM, YYYY-Q1 through YYYY-Q4, or YYYY.")
     p_recap.add_argument("--topic", "-t", help="Match a topic or its descendants in any classification.")
     p_recap.add_argument("--limit", type=int, help="Candidates per page (10, compact 5).")
     p_recap.add_argument("--offset", type=int, default=0, help="Resume at next_offset.")
     p_recap.add_argument("--max-chars", type=int, help="Total JSON characters (12000, compact 1200).")
     p_recap.add_argument("--json", action="store_true")
     _recall_options(p_recap)
+    actions = p_recap.add_subparsers(dest="recap_action")
+    career_cases.parser(actions)
+    recap_schedule.parser(actions)
 
     p_status = sub.add_parser("status", help="Show classification statistics and items needing review.")
     p_status.add_argument("--json", action="store_true")
@@ -1178,7 +1147,7 @@ def _stage(vault_dir, rules_path, task_id, request, origin):
 
 def _save(db, vault_dir, rules_path, metadata_path, task_id, request):
     """Re-evaluate the original scope, including changes in classification rules."""
-    if visibility.get(db, "job"):
+    if visibility.get(db, "job") or visibility.get(db, "pause_all"):
         raise policy.Denied()
     config = policy.read(db)
     result = source_id = stage = origin = None
@@ -1302,6 +1271,12 @@ def main(argv=None):
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.subcommand == "recap":
+        if not args.recap_action and args.period is None:
+            parser.error("recap requires --period or an action")
+        if args.recap_action and (args.period or args.compact or args.topic or args.limit is not None
+                                  or args.offset or args.max_chars is not None):
+            parser.error("Put monthly options after the recap action.")
     if getattr(args, "brief_receipt", False):
         args.json = True
     reserved_id = None
@@ -1604,6 +1579,13 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "recap":
+            if args.recap_action:
+                if args.recap_action == "schedule":
+                    result = recap_schedule.execute(vault_dir, metadata_path, args)
+                else:
+                    result = career_cases.execute(vault_dir, metadata_path, args)
+                _emit(result, args.json, [json.dumps(result, ensure_ascii=False, indent=2)])
+                return int(result["status"] == "error")
             result = recap_workspace(vault_dir, metadata_path, args)
             _emit_recall(args, result, recap.lines(result))
             return 0
@@ -1709,6 +1691,8 @@ def main(argv=None):
                 )
                 fingerprint = source_unit_fingerprint(unit)
                 with recording_queue.transaction(vault_dir) as db:
+                    if visibility.get(db, "pause_all"):
+                        raise policy.Denied()
                     if policy.read(db):
                         if args.source_id in policy.suspended_sources(db):
                             raise policy.Denied()

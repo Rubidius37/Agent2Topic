@@ -250,7 +250,7 @@ a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
 - Replace `TOKEN` with the preview's `confirm` value only after checking IDs, related topics, queued work, attachments, backups and private files. `delete-block` and `detach` also require a preview. Use `--id ID` to inspect, include, exclude or delete one entry. A changed scope, policy or source requires another preview.
 - A first block enables protected recording. Check allowed projects and topics before relying on automatic capture. Blocking also retires unverified legacy requests. A stale index refuses reads until `a2t update` succeeds. Run `a2t privacy resume` after an interrupted cleanup. A2T pauses access while cleanup is pending.
 - During a block, the viewer reconstructs mixed daily logs from verified entries and disables direct attachment access. File-system access remains possible. A2T preserves attachments, uncertain backups and user-edited copies. A `partial` result lists the remaining categories to check. Direct deletion does not create an original backup. External copies, Git history and host conversations remain outside this operation.
-- Protect the entire `scripts/.runtime/recordings/` folder with the vault. Its database holds rules, opaque references and the recovery journal. The recap filter selects eligible evidence only. It does not schedule or write reports.
+- Protect the entire `scripts/.runtime/recordings/` folder with the vault. Its database holds rules, opaque references, the recovery journal and optional schedule state.
 
 ## Review a month, quarter or year
 
@@ -267,6 +267,49 @@ a2t recap --period 2026 --compact --limit 5 --max-chars 1200
 - `undated_in_scope` covers permitted records without a date across the selected topics. These stay outside period totals. `pending_in_scope` signals unfinished recordings in the selected period whose scope can be verified. An older receipt without a session may be omitted when a session exclusion applies.
 - The command reads the current index, local policies and queue routing fields. It never opens journal bodies or generated documents, updates the index, retries work, writes a draft or schedules a run. Manual edits since the last index build are invisible until you run `a2t update` separately.
 - `--compact` defaults to five candidates and 1,200 JSON characters including metadata. `--json` defaults to ten and 12,000 characters. Pass `next_offset` to `--offset` on the same query and unchanged index. Increase `--max-chars` if the summary and one candidate cannot fit.
+
+## Private monthly drafts
+
+Use the same workspace throughout. Put `--vault-dir PATH` before `recap` for an external vault. Start with the read-only view, then save a draft when ready.
+
+```sh
+a2t recap show --period 2026-04
+a2t recap refresh --period 2026-04
+a2t recap show --period 2026-04 --project "Projects/Alpha" --all
+a2t view --no-update-check
+```
+
+**My recaps** in the viewer shows the current month, a month picker and saved months. It starts with up to three candidates. The viewer and `show` recompute the preview under current permissions without writing. A changed preview includes late or corrected records. Refresh saves the selected month and updates changed months you already prepared. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
+
+### Review one case
+
+Use the ID and revision from `show`. Check the original with `a2t source --compact --id ID --max-chars 800`. Replace `ID` below and pipe a UTF-8 JSON object containing just the edited fields. These examples use a POSIX shell.
+
+```sh
+printf '%s' '{"problem":"Flaky build","my_role":"Designed the test","team_role":"Fixed the runner","outcome":"Reproduced the failure","verification":"Tested"}' | a2t recap review --period 2026-04 --id ID --revision 0 --stdin
+a2t recap show --period 2026-04 --id ID
+a2t recap review --period 2026-04 --id ID --revision 1 --state confirmed
+a2t recap refresh --period 2026-04
+```
+
+- Edits default to draft. A stale revision stops the save. Add supporting records with repeated `--add-id ID`. Each case keeps its original primary ID. Use `--state excluded` to omit one case. Reopen with `show --id ID` and save its current revision as `draft` to restore it. Use `privacy exclude` to remove a source from all recap statistics.
+- Confirmation requires a personal role and observed outcome. It records your judgment. A2T checks source identity and fingerprints. It cannot verify numerical claims or determine individual credit. Keep team and AI work separate. See `recap review --help` for measurement conditions, attribution and public wording fields. Changed evidence requires review. Missing originals or a stale index may require `a2t update`.
+- Keep `Career/private/` private. A2T writes generated monthly JSON and separate versioned case files there. An edit invalidates the saved draft until refresh. Blocking, exclusion or deletion can hide a whole case when one of its sources becomes unavailable. Manual files survive cleanup and need a separate check. Files are Git-ignored, stored locally in plain text and accessible to anyone with filesystem access.
+- The optional [a2t-career skill](https://github.com/Rubidius37/Agent2Topic/tree/main/skills/a2t-career) is also shipped under the installation prefix in `share/agent2topic/skills/a2t-career`. Install it in your agent only if desired. The scheduler works independently.
+
+### Optional Windows scheduling
+
+```sh
+a2t recap schedule enable --at 18:00 --timezone local
+a2t recap schedule status
+a2t recap schedule pause
+a2t recap schedule resume
+a2t recap schedule disable
+```
+
+- Scheduling and notifications start off. Enabling registers one Windows Task Scheduler trigger for the last day of the month under your signed-in account. Choose local time, UTC, an offset such as `+09:00` or an installed IANA zone. Add `--notify` to enable a generic completion notice. Keep the installation and workspace paths available. Re-enable after a move or change of time zone.
+- The task runs without a chat session, catches up missed months when Windows and the account are available, then registers the next date. Enrollment and resume skip earlier deadlines. Pausing the schedule leaves recording active. `policy pause` stops collection independently. Use `recap schedule pause-all` and `resume-all` for both. Disabling removes the trigger and keeps existing drafts.
+- Check `registration`, `last_success`, `incomplete` and `next_run` separately. Fix index issues before retrying with `a2t recap schedule run`. Manual `refresh` works without scheduling on all supported systems.
 
 ## CLI Reference (`a2t` / `agent2topic`)
 

@@ -26,6 +26,8 @@
           <input id="tree-search" type="search" placeholder="파일 또는 주제 경로 검색..." autocomplete="off">
         </div>
         <div class="tree-controls">
+          <button id="my-recaps" class="link-btn" type="button">내 결산</button>
+          <span>·</span>
           <button id="expand-all" class="link-btn" type="button">모두 펼치기</button>
           <span>·</span>
           <button id="collapse-all" class="link-btn" type="button">모두 접기</button>
@@ -60,6 +62,16 @@
       </div>
     </main>
   </div>
+  <dialog id="monthly" aria-labelledby="monthly-heading">
+    <div class="monthly-controls">
+      <h2 id="monthly-heading">내 결산</h2>
+      <input type="month" id="monthly-period" required pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM">
+      <select id="monthly-saved" hidden></select>
+      <select id="monthly-project"></select>
+      <form method="dialog"><button type="submit" class="toolbar-btn" id="close-monthly">×</button></form>
+    </div>
+    <div id="monthly-content" aria-live="polite"></div>
+  </dialog>
   <script src="/viewer.js"></script>
 </body>
 </html>

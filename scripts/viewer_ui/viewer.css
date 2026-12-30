@@ -571,3 +571,55 @@ html, body {
   padding: 40px 0;
   text-align: center;
 }
+
+#monthly {
+  color: var(--text);
+  width: min(48rem, 94vw);
+  max-height: 88vh;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overscroll-behavior: contain;
+}
+#monthly::backdrop { background: rgb(15 23 42 / 60%); }
+.monthly-controls {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: 1rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+  border-bottom: 1px solid var(--border);
+}
+.monthly-controls h2 { margin: 0 auto 0 0; font-size: 1.15rem; }
+.monthly-controls input, .monthly-controls select {
+  max-width: 100%;
+  padding: .45rem;
+  border: 1px solid var(--border);
+  border-radius: .4rem;
+  background: var(--bg);
+  color: var(--text);
+}
+#monthly-content { padding: 1.2rem; line-height: 1.55; overflow-wrap: anywhere; }
+#monthly-content p { white-space: pre-wrap; margin: .5rem 0; }
+#monthly-content small { color: var(--muted); display: block; }
+#monthly-content h3 { margin: .25rem 0; color: var(--accent); font-size: 1.1rem; }
+#monthly-content section { border-top: 1px solid var(--border); padding: 1rem 0; }
+.monthly-weeks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+  gap: .65rem;
+  padding: .85rem 0;
+}
+.monthly-weeks meter { display: block; width: 100%; height: .9rem; }
+.monthly-weeks strong { font-size: .85rem; }
+#monthly-content button {
+  background: var(--callout-bg);
+  color: var(--accent);
+  padding: .6rem;
+  cursor: pointer;
+  border: 1px solid var(--callout-border);
+  border-radius: .45rem;
+}

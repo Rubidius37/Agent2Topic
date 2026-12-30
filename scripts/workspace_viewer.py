@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import webbrowser
 import visibility
+import career_cases
 
 from atomic_io import filesystem_path
 from document_utils import normalize_rel_path, source_date_key
@@ -263,7 +264,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
     return {
         "status": "ok",
         "language": resolve_ui_language(),
-        "visibility": state.revision,
+        "visibility": state.revision + state.choices_version + state.cases_version,
         "default_file": default_file,
         "stats": stats,
         "review_entries": _review_entries(metadata, sections),
@@ -446,6 +447,19 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                     self.send_json({"latest": None})
             elif path == "/api/visibility":
                 self.send_json({"visibility": visibility.revision(self.vault_dir)})
+            elif path == "/api/recap":
+                query = urllib.parse.parse_qs(parsed.query)
+                periods = query.get("period", [])
+                if len(periods) != 1:
+                    raise ReviewError("Select one month.", HTTPStatus.BAD_REQUEST)
+                index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
+                                     "organizer_metadata.json")
+                try:
+                    report = career_cases.show(self.vault_dir, index, periods[0], all_rows=True)
+                except (ValueError, OSError, RuntimeError):
+                    raise ReviewError("Monthly recap unavailable. Check the month and index.",
+                                      HTTPStatus.CONFLICT) from None
+                self.send_json(report)
             elif path == "/api/file":
                 qs = urllib.parse.parse_qs(parsed.query)
                 raw_target = qs.get("path", [""])[0]

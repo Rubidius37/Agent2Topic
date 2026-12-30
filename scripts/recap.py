@@ -31,6 +31,46 @@ class Period:
         return day[:7] in self.months
 
 
+def replacements_for(entries):
+    links = {}
+    for sid, entry in entries.items():
+        old = entry.get("supersedes") if isinstance(entry, dict) else None
+        if not old:
+            continue
+        if old == sid or old in links:
+            raise ValueError("Conflicting replacements in the index. Check the Markdown and run update.")
+        links[old] = sid
+    checked = set()
+    for start in links:
+        chain = set()
+        while start in links and start not in checked:
+            if start in chain:
+                raise ValueError("Circular replacement links. Check the Markdown and run update.")
+            chain.add(start)
+            start = links[start]
+        checked.update(chain)
+    return links
+
+
+def candidates(entries, topic):
+    prefix = tuple(normalize_name(p) for p in topic)
+    replacements = replacements_for(entries)
+    for sid, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        if sid in replacements:
+            entry = dict(entry, state="superseded", superseded_by=replacements[sid])
+        cats = [tuple(m["path"]) for m in entry.get("matched_categories", [])
+                if isinstance(m, dict) and m.get("path")]
+        if prefix and not any(tuple(normalize_name(c) for c in cat[:len(prefix)]) == prefix
+                              for cat in cats):
+            continue
+        path = entry.get("source_path", "")
+        key = (entry.get("date") or source_date_key(path), path, entry.get("source_order", 0),
+               entry.get("source_line", 0), sid)
+        yield key, entry, cats
+
+
 def _path(value):
     return isinstance(value, list) and all(isinstance(p, str) and p.strip() for p in value)
 
@@ -66,7 +106,7 @@ def validate_index(metadata):
     return entries
 
 
-def pending_count(rows, period, topic, access, entries):
+def pending_count(rows, period, topic, access, entries, *, through=None):
     """Count unfinished work without returning requests, task IDs or message bodies."""
     wanted = topic_keys(topic)[-1] if topic else None
     count = 0
@@ -94,7 +134,7 @@ def pending_count(rows, period, topic, access, entries):
             if row["stage"] == "saved" and not origin and not row["known_session"] and session_exclusions:
                 continue
             refs = {part for path in origin.topics for part in path} if origin else set()
-        if not period.contains(day):
+        if not period.contains(day) or (through and day > through):
             continue
         refs.update(part for path in paths for part in topic_keys(path))
         if wanted and wanted not in refs:
@@ -125,7 +165,7 @@ def _candidate(key, entry, name, compact):
     return row
 
 
-def summarize(period, rows, access, pending, *, limit, offset, budget, compact):
+def summarize(period, rows, access, pending, *, limit, offset, budget, compact, scoped=None):
     """Aggregate before paging. A multi-topic source has just one owner."""
     months = dict.fromkeys(period.months, 0)
     groups = defaultdict(list)
@@ -134,7 +174,8 @@ def summarize(period, rows, access, pending, *, limit, offset, budget, compact):
     allowed_dates = {}
     for key, entry, paths in rows:
         day, _, _, _, sid = key
-        if not access.in_recap_scope(sid, paths, entry.get("session")):
+        allowed = sid in scoped if scoped is not None else access.in_recap_scope(sid, paths, entry.get("session"))
+        if not allowed:
             continue
         if day == "0000-00-00":
             undated += 1
@@ -177,8 +218,9 @@ def summarize(period, rows, access, pending, *, limit, offset, budget, compact):
     links = [dict(source_id=sid, superseded_by=target, date=allowed_dates[target])
              for sid, target in sorted(corrections.items()) if target in allowed_dates]
     if links:
-        optional("corrections", links[:3] if compact else links[:10])
-    counts = {name: len(groups[name]) for name in order[:5 if compact else 10]}
+        optional("corrections", links if budget is None else links[:3 if compact else 10])
+    projects = order if budget is None else order[:5 if compact else 10]
+    counts = {name: len(groups[name]) for name in projects}
     while counts and not optional("project_counts", counts):
         counts.popitem()
     return payload
