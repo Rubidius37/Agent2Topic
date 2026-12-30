@@ -51,6 +51,7 @@ def inspect(version, wheel, source):
         expected.update("viewer_ui/" + name for name in
                         ("index.html", "viewer.css", "viewer.js", "recap.css", "recap.js",
                          "wrapped.css", "wrapped.js", "story_player.css", "story_player.js",
+                         "pulse.mp3", "prism.mp3", "orbit.mp3",
                          "a2t.svg", "__init__.py"))
         require(packaged_skill in payload and archive.read(packaged_skill) == Path(skill).read_bytes(),
                 "Missing or changed career skill")

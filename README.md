@@ -357,12 +357,19 @@ Dates describe journal entries. They cannot establish hours worked, project star
 Choose **Reveal** to pause and inspect sample records. When no pattern qualifies, the regular recap plays.
 The viewer recalculates stories when it loads the year and leaves saved drafts unchanged.
 
-The private annual movie can pause for a calendar tap, a prediction on a bar chart or an activity choice.
-Select **쭉 이어 보기** to watch continuously. **Save private HTML** keeps the video and interactions in one
-offline file. Use a JavaScript-enabled browser. The file includes personal statistics and stays independent
-of later privacy changes. Plain MP4 and approved portfolio exports play without prompts.
+Choose **Year in review** on Home to open the private film before the annual page. All time selects the latest year with records. Landscape uses 1920×1080 and portrait uses 1080×1440 at 30 fps. Click the film or press Space to pause and resume. Use **Play story** if autoplay is unavailable. Finishing or skipping the film reveals the annual page. A saved HTML file ends with replay. If rendering fails, the viewer opens the annual page directly.
 
-Start the annual movie to hear transition and touch effects. Pick music in the player for the current playback only. For automatic offline music, set `AGENT2TOPIC_MUSIC_DIR` to an absolute, dedicated folder before launching the viewer. Only use tracks suitable for embedding. The full selected track travels with the private HTML. A matching year filename such as `2026.mp3` takes priority. Other four-digit years are reserved. Remaining tracks rotate by year in filename order. One track repeats every year. Supported files are MP3, M4A, OGG and WAV up to 12 MiB each, subject to browser support. Sound effects work without music.
+Three original instrumental themes ship with the viewer. A project with at least 70% of candidates selects **In Orbit**. Otherwise a project streak of at least 14 days selects **Day by Day**. With at least three projects and a leading share below 60%, the remaining years use **Crossfade**. The fallback is **Day by Day**. Track selection runs locally. The private HTML includes the selected theme and shows its name below the film.
+
+The private annual movie can pause for a calendar tap, a prediction on a bar chart or an activity choice.
+The browser renders headings, numbers and descriptions at the display resolution. Music keeps looping
+while you decide and continues from the same position after you choose. Pausing the film yourself or
+switching tabs pauses the music.
+Use the speaker icon below the film to mute or unmute music and effects. Select the hand to play through
+without waiting for a choice. Select the double arrow to participate again at the next question.
+**Save private HTML** keeps the video and interactions in one offline file. Use a JavaScript-enabled browser.
+The file includes personal statistics and stays independent of later privacy changes. Plain MP4 and approved
+portfolio exports play without prompts.
 
 The interactive cards and portfolio HTML require no extra packages. For PDF and PNG, install `python -m pip install "agent2topic[export]"` and a Korean-capable TrueType font such as Malgun Gothic or NanumGothic. The CLI accepts an embeddable font via `--font`. Video also requires FFmpeg with libx264 on PATH.
 

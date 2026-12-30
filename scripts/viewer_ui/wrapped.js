@@ -21,6 +21,8 @@ function createWrapped({
     range = $("w-range");
   let pages = [],
     videoUrl,
+    introFrame,
+    rendering,
     page = 0,
     generation = 0,
     publicView = false,
@@ -111,7 +113,7 @@ function createWrapped({
   $("w-close").onclick = clear;
   dialog.oncancel = clear;
   $("wrapped-open").onclick = () => open();
-  function open(anchor) {
+  function open(anchor, filmFirst = false) {
     const data = report();
     if (!data) return;
     focusMonth =
@@ -143,9 +145,11 @@ function createWrapped({
     }
     page = 0;
     publicView = false;
-    draw();
+    if (filmFirst) activity(true);
+    else draw();
     dialog.showModal();
-    $("w-close").focus();
+    if (filmFirst) dialog.focus();
+    else $("w-close").focus();
     if (window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start();
   }
   function highlights(data) {
@@ -480,27 +484,53 @@ function createWrapped({
     const progress = el("div", "w-track", null, nav);
     track = el("span", "", null, progress);
     sync();
-    if (report().record_count) button(nav, "w-action w-movie", t("영상 보기", "Video"), activity);
+    if (report().record_count) button(nav, "w-action w-movie", t("영상 보기", "Video"), () => activity());
     button(nav, "w-action", t("공개본 미리보기", "Public preview"), preview);
     body.scrollTop = 0;
   }
   function releaseVideo() {
+    introFrame = null;
+    rendering?.abort();
+    rendering = null;
+    dialog.classList.remove("cinema");
+    range.hidden = false;
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     videoUrl = null;
   }
-  async function activity() {
+  function finish() {
+    clear();
+    $("recap").scrollTop = 0;
+    $("wrapped-open").focus({preventScroll:true});
+  }
+  window.addEventListener("message", (event) => {
+    if (dialog.open && introFrame?.contentWindow && event.source === introFrame.contentWindow &&
+        event.data === "a2t:wrapped-ended") finish();
+  });
+  async function activity(filmFirst = false) {
     pause();
+    releaseVideo();
     showAnswer = play = track = null;
     const id = ++generation;
     publicView = true;
     body.replaceChildren();
     nav.replaceChildren();
-    const back = button(nav, "w-action", t("카드로 돌아가기", "Back to cards"), () => {
+    const data = report();
+    const annual = !!data.annual;
+    const layout = window.innerWidth < window.innerHeight ? "portrait" : "wide";
+    dialog.classList.toggle("cinema", annual);
+    range.hidden = filmFirst;
+    const back = filmFirst ? button(nav, "w-action w-skip", t("결산 바로 보기", "Skip to recap"), finish)
+      : button(nav, "w-action", t("카드로 돌아가기", "Back to cards"), () => {
       draw();
       $("w-close").focus();
     });
     back.focus();
     const host = el("div", "w-film", null, body);
+    if (annual) {
+      const cover = el("div", "w-render", null, host);
+      el("strong", "", data.period + " Wrapped", cover);
+      el("span", "", t("한 해의 이야기를 준비하고 있어요", "Preparing your year in stories"), cover);
+    }
     const info = el(
       "p",
       "",
@@ -508,22 +538,29 @@ function createWrapped({
       host,
     );
     try {
-      const data = report();
+      rendering = new AbortController();
       const res = await fetch("/api/recap/activity", {
+        signal: rendering.signal,
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true,
-          personal: !!data.annual, music: !!data.annual }),
+          personal: annual, music: annual, layout }),
       });
       if (!res.ok) throw Error();
       const blob = await res.blob();
-      if (id !== generation) return;
+      if (id !== generation || !check(data)) return;
+      host.replaceChildren(info);
       const frame = el("iframe", "", null, host);
+      if (filmFirst) introFrame = frame;
+      if (filmFirst) frame.onload = () => {
+        if (introFrame === frame && document.activeElement === dialog) frame.focus();
+      };
+      frame.setAttribute("allow", "autoplay");
       frame.setAttribute("sandbox", "allow-scripts");
       frame.title = t("개인용 Wrapped 영상", "Private Wrapped movie");
       videoUrl = URL.createObjectURL(blob);
-      frame.src = videoUrl;
+      frame.src = videoUrl + (filmFirst ? "#intro" : "");
       info.textContent = (data.annual && data.wrapped_stories?.length
         ? t("개인용 HTML · 프로젝트명 포함", "Private HTML · Includes project names")
         : t("개인용 HTML · 집계만 포함", "Private HTML · Counts only")) +
@@ -532,14 +569,26 @@ function createWrapped({
       save.href = videoUrl;
       save.download = "wrapped-private-" + data.period + ".html";
     } catch {
-      if (id === generation)
+      if (id === generation) {
+        host.replaceChildren(info);
         info.textContent = t(
           "기록을 새로고침하세요. 영상은 agent2topic[export], 한글 글꼴과 FFmpeg가 필요합니다.",
           "Refresh the recap. Video requires agent2topic[export], a Korean font and FFmpeg.",
         );
+        if (filmFirst) {
+          clear();
+          $("notice").hidden = false;
+          el("span", "", t("영상을 준비할 수 없어 결산을 바로 열었습니다.", "Movie unavailable. Showing the recap."), $("notice"));
+        }
+      }
     }
   }
   dialog.onkeydown = (e) => {
+    if (introFrame && e.key === " " && !e.target?.closest?.("button,a,input") && !e.repeat) {
+      e.preventDefault();
+      introFrame.contentWindow?.postMessage("a2t:toggle", "*");
+      return;
+    }
     if (publicView || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === " " && !e.target?.closest?.("button,summary")) {
       e.preventDefault();
@@ -660,5 +709,5 @@ function createWrapped({
       if (id === generation) info.textContent = error;
     }
   }
-  return { clear };
+  return { clear, introduce: () => open(null, true) };
 }

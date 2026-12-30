@@ -133,25 +133,56 @@ class SelectionTests(unittest.TestCase):
 
 
 class MusicTests(unittest.TestCase):
-    def test_local_rotation_override_and_public_separation(self):
+    def test_themes_are_local_and_based_on_counts_before_names(self):
+        stats = dict(period="2026", projects=[70, 20, 10], stories=[("streak", (14,))])
+        for projects, stories, key in (
+            ([70, 20, 10], [("streak", (18,))], "orbit"),
+            ([51, 34, 15], [("streak", (14,))], "pulse"),
+            ([51, 34, 15], [("streak", (13,))], "prism"),
+            ([], [], "pulse"),
+        ):
+            stats.update(projects=projects, stories=stories)
+            self.assertEqual(recap_activity.theme(stats), key)
+            name, (mime, track) = recap_activity.theme_music(stats)
+            self.assertEqual(name, recap_activity.THEMES[key])
+            self.assertEqual(mime, "audio/mpeg")
+            self.assertGreater(len(track), 10000)
         with TemporaryDirectory() as tmp, patch.dict("os.environ", AGENT2TOPIC_MUSIC_DIR=tmp):
-            root = Path(tmp)
-            self.assertIsNone(recap_activity.soundtrack("2026"))
-            (root / "a.mp3").write_bytes(b"One")
-            self.assertEqual(recap_activity.soundtrack("2025"), ("audio/mpeg", b"One"))
-            (root / "b.ogg").write_bytes(b"Two")
-            self.assertEqual(recap_activity.soundtrack("2025"), ("audio/ogg", b"Two"))
-            self.assertEqual(recap_activity.soundtrack("2026"), ("audio/mpeg", b"One"))
-            (root / "2026.wav").write_bytes(b"Three")
-            music = recap_activity.soundtrack("2026")
-            self.assertEqual(music, ("audio/wav", b"Three"))
-            self.assertIsNone(recap_activity.soundtrack("2026-12"))
-            stats = dict(period="2026", stories=[("streak", (10,))])
-            html = recap_activity.interactive(stats, b"movie", names=[["X</script>"]], music=music)
-            self.assertIn(b"data:audio/wav;base64,VGhyZWU=", html)
-            self.assertNotIn(b"X</script>", html)
-            self.assertNotIn(tmp.encode(), html)
-            self.assertNotIn(b"data:audio/", recap_activity.interactive(stats, b"movie"))
+            (Path(tmp) / "2026.mp3").write_bytes(b"personal")
+            self.assertEqual(recap_activity.theme_music(stats), (name, (mime, track)))
+
+    def test_annual_layout_and_finale_with_or_without_story_candidates(self):
+        import annual_movie
+        self.assertEqual(annual_movie.dimensions("wide"), (1920, 1080))
+        self.assertEqual(annual_movie.dimensions("portrait"), (1080, 1440))
+        stats = dict(period="2026", months=[3], days=2)
+        for stories in [[], [("streak", (3,))]]:
+            stats["stories"] = stories
+            chapters = annual_movie.chapters(stats)
+            self.assertEqual((chapters[0][0], chapters[-1][0]), ("title", "closing"))
+            captions = annual_movie.captions(stats)
+            self.assertEqual([c["kind"] for c in captions], [kind for kind, _ in chapters])
+            self.assertEqual(captions[1]["answer"], "3일 연속" if stories else "3건")
+            self.assertIn("기록 3건", captions[-1]["detail"])
+            html = recap_activity.interactive(stats, b"test", layout="wide").decode()
+            self.assertIn('class="wide"', html)
+            self.assertNotIn("<video controls", html)
+            self.assertIn("a2t:wrapped-ended", html)
+            self.assertIn('"chapter":"A YEAR TO REMEMBER"', html)
+        stats["stories"] = [("overtake", (3, 1000, 340, 900, 1200))]
+        self.assertEqual(annual_movie.captions(stats)[1]["bars"], ["1,000 → 900", "340 → 1,200"])
+
+    def test_player_embeds_only_the_supplied_theme_and_has_no_file_picker(self):
+        stats = dict(period="2026", stories=[("streak", (10,))])
+        html = recap_activity.interactive(stats, b"movie", names=[["X</script>"]],
+                                          music=("audio/mpeg", b"Three"))
+        self.assertIn(b"data:audio/mpeg;base64,VGhyZWU=", html)
+        self.assertIn(b"<audio loop", html)
+        self.assertNotIn(b"X</script>", html)
+        self.assertNotIn(b"story-music", html)
+        self.assertNotIn(b"createObjectURL", html)
+        self.assertNotIn(b"audio/*", html)
+        self.assertNotIn(b"data:audio/", recap_activity.interactive(stats, b"movie"))
 
 
 class ViewerStoryTests(MonthlyVault):

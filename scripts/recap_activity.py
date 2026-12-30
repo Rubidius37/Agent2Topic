@@ -2,7 +2,6 @@
 
 from functools import lru_cache
 from pathlib import Path
-import os
 import math
 
 from recap_video import W, H, FPS, _ease, encode_frames, player
@@ -10,6 +9,28 @@ import recap_print
 from wrapped_stories import ACTIVITIES
 
 SCENE_SECONDS = 4
+THEMES = {"orbit": "In Orbit", "prism": "Crossfade", "pulse": "Day by Day"}
+
+
+def theme(stats):
+    """Deterministic, local and independent of names, sessions and journal text."""
+    counts = stats["projects"]
+    if counts and sum(counts) and 10 * max(counts) >= 7 * sum(counts):
+        return "orbit"
+    if any(kind == "streak" and values[0] >= 14 for kind, values in stats.get("stories", ())):
+        return "pulse"
+    if len(counts) >= 3 and sum(counts) and 5 * max(counts) < 3 * sum(counts):
+        return "prism"
+    return "pulse"
+
+
+def theme_music(stats):
+    key = theme(stats)
+    music = Path(__file__).parent / "viewer_ui" / (key + ".mp3")
+    try:
+        return THEMES[key], ("audio/mpeg", music.read_bytes())
+    except OSError:
+        return "", None
 
 
 def _numbers(story):
@@ -34,10 +55,13 @@ def counts(data):
     return stats
 
 
-def movie(stats):
+def movie(stats, *, layout=None):
     if not sum(stats["months"]):
         raise ValueError("No activity in this period.")
     try:
+        if layout:
+            from annual_movie import frames, dimensions, RATE
+            return encode_frames(frames(stats, layout), size=dimensions(layout), fps=RATE, quality=15)
         return encode_frames(_frames(**stats))
     except ImportError as exc:
         raise RuntimeError(recap_print.MISSING) from exc
@@ -65,36 +89,13 @@ def scene_names(report):
             for story in report.get("wrapped_stories", ())]
 
 
-def soundtrack(year):
-    """A dedicated opt-in directory. Never scan the workspace or a media library."""
-    directory = os.environ.get("AGENT2TOPIC_MUSIC_DIR")
-    if not directory or len(year) != 4 or not year.isdigit():
-        return None
-    types = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav"}
-    limit = 12 * 1024 * 1024
-    try:
-        root = Path(directory)
-        if not root.is_absolute() or root.is_symlink() or not root.is_dir():
-            return None
-        tracks = sorted((p for p in root.iterdir() if p.suffix.lower() in types
-                         and not p.is_symlink() and p.is_file() and p.resolve().parent == root.resolve()
-                         and 0 < p.stat().st_size <= limit), key=lambda p: (p.name.casefold(), p.name))
-        pool = [p for p in tracks if not (len(p.stem) == 4 and p.stem.isdigit())]
-        track = next((p for p in tracks if p.stem == year), None)
-        if track is None and pool:
-            track = pool[int(year) % len(pool)]
-        if track:
-            with track.open("rb") as stream:
-                raw = stream.read(limit + 1)
-            if 0 < len(raw) <= limit:
-                return types[track.suffix.lower()], raw
-    except OSError:
-        pass
-    return None
-
-
-def interactive(stats, video, *, names=None, music=None):
-    return player(stats["period"], video, cues=cues(stats), names=names, music=music)
+def interactive(stats, video, *, names=None, music=None, layout=None, track=""):
+    text = ()
+    if layout:
+        from annual_movie import captions
+        text = captions(stats)
+    return player(stats["period"], video, cues=cues(stats), names=names, music=music,
+                  layout=layout, track=track, captions=text)
 
 
 def _caption(kind, values):

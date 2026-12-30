@@ -552,18 +552,32 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                                  "organizer_metadata.json")
             interactive = payload.get("interactive") is True
             personal = interactive and payload.get("personal") is True and len(period) == 4
+            layout = None
+            if personal:
+                layout = "portrait" if payload.get("layout") == "portrait" else "wide"
             def read():
                 report = career_cases.show(self.vault_dir, index, period, viewer=True)
                 if report["visibility"] != revision:
                     raise ValueError()
                 return recap_activity.counts(report), recap_activity.scene_names(report) if personal else None
             stats, names = read()
-            movie = recap_activity.movie(stats)
+            # Keep at most one anonymous encoding in memory for this viewer.
+            # Re-read the allowed labels and soundtrack even on a cache hit.
+            key = (revision, layout, stats)
+            cached = getattr(self.server, "annual_film", None)
+            if personal and cached and cached[0] == key:
+                movie = cached[1]
+            else:
+                movie = recap_activity.movie(stats, layout=layout)
+                if personal:
+                    self.server.annual_film = key, movie
             music = None
+            track = ""
             if interactive:
                 if personal and payload.get("music") is True:
-                    music = recap_activity.soundtrack(period)
-                movie = recap_activity.interactive(stats, movie, names=names, music=music)
+                    track, music = recap_activity.theme_music(stats)
+                movie = recap_activity.interactive(stats, movie, names=names, music=music,
+                                                   layout=layout, track=track)
             if read() != (stats, names):
                 raise ValueError()
         except ReviewError as exc:

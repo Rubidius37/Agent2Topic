@@ -18,6 +18,15 @@
     font-weight: 700;
   }
   #switch-section:hover { background: #dce7ff; }
+  #annual-open {
+    background: var(--blue); color: white; padding: 7px 10px; border-radius: 9px;
+    font-weight: 700; font-size: 13px; white-space: nowrap;
+  }
+  #annual-open:hover { background: #173dc7; }
+  @media (max-width: 460px) {
+    &.home .head-row .private { display: none; }
+    #annual-open { margin-left: auto; font-size: 12px; }
+  }
   #explore { padding: 22px 0 16px; border-bottom: 1px solid var(--line); }
   #crumbs, .find-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   #crumbs { color: var(--muted); font-size: 13px; margin-bottom: 8px; }

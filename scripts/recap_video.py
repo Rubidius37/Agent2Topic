@@ -18,38 +18,42 @@ W, H = 864, 1080
 _BUSY = threading.BoundedSemaphore(1)
 
 
-def player(period, video, *, cues=(), names=None, music=None):
+def player(period, video, *, cues=(), names=None, music=None, layout=None, track="", captions=()):
     """Offline playback. Only private activity movies can opt in to interaction."""
     title = escape(period) + " · Wrapped"
     src = base64.b64encode(video).decode("ascii")
     css = script = policy = audio = ""
-    if cues or names is not None:
+    controls = "controls "
+    if cues or names is not None or captions:
+        if layout:
+            controls = 'tabindex="0" role="button" '
         assets = Path(__file__).parent / "viewer_ui"
         css = (assets / "story_player.css").read_text(encoding="utf-8")
         code = (assets / "story_player.js").read_text(encoding="utf-8")
-        data = json.dumps(cues, separators=(",", ":")).replace("<", r"\u003c")
-        labels = json.dumps(names or [], separators=(",", ":")).replace("<", r"\u003c")
-        code += f'\nplayStories(document.querySelector(".story-stage"),{data},false,{labels});'
+        args = json.dumps([cues, False, names or [], captions], separators=(",", ":")).replace("<", r"\u003c")
+        code += f'\nplayStories(document.querySelector(".story-stage"),...{args});'
         if music:
             mime, raw = music
             encoded = base64.b64encode(raw).decode("ascii")
-            audio = f'<audio loop preload="metadata" src="data:{escape(mime)};base64,{encoded}"></audio>'
+            audio = f'<audio loop preload="auto" data-title="{escape(track)}" src="data:{escape(mime)};base64,{encoded}"></audio>'
         digest = base64.b64encode(hashlib.sha256(code.encode("utf-8")).digest()).decode("ascii")
         policy = f"; script-src 'sha256-{digest}'"
         script = f"<script>{code}</script>"
+        if captions:
+            script += "<noscript>연말 영상의 자막과 재생에는 자바스크립트가 필요합니다.</noscript>"
     return (f'<!doctype html><html lang="ko"><meta charset="utf-8"><title>{title}</title>'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-            f'media-src data: blob:; style-src \'unsafe-inline\'{policy}">'
+            f'media-src data:; style-src \'unsafe-inline\'{policy}">'
             '<style>*{box-sizing:border-box}body{margin:0;background:#f3f6fc;display:grid;min-height:100vh;'
             'min-height:100dvh;place-items:center;font:600 15px system-ui;color:#13284a}'
             'main{width:min(100%,720px,calc((100dvh - 70px)*.8));padding:0 8px 8px}'
             'header{display:flex;justify-content:space-between;gap:8px;padding:14px 4px;flex-wrap:wrap}'
             'b{color:#315cf4}video{background:#315cf4;width:100%;display:block;aspect-ratio:4/5;'
             'border-radius:20px;box-shadow:0 12px 50px #15224921}'
-            f'{css}</style><body><main>'
+            f'{css}</style><body class="{escape(layout or "")}"><main>'
             f'<header><b>Agent2Topic</b><span>{title}</span></header>'
-            f'<div class="story-stage"><video controls playsinline muted preload="auto" aria-label="{title}" '
+            f'<div class="story-stage"><video {controls}playsinline muted preload="auto" aria-label="{title}" '
             f'src="data:video/mp4;base64,{src}"></video>{audio}</div></main>{script}</body></html>').encode("utf-8")
 
 
@@ -100,7 +104,7 @@ def frames(period, cases, font):
         previous = current
 
 
-def encode_frames(sequence):
+def encode_frames(sequence, *, size=(W, H), fps=FPS, quality=17):
     # Only RGB pixels cross the encoder boundary. The command never contains user prose or file paths.
     ffmpeg = shutil.which("ffmpeg", path=os.pathsep.join(p for p in os.get_exec_path()
                             if os.path.isabs(p) and Path(p).resolve() != Path.cwd().resolve()))
@@ -111,8 +115,8 @@ def encode_frames(sequence):
     try:
         with tempfile.TemporaryDirectory() as tmp:
             command = [ffmpeg, "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                       "-s", f"{W}x{H}", "-r", str(FPS), "-i", "pipe:0", "-an", "-sn", "-map_metadata", "-1",
-                       "-c:v", "libx264", "-threads", "3", "-pix_fmt", "yuv420p", "-crf", "17", "-preset", "veryfast",
+                       "-s", f"{size[0]}x{size[1]}", "-r", str(fps), "-i", "pipe:0", "-an", "-sn", "-map_metadata", "-1",
+                       "-c:v", "libx264", "-threads", "4", "-pix_fmt", "yuv420p", "-crf", str(quality), "-preset", "veryfast",
                        "-movflags", "+faststart", "wrapped.mp4"]
             with subprocess.Popen(command, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:

@@ -1310,7 +1310,7 @@ function createRecap(host) {
     check: host.check,
     change: async (period) => {
       await load(period);
-      return data?.period === period;
+      return data?.period === period && !(data.annual && data.record_count);
     },
   });
   let sourceRequest = 0;
@@ -1358,6 +1358,7 @@ function createRecap(host) {
   let trail = [];
   function setHome(on) {
     homeMode = on;
+    $("annual-open").hidden = !on;
     page.classList.toggle("home", on);
     page.classList.remove("leaf");
     $("explore").hidden = $("feed").hidden = !on;
@@ -1420,6 +1421,12 @@ function createRecap(host) {
     input.setAttribute("aria-label", input.placeholder);
     const terms = input.value.trim().toLowerCase().split(/\s+/);
     const period = $("period").value;
+    const annualButton = $("annual-open");
+    const year = period.slice(0, 4) || Array.from($("period").children).find(o => o.value)?.value.slice(0, 4);
+    annualButton.hidden = !year;
+    annualButton.textContent = t("연말 결산", "Year in review");
+    annualButton.title = year ? fullLabel(year) : "";
+    annualButton.onclick = () => load(year);
     const rows = host.rows().filter((r) =>
       matchesPeriod(r.date, period) && trail.every((part, i) => r.category[i] === part) &&
       (!direct || r.category.length === trail.length) &&
@@ -1536,7 +1543,7 @@ function createRecap(host) {
     $("period").replaceChildren();
     page.hidden = true;
   }
-  async function load(period, view = viewFor(period), project = "") {
+  async function load(period, view = viewFor(period), project = "", introduce = true) {
     const id = ++request;
     setHome(false);
     clearResults();
@@ -1561,6 +1568,7 @@ function createRecap(host) {
       $("waiting").hidden = true;
       $("screen").hidden = false;
       render();
+      if (introduce && report.annual && report.record_count) wrapped.introduce();
     } catch {
       if (id !== request || page.hidden) return;
       clearResults();
@@ -1569,7 +1577,7 @@ function createRecap(host) {
         "결산을 열지 못했습니다. 기간과 색인을 확인하세요.",
         "Unable to load the recap. Check the period and index.",
       );
-      el("button", "load", t("다시 시도", "Retry"), $("waiting")).onclick = () => load(period, view, project);
+      el("button", "load", t("다시 시도", "Retry"), $("waiting")).onclick = () => load(period, view, project, introduce);
     }
   }
   function open(lang, search = "") {
@@ -1580,7 +1588,8 @@ function createRecap(host) {
     $("area").value = query.get("area") === "days" ? "days" : "count";
     $("documents-page").hidden = true;
     page.hidden = false;
-    return load(period, ["grid", "kanban", "map"].includes(requested) ? requested : viewFor(period));
+    return load(period, ["grid", "kanban", "map"].includes(requested) ? requested : viewFor(period),
+      "", !requested && query.get("intro") !== "0");
   }
   $("documents").onclick = () => {
     clear();
@@ -1595,7 +1604,7 @@ function createRecap(host) {
     summary();
     render();
   };
-  $("recap-refresh").onclick = () => homeMode ? host.refresh() : load(current, mode, $("project").value);
+  $("recap-refresh").onclick = () => homeMode ? host.refresh() : load(current, mode, $("project").value, false);
   $("prev").onclick = () => load(shift(current, -1));
   $("next").onclick = () => load(shift(current, 1));
   $("period").onchange = () => homeMode ? renderHome() : load($("period").value);

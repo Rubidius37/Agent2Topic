@@ -1,4 +1,38 @@
 #recap {
+  #wrapped.cinema {
+    width: min(96vw, 1944px);
+    height: min(96dvh, calc(54vw + 195px));
+    max-height: 100dvh;
+    .w-head, #w-nav { padding-block: 11px; }
+    #w-body { overflow: hidden; padding: 0; }
+    .w-film { gap: 0; border-radius: 0; padding-block: 0; }
+    .w-film p { margin: 0; padding: 7px 6px; font-size: 13px; text-align: center; }
+    .w-film:has(.w-render) p { display:none }
+    .w-film iframe { min-height: 0; width: 100%; flex: 1; }
+    #w-nav { justify-content: center; }
+    #w-nav a { color: var(--blue); background: #edf2ff; }
+    @media (max-width: 760px) {
+      width: 100%; height: 100dvh; border-radius: 0;
+      .w-film p { font-size: 11px; }
+    }
+  }
+  .w-render {
+    display: grid; place-content: center; position: relative; overflow: hidden;
+    background: #315cf4; color: white; height: 100%; width: 100%; text-align: center; gap: 25px;
+    strong { font-size: clamp(32px,7vw,112px); letter-spacing: -.06em; z-index: 1; }
+    span { font-size: clamp(15px,1.6vw,24px); z-index: 1; }
+  }
+  .w-render::before, .w-render::after {
+    content: ""; width: 56vmin; height: 34vmin; border-radius: 50%;
+    position: absolute; top: -10%; right: -8%; border: 4px solid #cefc76;
+    box-shadow: 0 0 0 12px #315cf4, 0 0 0 15px #8aabff, 0 0 0 24px #315cf4, 0 0 0 27px #8aabff;
+    animation: w-turn 8s linear infinite;
+  }
+  .w-render::after { top:auto; bottom: -15%; right:auto; left: -9%; animation-direction: reverse; }
+  @keyframes w-turn { to { transform: rotate(360deg); } }
+  @media(prefers-reduced-motion:reduce) {
+    .w-render::before, .w-render::after { animation: none; }
+  }
   .hero-line,
   #wrapped-open,
   .w-head,

@@ -1,5 +1,5 @@
 /* Only the personal player receives names. Labels always use textContent. */
-function playStories(stage, cues, english = false, labels = []) {
+function playStories(stage, cues, english = false, labels = [], captions = []) {
   const video = stage.querySelector("video");
   if (!video) return () => {};
   const t = (ko, en) => english ? en : ko;
@@ -10,9 +10,12 @@ function playStories(stage, cues, english = false, labels = []) {
     parent.append(item);
     return item;
   }
+  const copy = captions.length ? add(stage, "div", "story-copy") : null;
   const panel = add(stage, "div", "story-prompt");
   const feedback = add(stage, "span", "story-reply");
-  const toggle = add(stage, "button", "story-toggle");
+  const tools = add(stage.parentElement, "div", "story-tools");
+  tools.setAttribute("role", "group");
+  tools.setAttribute("aria-label", t("영상 설정", "Playback settings"));
   panel.hidden = feedback.hidden = true;
   panel.setAttribute("role", "group");
   feedback.setAttribute("role", "status");
@@ -25,28 +28,41 @@ function playStories(stage, cues, english = false, labels = []) {
   const namesBox = add(stage, "div", "story-names");
   const fx = add(stage, "div", "story-fx");
   fx.setAttribute("aria-hidden", "true");
-  const sound = add(stage, "button", "story-sound");
   const starter = add(stage, "button", "story-start", t("▶  이야기 시작", "▶  Play story"));
-  const chooser = add(stage, "label", "story-music");
-  const musicLabel = add(chooser, "span", "");
-  chooser.title = t("이 재생에만 사용 · HTML에 저장되지 않음", "For this playback only · Not saved in HTML");
-  const file = add(chooser, "input", "");
-  file.type = "file";
-  file.accept = "audio/*";
-  let track = stage.querySelector("audio");
-  let enabled = true, context, localUrl, scene = -1, revealed = -1, printed = "";
+  const track = stage.querySelector("audio");
+  let enabled = true, context, scene = -1, revealed = -1, printed = "";
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const embedded = window.parent && window.parent !== window;
+  const cinematic = document.body?.classList.contains("wide") || document.body?.classList.contains("portrait");
+  const automaticIntro = embedded && cinematic && window.location.hash === "#intro";
+  const hasControls = !cinematic;
+  stage.classList.add("cover");
+  if (track?.dataset?.title) add(tools, "span", "story-track", track.dataset.title);
+  // Only fixed, local paths are used for the icons. Track titles stay plain text.
+  function control(cls, label, on, off) {
+    const button = add(tools, "button", cls);
+    button.setAttribute("aria-label", label);
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="' + on + '"/><path d="' + off + '"/></svg>';
+    return button;
+  }
+  const speaker = "M11 4 5.5 9H2v6h3.5l5.5 5z ";
+  const sound = control("story-sound", t("소리", "Sound"),
+    speaker + "M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14",
+    speaker + "M16 9l6 6m0-6-6 6");
+  const toggle = control("story-toggle", t("참여하며 보기", "Interactive playback"),
+    "M7 10V5a1.6 1.6 0 0 1 3.2 0v7-4a1.6 1.6 0 0 1 3.2 0v4-2.5a1.6 1.6 0 0 1 3.2 0V13v-1.6a1.6 1.6 0 0 1 3.2 0V15q0 4-3 6H9l-6-7c-1.5-2 .6-4 2.5-2.2L7 13z",
+    "M3 5l9 7-9 7zM12 5l9 7-9 7z");
   function soundLabel() {
-    sound.textContent = enabled ? t("소리 켜짐", "Sound on") : t("소리 꺼짐", "Sound off");
+    sound.title = enabled ? t("소리 끄기", "Mute") : t("소리 켜기", "Unmute");
     sound.setAttribute("aria-pressed", String(enabled));
-    musicLabel.textContent = track?.src ? t("♫  음악 변경", "♫  Music") : t("♫  음악 선택", "♫  Music");
   }
   function unlock() {
     if (!enabled) return;
     try {
       context ??= new (window.AudioContext || window.webkitAudioContext)();
       if (context.state === "suspended") context.resume().catch(() => {});
-    } catch { /* The movie and local audio can still play without Web Audio. */ }
+    } catch { /* The movie and theme can still play without Web Audio. */ }
   }
   // Short filtered noise envelopes for a swipe, a tap and a paper burst.
   function hit(type) {
@@ -70,37 +86,28 @@ function playStories(stage, cues, english = false, labels = []) {
     node.connect(filter).connect(gain).connect(context.destination);
     node.start(now);
   }
-  function syncTrack() {
-    if (!track?.duration || !Number.isFinite(track.duration)) return;
-    track.playbackRate = video.playbackRate;
-    track.currentTime = video.currentTime % track.duration;
+  function setTrackRate() {
+    if (track?.src) track.playbackRate = video.playbackRate;
   }
   function pauseTrack() {
     if (track?.src) track.pause();
   }
+  // Holding a prompt pauses and seeks the picture only. The loop keeps its own clock.
+  function interrupted() {
+    if (!active) pauseTrack();
+  }
   function startTrack() {
-    if (video.paused || video.ended || video.seeking || !enabled || !track?.src) return;
-    track.volume = .32;
-    syncTrack();
-    track.play().catch(() => {
-      if (enabled && !video.paused) musicLabel.textContent = t("♫  음악 재선택", "♫  Choose music");
+    if (document.hidden || video.ended || !enabled || !track?.src || !track.paused) return;
+    if (!active && (video.paused || video.seeking)) return;
+    track.volume = .45;
+    setTrackRate();
+    track.play().catch(error => {
+      if (error.name !== "AbortError" && enabled && (active || !video.paused)) {
+        enabled = false;
+        soundLabel();
+      }
     });
   }
-  file.onchange = () => {
-    const selected = file.files[0];
-    if (!selected) return;
-    pauseTrack();
-    if (localUrl) URL.revokeObjectURL(localUrl);
-    track ??= add(stage, "audio", "");
-    track.loop = true;
-    track.src = localUrl = URL.createObjectURL(selected);
-    track.onloadedmetadata = syncTrack;
-    enabled = true;
-    unlock();
-    soundLabel();
-    startTrack();
-    file.value = "";
-  };
   sound.onclick = () => {
     enabled = !enabled;
     soundLabel();
@@ -117,6 +124,37 @@ function playStories(stage, cues, english = false, labels = []) {
     unlock();
     video.play().then(() => hit("tap")).catch(() => { starter.hidden = false; });
   };
+  function togglePlayback() {
+    if (active || !cinematic) return;
+    if (video.paused) starter.onclick();
+    else video.pause();
+  }
+  function shortcut(event) {
+    if (!cinematic || active || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+    if ((event.key === "Enter" && event.target === video) ||
+        (event.key === " " && !event.target.closest?.("button,input,label"))) {
+      event.preventDefault();
+      togglePlayback();
+    }
+  }
+  function parentCommand(event) {
+    if (automaticIntro && event.source === window.parent && event.data === "a2t:toggle") togglePlayback();
+  }
+  function paused() {
+    if (active) return;
+    pauseTrack();
+    if (!cinematic || video.ended) return;
+    starter.textContent = t("▶  이어 보기", "▶  Resume");
+    starter.hidden = false;
+    video.setAttribute("aria-label", t("재생", "Play"));
+  }
+  if (cinematic) {
+    video.controls = false;
+    video.setAttribute("aria-label", t("재생", "Play"));
+    video.addEventListener("click", togglePlayback);
+    document.addEventListener("keydown", shortcut);
+    window.addEventListener("message", parentCommand);
+  }
   video.addEventListener("pointerdown", unlock);
   video.addEventListener("keydown", unlock);
   soundLabel();
@@ -143,15 +181,47 @@ function playStories(stage, cues, english = false, labels = []) {
     namesBox.classList.toggle("many", value.length > 34);
     if (value) add(namesBox, "span", "", value);
   }
+  let captionIndex = -1;
+  function paintCaptions(time) {
+    if (!copy) return;
+    const index = Math.min(captions.length - 1, Math.floor(time / 4));
+    const cue = captions[index];
+    const tick = time - index * 4;
+    if (index !== captionIndex) {
+      captionIndex = index;
+      copy.replaceChildren();
+      copy.className = "story-copy chapter-" + cue.kind;
+      copy.style.color = cue.ink;
+      copy.style.setProperty("--primary", cue.primary);
+      add(copy, "span", "story-chapter", "Agent2Topic　/　" + cue.chapter);
+      add(copy, "span", "story-heading", cue.question);
+      add(copy, "strong", "story-result", cue.answer);
+      add(copy, "span", "story-detail", cue.detail);
+      cue.bars?.forEach((value, i) => {
+        const bar = add(copy, "span", "story-bar-label");
+        add(bar, "strong", "", "AB"[i]).style.color = i ? cue.accent : cue.primary;
+        add(bar, "span", "", value);
+      });
+    }
+    copy.hidden = index > 0 && tick < .22;
+    copy.classList.toggle("revealed", cue.kind === "title" || cue.kind === "closing" || tick > 1.32);
+  }
+  paintCaptions(0);
   function animate() {
     const time = video.currentTime;
+    if (track?.src && Number.isFinite(video.duration)) {
+      // Fade against the end of the film even if the theme has looped.
+      track.volume = .45 * Math.min(1, Math.max(0, (video.duration - time) / 1.65));
+    }
     const index = Math.floor(time / 4);
     paintLabels(time);
+    paintCaptions(time);
     if (scene !== index) {
+      stage.classList.toggle("cover", index === 0);
       if (scene >= 0 && time % 4 < .35) hit("swipe");
       scene = index;
     }
-    if (index && revealed !== index && time % 4 >= 1.36) {
+    if (index && revealed !== index && time % 4 >= 1.36 && !(cinematic && video.duration - time < 4)) {
       revealed = index;
       if (time % 4 < 1.65) {
         hit("tap");
@@ -161,14 +231,15 @@ function playStories(stage, cues, english = false, labels = []) {
   }
   function answer(text, picked) {
     if (!active) return;
+    unlock();
     hit("pop");
     burst();
     seen.add(active.at);
-    const focused = panel.contains(document.activeElement);
+    const focused = panel.contains(document.activeElement) && document.activeElement.matches(":focus-visible");
     active = null;
     const finish = () => {
       panel.hidden = true;
-      video.controls = true;
+      video.controls = hasControls;
     };
     if (!automatic && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       panel.classList.add("answered");
@@ -188,10 +259,12 @@ function playStories(stage, cues, english = false, labels = []) {
     clearTimeout(fading);
     feedback.hidden = true;
     active = cue;
+    starter.hidden = true;
     video.pause();
     video.controls = false;
     // Lock on a clean frame after the transition and before the reveal.
     video.currentTime = cue.at;
+    startTrack();
     panel.replaceChildren();
     panel.className = "story-prompt prompt-" + cue.kind;
     panel.hidden = false;
@@ -259,27 +332,47 @@ function playStories(stage, cues, english = false, labels = []) {
   }
   function play() {
     cancelAnimationFrame(frame);
-    if (!video.paused) starter.hidden = true;
+    if (!video.paused) {
+      starter.hidden = true;
+      if (cinematic) video.setAttribute("aria-label", t("일시정지", "Pause"));
+    }
     if (active) video.pause();
     else check();
   }
   function seeked() {
-    syncTrack();
+    feedback.hidden = true;
     paintLabels(video.currentTime);
+    paintCaptions(video.currentTime);
     if (active && Math.abs(video.currentTime - active.at) > 0.1) {
       active = null;
+      if (video.paused) pauseTrack();
       panel.hidden = true;
-      video.controls = true;
+      video.controls = hasControls;
     }
-    if (video.currentTime < 0.2) seen.clear();
+    if (video.currentTime < 0.2) {
+      seen.clear();
+      if (track?.src) track.currentTime = 0;
+    }
     play();
   }
   function visibility() {
-    if (document.hidden) video.pause();
+    if (document.hidden) {
+      pauseTrack();
+      video.pause();
+    } else if (active) startTrack();
+  }
+  function ended() {
+    pauseTrack();
+    paintCaptions(video.currentTime);
+    namesBox.replaceChildren();
+    if (automaticIntro) window.parent.postMessage("a2t:wrapped-ended", "*");
+    starter.textContent = t("▶  다시 보기", "▶  Replay");
+    if (cinematic) video.setAttribute("aria-label", t("다시 보기", "Replay"));
+    starter.hidden = false;
   }
   function updateToggle() {
-    toggle.textContent = automatic ? t("참여하며 보기", "Make interactive") : t("쭉 이어 보기", "Play straight through");
-    toggle.setAttribute("aria-pressed", String(automatic));
+    toggle.title = automatic ? t("참여하며 보기", "Make interactive") : t("쭉 이어 보기", "Play straight through");
+    toggle.setAttribute("aria-pressed", String(!automatic));
   }
   toggle.hidden = !cues.length;
   updateToggle();
@@ -293,29 +386,46 @@ function playStories(stage, cues, english = false, labels = []) {
   };
   video.addEventListener("play", play);
   video.addEventListener("playing", startTrack);
-  video.addEventListener("pause", pauseTrack);
-  video.addEventListener("waiting", pauseTrack);
-  video.addEventListener("seeking", pauseTrack);
-  video.addEventListener("ratechange", syncTrack);
-  video.addEventListener("ended", pauseTrack);
+  video.addEventListener("pause", paused);
+  video.addEventListener("waiting", interrupted);
+  video.addEventListener("seeking", interrupted);
+  video.addEventListener("ratechange", setTrackRate);
+  video.addEventListener("ended", ended);
   video.addEventListener("seeked", seeked);
   video.addEventListener("timeupdate", play);
   document.addEventListener("visibilitychange", visibility);
+  if (automaticIntro && !document.hidden && !reduced) {
+    // A sandboxed frame may have no audio activation, especially on deep links.
+    // Start on a user gesture if the browser declines the soundtrack.
+    if (track?.src) {
+      track.volume = .45;
+      track.play().then(() => {
+        if (document.hidden) { pauseTrack(); return; }
+        unlock();
+        video.play().catch(pauseTrack);
+      }).catch(() => { starter.hidden = false; });
+    } else video.play().catch(() => { starter.hidden = false; });
+  }
   return () => {
     cancelAnimationFrame(frame);
     clearTimeout(timeout);
     clearTimeout(fading);
     document.removeEventListener("visibilitychange", visibility);
+    document.removeEventListener("keydown", shortcut);
+    if (cinematic) window.removeEventListener("message", parentCommand);
+    video.removeEventListener("click", togglePlayback);
+    video.removeEventListener("pause", paused);
     video.removeEventListener("play", play);
     video.removeEventListener("seeked", seeked);
     video.removeEventListener("timeupdate", play);
     video.removeEventListener("pointerdown", unlock);
     video.removeEventListener("keydown", unlock);
     video.removeEventListener("playing", startTrack);
-    video.removeEventListener("ratechange", syncTrack);
-    for (const event of ["pause", "waiting", "seeking", "ended"]) video.removeEventListener(event, pauseTrack);
+    video.removeEventListener("ratechange", setTrackRate);
+    video.removeEventListener("ended", ended);
+    for (const event of ["waiting", "seeking"]) video.removeEventListener(event, interrupted);
     pauseTrack();
-    if (localUrl) URL.revokeObjectURL(localUrl);
+    tools.remove();
     context?.close();
     video.pause();
   };

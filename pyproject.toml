@@ -37,6 +37,7 @@ py-modules = [
     "recap_print",
     "recap_video",
     "recap_activity",
+    "annual_movie",
     "wrapped_stories",
     "portfolio",
     "codex_hooks",
@@ -65,7 +66,7 @@ py-modules = [
 version = { attr = "agent_cli.PAGENT_VERSION" }
 
 [tool.setuptools.package-data]
-viewer_ui = ["*.html", "*.css", "*.js", "a2t.svg"]
+viewer_ui = ["*.html", "*.css", "*.js", "a2t.svg", "orbit.mp3", "prism.mp3", "pulse.mp3"]
 
 [tool.setuptools.data-files]
 "share/agent2topic/skills/a2t-career" = ["skills/a2t-career/SKILL.md"]

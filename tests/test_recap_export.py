@@ -151,9 +151,9 @@ class ExportTests(MonthlyVault):
                 self.assertIn("attachment", resp.headers["Content-Disposition"])
                 return resp.read().decode()
         self.assertFalse(post("preview")["cases"])
-        def activity(interactive=False):
+        def activity(interactive=False, **extra):
             url = f"http://127.0.0.1:{server.server_port}/api/recap/activity"
-            body = json.dumps(dict(period="2024", visibility=revision, interactive=interactive)).encode()
+            body = json.dumps(dict(period="2024", visibility=revision, interactive=interactive, **extra)).encode()
             with urlopen(Request(url, body, {"Content-Type": "application/json"}), timeout=6) as resp:
                 self.assertEqual(resp.headers["Content-Type"], "text/html; charset=utf-8" if interactive else "video/mp4")
                 self.assertEqual(resp.headers["Cache-Control"], "no-store")
@@ -169,6 +169,16 @@ class ExportTests(MonthlyVault):
             self.assertIn("data:video/mp4;base64,", player)
             self.assertNotIn("<script", player)
             self.clean(player)
+            rendered = activity(True, personal=True, music=True)
+            self.assertIn(b"data:audio/mpeg;base64,", rendered)
+            self.assertIn(b'class="wide"', rendered)
+            self.assertEqual(movie.call_args.kwargs["layout"], "wide")
+            n = movie.call_count
+            self.assertNotIn(b"data:audio/", activity(True, personal=True))
+            self.assertEqual(movie.call_count, n)
+            self.assertIn(b'class="portrait"', activity(True, personal=True, layout="portrait"))
+            self.assertEqual(movie.call_count, n + 1)
+            self.assertEqual(activity(personal=True, music=True), b"private")
         self.approve("--include-metric")
         with self.assertRaises(HTTPError):
             activity()

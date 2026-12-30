@@ -57,7 +57,8 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     createElementNS: (_, tag) => new Element(tag),
     getElementById: id => (elements[id] ??= new Element(id)),
   };
-  const fetch = async url => ({
+  const fetch = async (url, options) => url === "/api/recap/activity" && privacy.movie
+    ? privacy.movie(JSON.parse(options.body)) : ({
     ok: true,
     json: async () => url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
       : url === "/api/version" ? release : url === "/api/visibility"
@@ -71,6 +72,9 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
+  window.innerWidth = privacy.width || 1280;
+  window.innerHeight = 820;
+  privacy.post = (source, data) => window.message({source,data});
   window.location = { pathname: privacy.route || "/", search: privacy.search || "",
     reload() { privacy.reloaded = true; } };
   window.history = { replaceState(a, b, url) {
@@ -79,7 +83,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   } };
   window.setInterval = (check) => { privacy.check = check; };
   if (privacy.playback) window.matchMedia = () => ({matches:!!privacy.reduce});
-  vm.runInNewContext(js, { document, fetch, window, URLSearchParams,
+  vm.runInNewContext(js, { document, fetch, window, URLSearchParams, AbortController, URL,
     setTimeout(callback) { privacy.tick=callback; return 1; },
     clearTimeout() { privacy.tick=null; }
   });
@@ -105,6 +109,40 @@ function boardData(period = "2024-02") {
 }
 
 const recapPage = privacy => viewer("Example", [], undefined, {}, { route: "/recap", ...privacy });
+
+test("annual entry opens a film first, authenticates its end and skips safely", async () => {
+  const data = boardData("2024");
+  data.annual = {year:"2024", credited_count:0, evidence_count:0, representative_ids:[],
+    months:Object.entries(data.month_counts).map(([month,records]) => ({ month, records, status:"unknown", credited:0 }))};
+  data.wrapped_stories = [{kind:"streak",topics:["Projects/A"],days:3}];
+  const requests = [];
+  const opt = { home: [{date:"2024-01-02", category:["Projects","A"], title:"First"}],
+    width:390, recap:data, movie: async payload => {
+      requests.push(payload);
+      return {ok:true,blob:async()=>new Blob(["preview"])};
+    } };
+  const ui = await viewer("Example", [], undefined, {}, opt);
+  await ui["annual-open"].onclick();
+  await nextFrame();
+  assert.equal(ui.wrapped.open, true);
+  assert.equal(requests[0].layout,"portrait");
+  assert.ok(requests[0].personal && requests[0].music);
+  const frame = ui["w-body"].children[0].children.at(-1);
+  assert.match(frame.src, /#intro$/);
+  frame.contentWindow = {};
+  opt.post({}, "a2t:wrapped-ended");
+  assert.ok(ui.wrapped.open);
+  opt.post(frame.contentWindow, "a2t:wrapped-ended");
+  assert.equal(ui.wrapped.open, false);
+  assert.equal(ui["year-flow"].hidden, false);
+  await ui["recap-refresh"].onclick();
+  assert.equal(requests.length,1);
+  await ui.period.onchange();
+  await nextFrame();
+  ui["w-nav"].children[0].onclick();
+  assert.equal(ui.wrapped.open, false);
+  assert.equal(ui["w-body"].children.length,0);
+});
 
 test("home filters and drills down without opening the entire daily file", async () => {
   const home = [
@@ -371,6 +409,7 @@ test("annual stories reveal on request, keep evidence private and reset on perio
 test("private movie waits for a scene choice, resumes, and allows uninterrupted replays", () => {
   const player = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/story_player.js"), "utf8");
   const stage = new Element("div");
+  stage.parentElement = new Element("main");
   const document = new Element("document");
   document.createElement = tag => {
     const node = new Element(tag);
@@ -382,7 +421,12 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
   video.addEventListener = (name, callback) => {video["on" + name] = callback;};
   video.pause = () => {video.paused = true;};
   video.play = () => {video.paused = false; return Promise.resolve();};
-  stage.querySelector = () => video;
+  const track = {
+    src:"theme.mp3", duration:36, paused:true, currentTime:0,
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+  };
+  stage.querySelector = tag => tag === "audio" ? track : video;
   stage.contains = () => false;
   const window = {matchMedia: () => ({matches:true})};
   const cues = [
@@ -390,11 +434,24 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
     {kind:"overtake", at:8.625, values:[4,9,4,3,5]},
     {kind:"signature", at:12.625, values:[0,2,4], answer:2},
   ];
-  vm.runInNewContext(player + "\nplayStories(stage, cues, true);", {
-    document, window, stage, cues, requestAnimationFrame(){}, cancelAnimationFrame(){},
+  const captions = [{kind:"title"}, {kind:"streak",answer:"7 days"},
+    {kind:"overtake",bars:["9 → 3", "4 → 5"]}, {kind:"signature"}, {kind:"closing"}];
+  vm.runInNewContext(player + "\nplayStories(stage, cues, true, [], captions);", {
+    document, window, stage, cues, captions, requestAnimationFrame(){}, cancelAnimationFrame(){},
     setTimeout(){}, clearTimeout(){},
   });
-  const [panel, feedback, toggle] = stage.children;
+  const [copy, panel, feedback] = stage.children;
+  const [tools] = stage.parentElement.children;
+  const [sound, toggle] = tools.children;
+  assert.equal(tools.className, "story-tools");
+  assert.equal(tools.children.length, 2);
+  assert.equal(sound.title, "Mute");
+  assert.equal(toggle.title, "Play straight through");
+  assert.equal(sound["aria-pressed"], "true");
+  assert.equal(toggle["aria-pressed"], "true");
+  assert.match(copy.className, /chapter-title revealed/);
+  video.onplaying();
+  assert.equal(track.paused,false);
   function at(seconds) {
     video.currentTime = seconds;
     video.ontimeupdate();
@@ -403,25 +460,66 @@ test("private movie waits for a scene choice, resumes, and allows uninterrupted 
   assert.equal(video.currentTime,4.625);
   assert.equal(video.controls,false);
   assert.equal(video.paused,true);
+  track.currentTime = 4.65;
+  video.onpause();
+  video.onseeking();
+  video.onwaiting();
+  video.onseeked();
+  assert.equal(track.paused,false);
+  assert.equal(track.currentTime,4.65);
+  assert.doesNotMatch(copy.className,/revealed/);
+  track.currentTime = 12;
+  sound.onclick();
+  assert.equal(sound.title, "Unmute");
+  assert.equal(sound["aria-pressed"], "false");
+  assert.equal(track.paused,true);
+  sound.onclick();
+  assert.equal(track.paused,false);
+  document.hidden = true;
+  document.visibilitychange();
+  assert.equal(track.paused,true);
+  document.hidden = false;
+  document.visibilitychange();
+  assert.equal(track.paused,false);
   panel.children[0].children[0].onclick();
   assert.equal(video.paused,false);
+  video.onplaying();
+  assert.equal(track.currentTime,12);
+  video.pause();
+  video.onpause();
+  assert.equal(track.paused,true);
+  video.play();
+  video.onplaying();
+  assert.equal(track.currentTime,12);
   assert.ok(video.controls && panel.hidden);
   at(4.81);
   assert.equal(video.paused,false);
+  at(5.6);
+  assert.match(copy.className,/revealed/);
+  assert.equal(copy.children[2].textContent,"7 days");
   at(8.74);
   const bars = panel.children[1];
   assert.match(bars.children[0].children[1].textContent,/Month 3/);
   bars.children[0].onclick();
   assert.match(feedback.textContent,/B took the lead/);
   assert.match(bars.children[0].children[1].textContent,/Month 4/);
+  at(10);
+  assert.equal(copy.children.at(-1).children[1].textContent,"4 → 5");
   at(12.69);
   panel.children[1].children[1].onclick();
   assert.match(feedback.textContent,/You got it/);
+  video.currentTime = 20;
+  video.onended();
+  assert.match(copy.className,/chapter-closing revealed/);
+  assert.equal(track.paused,true);
   video.currentTime = 0;
   video.onseeked();
+  assert.equal(track.currentTime,0);
   at(4.7);
   assert.ok(!panel.hidden && video.paused);
   toggle.onclick();
+  assert.equal(toggle.title, "Make interactive");
+  assert.equal(toggle["aria-pressed"], "false");
   at(8.7);
   assert.ok(panel.hidden && !video.paused);
   document.hidden = true;
