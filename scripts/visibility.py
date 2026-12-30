@@ -88,17 +88,28 @@ class Visibility:
                                     or any(topics.intersection(p) for p in source.topics)))
                 or any(topics.intersection(prefixes(path)) for path in categories))
 
-    def recap(self, sid, entry):
+    def in_recap_scope(self, sid, categories, legacy, *, refs=None, session_ref=None):
         """Explicit exclusions win. Unattributed history requires opt-in."""
-        session = self.session(sid, entry.get("session"))
-        categories = paths(entry)
-        if (self.hidden(sid, categories, entry.get("session")) or entry.get("kind") == "recap"
-                or entry.get("state") in ("superseded", "deferred", "rejected")):
+        if self.hidden(sid, categories, legacy) or session_ref in self.config.get("sessions", ()):
             return False
-        keys = [("session", session), ("source", sid)]
-        keys.extend(("topic", p) for path in categories for p in prefixes(path))
+        if not self.choices:
+            return sid in self.origins
+        if refs is None:
+            refs = {p for path in categories for p in prefixes(path)}
+        keys = [("session", self.session(sid, legacy)), ("source", sid)]
+        if session_ref:
+            keys.append(("session", session_ref))
+        keys.extend(("topic", ref) for ref in refs)
         choices = {self.choices.get(k) for k in keys}
         return "exclude" not in choices and ("include" in choices or sid in self.origins)
+
+    @staticmethod
+    def is_candidate(entry):
+        return (entry.get("kind") != "recap"
+                and entry.get("state") not in ("superseded", "deferred", "rejected"))
+
+    def recap(self, sid, entry):
+        return self.is_candidate(entry) and self.in_recap_scope(sid, paths(entry), entry.get("session"))
 
     def check(self, metadata=None):
         if self.deleting:

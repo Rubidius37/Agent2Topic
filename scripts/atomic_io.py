@@ -91,12 +91,19 @@ def atomic_write_json(path, value, indent=2, ensure_ascii=False):
     atomic_write_text(path, content)
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise StateFileError("Duplicate keys in JSON state. Check the index and run update.")
+    return fields
+
+
 def load_json_state(path, missing_default, expected_type=dict, label="state file"):
     if not os.path.exists(path):
         return missing_default
     try:
         with open(path, "r", encoding="utf-8") as file_obj:
-            value = json.load(file_obj)
+            value = json.load(file_obj, object_pairs_hook=_unique_fields)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise StateFileError(f"Could not read {label} {path}: {exc}") from exc
     if expected_type is not None and not isinstance(value, expected_type):

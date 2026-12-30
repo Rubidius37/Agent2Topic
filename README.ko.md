@@ -337,6 +337,41 @@ a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
   - 파일 탐색기에서 원문을 여는 동작, 외부 사본, Git 이력 및 원래 대화 기록은 통제 범위 밖임.
   - 규칙과 세션 참조 및 복구 상태가 저장되는 `scripts/.runtime/recordings/` 폴더를 작업 공간과 함께 보존함.
 
+## 월·분기·연간 기록 집계
+
+```sh
+a2t recap --period 2026-04
+a2t recap --period 2026-Q2 --topic "Projects/Alpha" --compact
+a2t recap --period 2026 --compact --limit 5 --max-chars 1200
+```
+
+- 일지 파일명에서 얻은 기록일을 기준으로 달력의 월·분기·연도별 활동을 조회함.
+  - 시작일은 포함하고 다음 기간의 첫날은 제외함.
+  - 월별 건수가 0이면 해당 범위에서 확인된 기록이 없다는 뜻임.
+- 차단과 결산 제외 설정을 모든 수치에 먼저 적용함.
+  - 수집 허용 여부가 불명확한 이전 기록은 직접 범위를 선택해야 집계됨.
+  - `a2t privacy list`로 대상을 확인한 뒤 필요한 경우에만 `a2t privacy include --topic "Projects/Alpha"`로 포함함.
+- `record_count`와 `month_counts`는 허용된 원문을 식별자별로 한 번씩 집계함.
+  - `total_entries`는 검토할 성과 후보 수이며 실제 성과로 확정하려면 근거 확인이 필요함.
+  - 완료 상태와 상태 미상의 기록은 후보에 포함함.
+  - 보류·기각·대체된 기록과 결산 작성 기록인 `kind=recap`은 활동 수에만 포함함.
+  - 다음 해에 정정한 원문도 이전 기간의 후보에서 제외함.
+  - 응답 공간이 충분하면 `corrections`에 허용된 정정 원문의 식별자와 실제 기록일을 표시함.
+- `--topic`은 모든 분류 경로에서 해당 주제와 하위 주제를 찾음.
+  - 프로젝트별 건수는 기본 분류의 상위 두 단계에 한 번만 귀속함.
+  - 프로젝트별로 최신 후보를 한 건씩 번갈아 보여줌.
+  - 프로젝트가 많으면 `--topic`으로 범위를 좁혀 확인함.
+- `undated_in_scope`는 허용된 주제 범위에서 날짜가 불분명한 기록 수이며 기간 합계에서 제외함.
+  - `pending_in_scope`는 기간과 적용 범위를 확인할 수 있는 미처리 기록 수임.
+  - 세션 제외 규칙이 있으면 세션 정보를 확인할 수 없는 구형 저장 내역은 미처리 건수에서 빠질 수 있음.
+- 집계 시 현재 색인과 정책 및 대기열의 범위 정보만 읽음.
+  - 일지 원문과 생성 문서를 열거나 색인 갱신·기록 복구·초안 작성·예약 실행을 수행하지 않음.
+  - 일지를 직접 수정한 경우 별도로 `a2t update`를 실행해야 변경 사항이 반영됨.
+- `--compact`의 기본값은 후보 최대 5건과 메타데이터를 포함한 전체 JSON 1,200자임.
+  - `--json`의 기본값은 후보 최대 10건과 전체 JSON 12,000자임.
+  - 동일한 색인과 조회 조건에서 `next_offset` 값을 다음 호출의 `--offset`에 전달함.
+  - 필수 요약과 후보 한 건이 들어가지 않으면 `--max-chars`를 늘려야 함.
+
 ## CLI 명령어 요약 (`a2t` / `agent2topic`)
 
 | 명령어 | 설명 |
@@ -353,6 +388,7 @@ a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
 | `a2t codex-hook` | 표준 입력에서 Codex 이벤트를 읽어 JSON 응답을 반환함 |
 | `a2t policy check --path "Projects/Alpha" --json` | 업무 요약 작성 전 현재 턴의 자동 기록 허용 여부를 확인함 |
 | `a2t privacy list --json` | 세션·주제별 차단 및 결산 포함 상태와 적용 범위 확인 |
+| `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | 월·분기·연도별 활동 수와 프로젝트별 성과 후보 조회 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
 | `a2t view [--port 8000] [--refresh]` | 사람 열람용 순수 읽기 전용 로컬 웹 뷰어 실행 |

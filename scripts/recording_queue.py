@@ -176,14 +176,39 @@ def reject_invalid(vault_dir, task_id):
 def mark_saved(vault_dir, task_id, result, *, db=None):
     # Replace the queued body with a small receipt as soon as Markdown is durable.
     receipt = {k: result[k] for k in ("source_id", "log_path", "category_path") if k in result}
+    if result.get("session"):
+        from collection_policy import key
+        receipt["session_ref"] = key(result["session"])
+    else:
+        receipt["session_ref"] = result.get("session_ref")
     with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
         db.execute("UPDATE recordings SET stage='saved', data=? WHERE task=? AND stage!='blocked'",
                    (json.dumps(receipt), task_id))
 
 
 def mark_done(vault_dir, task_id):
-    with _database(vault_dir, write=True) as db:
-        db.execute("UPDATE recordings SET stage='done' WHERE task=? AND stage='saved'", (task_id,))
+    with transaction(vault_dir) as db:
+        row = db.execute("SELECT data FROM recordings WHERE task=? AND stage='saved'", (task_id,)).fetchone()
+        if row:
+            receipt = json.loads(row["data"])
+            receipt.pop("session_ref", None)
+            db.execute("UPDATE recordings SET stage='done', data=? WHERE task=?", (json.dumps(receipt), task_id))
+
+
+def pending_scopes(db):
+    """Project only routing fields from pending requests and saved receipts."""
+    if db is None or not db.execute("SELECT 1 FROM recordings WHERE stage IN ('pending','saved') LIMIT 1").fetchone():
+        return ()
+    return db.execute("""
+        SELECT source_id, stage, json_type(data, '$.session_ref') IS NOT NULL AS known_session,
+               COALESCE(json_extract(data, '$.log_path'), json_extract(data, '$.log_file')) AS log_path,
+               json_extract(data, '$.date_str') AS day,
+               COALESCE(json_extract(data, '$.raw_category_path'),
+                        (SELECT group_concat(value, '/') FROM json_each(r.data, '$.category_path'))) AS topic,
+               json_extract(data, '$.session') AS session,
+               json_extract(data, '$.session_ref') AS session_ref
+          FROM recordings AS r WHERE stage IN ('pending','saved')
+    """)
 
 
 def pending(vault_dir, limit=0, task_id=None):

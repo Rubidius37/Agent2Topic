@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import collection_policy as policy
+import recap
 import recording_queue
 import visibility
 import topic_controls
@@ -651,7 +652,7 @@ def _replacements(entries):
         if not old:
             continue
         if old == sid or old in links:
-            raise ValueError(f"Conflicting replacements for {old}. Check the Markdown and run update.")
+            raise ValueError("Conflicting replacements in the index. Check the Markdown and run update.")
         links[old] = sid
     checked = set()
     for start in links:
@@ -863,6 +864,24 @@ def search_workspace_entries(
     return payload
 
 
+def recap_workspace(vault_dir, metadata_path, args):
+    period = recap.Period.parse(args.period)
+    topic = split_category_path(args.topic) if args.topic is not None else ()
+    _check_page(args.limit, args.offset)
+    budget = _validate_max_chars(args.max_chars)
+    with recording_queue._database(vault_dir) as db:
+        if db is not None:
+            db.execute("BEGIN")
+        access = visibility.snapshot(db)
+        metadata = load_metadata(metadata_path)
+        access.check(metadata)
+        entries = recap.validate_index(metadata)
+        pending = recap.pending_count(recording_queue.pending_scopes(db), period, topic, access, entries)
+        rows = _candidates(entries, topic)
+        return recap.summarize(period, rows, access, pending, limit=args.limit, offset=args.offset,
+                               budget=budget, compact=args.compact)
+
+
 def _recall_options(parser):
     parser.add_argument("--compact", action="store_true",
                         help="Emit small JSON pages for agents (default: 1200 characters).")
@@ -1048,6 +1067,15 @@ def build_parser():
     p_search.add_argument("--alias", action="append", metavar="TERM=OTHER",
                           help="Supply query alternatives for this request only. Repeatable.")
 
+    p_recap = sub.add_parser("recap", help="Review eligible work by calendar period without opening journals.")
+    p_recap.add_argument("--period", required=True, help="YYYY-MM, YYYY-Q1 through YYYY-Q4, or YYYY.")
+    p_recap.add_argument("--topic", "-t", help="Match a topic or its descendants in any classification.")
+    p_recap.add_argument("--limit", type=int, help="Candidates per page (10, compact 5).")
+    p_recap.add_argument("--offset", type=int, default=0, help="Resume at next_offset.")
+    p_recap.add_argument("--max-chars", type=int, help="Total JSON characters (12000, compact 1200).")
+    p_recap.add_argument("--json", action="store_true")
+    _recall_options(p_recap)
+
     p_status = sub.add_parser("status", help="Show classification statistics and items needing review.")
     p_status.add_argument("--json", action="store_true")
     p_status.add_argument("--compact", action="store_true", help="Return indexed counts only, without reading logs.")
@@ -1198,6 +1226,7 @@ def _save(db, vault_dir, rules_path, metadata_path, task_id, request):
         if origin:
             db.execute("UPDATE collection_origins SET data=? WHERE source_id=?", (origin.encode(), source_id))
         recording_queue.mark_saved(vault_dir, task_id, result, db=db)
+        result.pop("session_ref", None)
     elif origin:
         policy.remember(db, result["source_id"], origin)
     return result
@@ -1281,13 +1310,13 @@ def main(argv=None):
         if args.max_chars is None:
             if args.compact:
                 args.max_chars = 1200
-            elif args.subcommand in ("context", "search") or (
+            elif args.subcommand in ("context", "search", "recap") or (
                 args.subcommand == "source" and (args.offset is not None or args.around is not None)
             ):
                 args.max_chars = DEFAULT_CONTEXT_MAX_CHARS
         if args.subcommand == "context" and args.mode is None:
             args.mode = "index" if args.compact else "review"
-        if args.subcommand == "search" and args.limit is None:
+        if args.subcommand in ("search", "recap") and args.limit is None:
             args.limit = 5 if args.compact else 10
     try:
         if args.subcommand == "version":
@@ -1574,6 +1603,11 @@ def main(argv=None):
             _emit_recall(args, payload, lines)
             return 0
 
+        if args.subcommand == "recap":
+            result = recap_workspace(vault_dir, metadata_path, args)
+            _emit_recall(args, result, recap.lines(result))
+            return 0
+
         if args.subcommand == "search":
             payload = search_workspace_entries(
                 vault_dir,
@@ -1752,6 +1786,10 @@ def main(argv=None):
         if args.subcommand == "codex-hook":
             print("{}")
             return 0
+        if args.subcommand == "recap":
+            _emit_recall(args, dict(status="error", message="Collection policy unavailable."),
+                         ["Collection policy unavailable."])
+            return 1
         if args.subcommand in ("append", "rule-add", "classify"):
             policy.close_turn(vault_dir)
             _emit(dict(status="skipped", reason="collection_policy"), args.json, ["Recording skipped."])
@@ -1795,6 +1833,9 @@ def main(argv=None):
                 return 1
         if getattr(args, "compact", False) or (hasattr(args, "compact") and args.json):
             error = serialize(dict(status="error", message=str(exc)), True)
+            if args.subcommand == "recap" and args.max_chars and 0 < args.max_chars < len('{"status":"error"}'):
+                print("Increase --max-chars to fit the summary and one candidate.", file=sys.stderr)
+                return 1
             if args.max_chars and 0 < args.max_chars < len(error):
                 error = next((msg for msg in ('{"status":"error","message":"Increase --max-chars"}',
                                              '{"status":"error"}', '{}', '0')

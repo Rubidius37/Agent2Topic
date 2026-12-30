@@ -149,7 +149,7 @@ def _fit_field(payload, row, key, value, fits):
     row[key] = clip(value, low)
 
 
-def pack_page(payload, key, rows, total, offset, budget, compact=False):
+def pack_page(payload, key, rows, total, offset, budget, compact=False, *, require_details=False):
     """Consume only the requested rows. Never issue a non-advancing cursor."""
     def fits():
         return budget is None or len(serialize(payload, compact)) <= budget
@@ -174,9 +174,17 @@ def pack_page(payload, key, rows, total, offset, budget, compact=False):
         if fits():
             continue
         payload["budget_truncated"] = True
-        if len(payload[key]) > 1 and compact:
+        if len(payload[key]) > 1 and (compact or require_details):
             payload[key].pop()
             cursor()
+            break
+        if require_details:
+            # A recap needs the ID, date, project and state even on a short page.
+            row["truncated"] = True
+            row["title"] = clip(raw["title"], 1)
+            if not fits():
+                raise ValueError("Increase --max-chars to fit the summary and one candidate.")
+            _fit_field(payload, row, "title", raw["title"], fits)
             break
         fields = ("content", "summary", "hint")
         strings = {k: row[k] for k in fields if k in row}

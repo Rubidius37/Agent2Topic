@@ -34,6 +34,7 @@ py-modules = [
     "document_utils",
     "hierarchical_classifier",
     "process_lock",
+    "recap",
     "recording_queue",
     "review_content",
     "review_model",

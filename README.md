@@ -252,6 +252,22 @@ a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
 - During a block, the viewer reconstructs mixed daily logs from verified entries and disables direct attachment access. File-system access remains possible. A2T preserves attachments, uncertain backups and user-edited copies. A `partial` result lists the remaining categories to check. Direct deletion does not create an original backup. External copies, Git history and host conversations remain outside this operation.
 - Protect the entire `scripts/.runtime/recordings/` folder with the vault. Its database holds rules, opaque references and the recovery journal. The recap filter selects eligible evidence only. It does not schedule or write reports.
 
+## Review a month, quarter or year
+
+```sh
+a2t recap --period 2026-04
+a2t recap --period 2026-Q2 --topic "Projects/Alpha" --compact
+a2t recap --period 2026 --compact --limit 5 --max-chars 1200
+```
+
+- Use a calendar month, quarter or year. A2T uses the journal filename date. The first day is included and the first day of the next period is excluded. A zero month means no matching indexed records.
+- All counts respect blocks and recap exclusions. Older work without a verified origin needs explicit inclusion. Check `a2t privacy list` and review the scope before using `a2t privacy include --topic "Projects/Alpha"`.
+- `record_count` and `month_counts` count distinct permitted sources. `total_entries` counts candidates for review. Completed work and work with unknown status can qualify. Deferred, rejected, superseded and `kind=recap` records only contribute to activity counts. A later correction retires the earlier candidate even across years. When space permits, `corrections` links to visible replacements using their actual dates.
+- `--topic` matches any assigned path and its descendants. Each candidate contributes to one project, the first two levels of its primary classification. The list rotates across projects, newest first within each. Use `--topic` to narrow a long project list. A candidate is a record to verify before claiming an achievement.
+- `undated_in_scope` covers permitted records without a date across the selected topics. These stay outside period totals. `pending_in_scope` signals unfinished recordings in the selected period whose scope can be verified. An older receipt without a session may be omitted when a session exclusion applies.
+- The command reads the current index, local policies and queue routing fields. It never opens journal bodies or generated documents, updates the index, retries work, writes a draft or schedules a run. Manual edits since the last index build are invisible until you run `a2t update` separately.
+- `--compact` defaults to five candidates and 1,200 JSON characters including metadata. `--json` defaults to ten and 12,000 characters. Pass `next_offset` to `--offset` on the same query and unchanged index. Increase `--max-chars` if the summary and one candidate cannot fit.
+
 ## CLI Reference (`a2t` / `agent2topic`)
 
 | Subcommand | Example | Description |
@@ -268,6 +284,7 @@ a2t privacy delete --topic "Projects/Alpha/Testing" --confirm TOKEN
 | `codex-hook` | `a2t codex-hook` | Read a Codex event on stdin and return JSON. |
 | `policy` | `a2t policy check --path "Projects/Alpha" --json` | Check automatic recording eligibility before drafting a summary. |
 | `privacy` | `a2t privacy list --json` | Inspect and manage sessions, topics and recap eligibility locally. |
+| `recap` | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | Count eligible activity and browse candidates across projects. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
 | `view` | `a2t view [--port 8000] [--refresh]` | Launch the strictly read-only local web viewer (`http://127.0.0.1:8000`). |
