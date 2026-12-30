@@ -11,6 +11,7 @@ class Element {
     this.parentElement = {};
     this.children = [];
     this.classList = { toggle() {} };
+    this.style = { setProperty() {} };
   }
   set innerHTML(value) {
     this.html = value;
@@ -19,7 +20,8 @@ class Element {
   addEventListener(name, callback) { this[name] = callback; }
   setAttribute(name, value) { this[name] = value; }
   appendChild(child) { this.children.push(child); }
-  showModal() { this.open = true; }
+  getAttribute(name) { return this[name]; }
+  scrollIntoView() { this.scrolled = true; }
   querySelectorAll() { return []; }
 }
 
@@ -28,7 +30,7 @@ const nextFrame = () => new Promise(resolve => setImmediate(resolve));
 async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-01.md", release = {}, privacy = {}) {
   const elements = {};
   const document = {
-    body: { replaceChildren() { privacy.cleared = true; } },
+    body: Object.assign(new Element("body"), { replaceChildren() { privacy.cleared = true; } }),
     documentElement: {},
     createElement: tag => new Element(tag),
     getElementById: id => (elements[id] = new Element(id)),
@@ -38,46 +40,98 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     json: async () => url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
       ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0 }
-      : url.startsWith("/api/recap?") ? privacy.recap
+      : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
   const js = fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui/viewer.js"), "utf8");
   const window = new Element("window");
-  window.location = { reload() { privacy.reloaded = true; } };
+  window.location = { pathname: privacy.route || "/", search: privacy.search || "",
+    reload() { privacy.reloaded = true; } };
+  window.history = { replaceState(a, b, url) {
+    privacy.url = url;
+    window.location.pathname = url.split("?")[0];
+  } };
   window.setInterval = (check) => { privacy.check = check; };
-  vm.runInNewContext(js, { document, fetch, window });
+  vm.runInNewContext(js, { document, fetch, window, URLSearchParams });
   await nextFrame();
   return elements;
 }
 
-test("monthly review limits initial candidates, filters projects and renders evidence as text", async () => {
-  const entries = Array.from({ length: 5 }, (_, i) => ({
-    source_id: String(i), topic: i < 3 ? "Project A" : "Project B", date: "2024-02-29",
+function monthlyData(period = "2024-02") {
+  const entries = Array.from({ length: 23 }, (_, i) => ({
+    source_id: String(i), topic: i === 1 ? "Projects/B" : "Projects/A", date: period + "-15",
     review_state: "candidate", title: "<a>Untrusted</a>", fields: { outcome: "<img src=x>" },
+    selection_reasons: i < 2 ? ["verification"] : undefined,
   }));
-  const ui = await viewer("Example", [], undefined, {}, { recap: {
-    period: "2024-02", periods: ["2024-01", "2024-02"], candidate_count: 5,
-    record_count: 5, weekly_records: [0, 0, 0, 0, 5], confirmed_cases: 0, entries,
-  } });
+  return { period, periods: ["2024-01", "2024-02"], candidate_count: 23, record_count: 23,
+    weekly_records: [0, 0, 23, 0, 0], confirmed_cases: 0, entries, project_count: 2, active_days: 1,
+    highlight_count: 2, as_of: period + "-20T12:30:00", timezone: "local" };
+}
+
+test("monthly page groups by project, links the outline and loads other candidates on demand", async () => {
+  const privacy = { recap: monthlyData() };
+  const ui = await viewer("Example", [], undefined, {}, privacy);
   const report = ui["monthly-content"];
-  const cards = () => report.children.filter(c => c.tag === "section");
-  await ui["my-recaps"].click();
+  const sections = () => report.children.filter(c => c.tag === "section");
+  await ui["my-recaps"].click({ preventDefault() {} });
+  assert.equal(ui.monthly.hidden, false);
   assert.equal(ui["monthly-saved"].children[1].textContent, "2024-02");
+  assert.equal(ui["monthly-distribution"].children.length, 6);
+  assert.equal(sections().length, 2);
+  assert.equal(sections()[0].children[0].children[0].textContent, "A");
+  const highlight = sections()[0].children[2];
+  assert.equal(highlight.children[1].textContent, "<a>Untrusted</a>");
+  assert.equal(highlight.children[2].textContent, "<img src=x>");
+  assert.equal(highlight.children[3].children[1].textContent, "Verification record");
+  const more = sections()[0].children.at(-1);
+  assert.equal(more.children[1].children.length, 0);
+  more.open = true;
+  more.toggle();
+  assert.equal(more.children[1].children.length, 20);
+  more.children[2].click();
+  assert.equal(more.children[1].children.length, 21);
+  assert.equal(more.children[2].hidden, true);
+  ui["toggle-projects"].click();
+  ui["toc-list"].children[1].click({ preventDefault() {} });
+  assert.equal(ui["toggle-projects"]["aria-expanded"], "false");
+  assert.ok(sections()[1].scrolled);
+  ui["monthly-project"].value = "Projects/B";
+  ui["monthly-project"].onchange();
+  assert.equal(sections().length, 1);
+  await ui["lang-toggle"].click();
+  assert.equal(sections()[0].children[0].children[0].textContent, "B");
+  assert.equal(ui["toc-title"].textContent, "프로젝트 목차");
+  await ui["close-monthly"].click();
+  assert.equal(privacy.url, "/");
+  assert.equal(sections().length, 0);
+  assert.equal(ui["monthly-project"].onchange, null);
+});
+
+test("direct recap page supports saved months and viewer navigation", async () => {
+  const privacy = { route: "/recap", search: "?period=2024-02", recap: url => monthlyData(url.split("=")[1]) };
+  const ui = await viewer("Example", [], undefined, {}, privacy);
+  assert.equal(ui["monthly-period"].value, "2024-02");
   ui["monthly-saved"].value = "2024-01";
   await ui["monthly-saved"].change();
+  assert.equal(privacy.url, "/recap?period=2024-01");
+  await ui["history-back"].click();
+  assert.equal(ui["monthly-period"].value, "2024-02");
+  await ui["history-forward"].click();
   assert.equal(ui["monthly-period"].value, "2024-01");
-  assert.equal(report.children.find(c => c.className === "monthly-weeks").children.length, 5);
-  assert.equal(cards().length, 3);
-  assert.equal(cards()[0].children[1].textContent, "<a>Untrusted</a>");
-  assert.equal(cards()[0].children[2].textContent, "outcome · <img src=x>");
-  report.children.at(-1).click();
-  assert.equal(cards().length, 5);
-  ui["monthly-project"].value = "Project B";
-  ui["monthly-project"].onchange();
-  assert.equal(cards().length, 2);
-  ui.monthly.close();
-  assert.equal(cards().length, 0);
-  assert.equal(ui["monthly-project"].onchange, null);
+  await ui["close-monthly"].click();
+  assert.equal(ui.monthly.hidden, true);
+});
+
+test("a late recap cannot replace a reopened document", async () => {
+  let resolve;
+  const recap = new Promise(done => { resolve = done; });
+  const ui = await viewer("Example", [], undefined, {}, { recap });
+  const pending = ui["my-recaps"].click({ preventDefault() {} });
+  await ui["close-monthly"].click();
+  resolve(monthlyData());
+  await pending;
+  assert.equal(ui.monthly.hidden, true);
+  assert.equal(ui["monthly-content"].children.length, 0);
 });
 
 test("a privacy change clears an already open document before reloading", async () => {

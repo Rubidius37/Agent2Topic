@@ -15,8 +15,55 @@ from urllib.request import urlopen
 
 from test_agent_cli import RULES, agent_cli, inprocess_classifier
 import career_cases
+import recap_highlights
 import recording_queue
 import workspace_viewer
+
+
+class HighlightTests(unittest.TestCase):
+    def test_legacy_result_signals_and_plain_notes(self):
+        body = "**목적**:\n- Test parser.\n**검증:**\n- Results match."
+        self.assertEqual(recap_highlights.evidence_line(body), ("Results match.", True))
+        self.assertEqual(recap_highlights.evidence_line("**Notes**\n- Summary."), ("Summary.", False))
+        self.assertEqual(recap_highlights.evidence_line("- **결과:** Done."), ("Done.", True))
+        result = {"entries": [
+            dict(source_id=str(i), title=title, topic="Alpha", review_state="candidate",
+                 state=None, date="2024-02-11")
+            for i, title in enumerate(["Parser", "미해결", "Meeting", "Test plan"])]}
+        entries = {str(i): {"primary_category": ["Alpha"], "search_text": body if i != 2 else "Notes"}
+                   for i in range(4)}
+        recap_highlights.arrange(result, entries)
+        self.assertEqual(result["highlight_count"], 1)
+        self.assertEqual(result["entries"][0]["selection_reasons"], ["result_section"])
+
+    def test_project_cap_diversity_and_case_evidence(self):
+        entries = {}
+        result = {"entries": []}
+
+        def add(sid, title, kind, subtopic, *, project="Alpha", review="candidate", sources=None):
+            entries[sid] = {"primary_category": ["Projects", project, subtopic], "commit": "abcdef1"}
+            result["entries"].append(dict(source_id=sid, title=title, kind=kind, topic="Projects/" + project,
+                                          review_state=review, sources=sources or [sid], state=None,
+                                          date="2024-02-10"))
+
+        add("a", "Packaging", "release", "build")
+        add("b", "Documentation", "report", "guide")
+        add("c", "Verified upgrade", "verification", "build")
+        add("d", "  VERIFIED   upgrade ", "verification", "build")
+        add("e", "Testing", "note", "test", review="confirmed", sources=["e", "f"])
+        add("f", "Released update", "release", "docs")
+        add("g", "Verified format", "verification", "cli", project="Beta")
+        add("h", "Fixed export", "bugfix", "cli", project="Beta", review="needs_review")
+        add("i", "Release plan", "release", "cli", project="Beta")
+        add("j", "기능 개선 진행 중", "change", "cli", project="Beta")
+        add("k", "Minutes", "note", "cli", project="Gamma")
+        recap_highlights.arrange(result, entries)
+        self.assertEqual(result["project_count"], 3)
+        self.assertEqual(result["highlight_count"], 4)
+        self.assertEqual([r["source_id"] for r in result["entries"][:4]], ["e", "g", "d", "b"])
+        self.assertEqual(result["entries"][0]["selection_reasons"], ["confirmed"])
+        self.assertNotIn("selection_reasons", result["entries"][-1])
+        self.assertEqual(len(result["entries"]), len(entries))
 
 
 class MonthlyVault(unittest.TestCase):
@@ -205,7 +252,10 @@ class CareerTests(MonthlyVault):
         self.assertEqual(self.file.read_text(), '{"edited":true}')
 
     def test_private_http_view_rechecks_exclusions_and_blocks_files(self):
+        pick = self.append("Verified update", "2024-02-20", "--kind", "verification")
         self.monthly("refresh")
+        self.assertNotIn("Sample result.", self.file.read_text(encoding="utf-8"))
+        self.assertNotIn("excerpt", self.monthly()["entries"][0])
         class Handler(workspace_viewer.WorkspaceViewerHandler):
             vault_dir = self.root
 
@@ -230,8 +280,22 @@ class CareerTests(MonthlyVault):
             with self.assertRaises(HTTPError):
                 get(path)
         url = "/api/recap?period=2024-02"
-        self.assertEqual(get(url)["entries"][0]["source_id"], self.sid)
+        with urlopen(f"http://127.0.0.1:{server.server_port}/recap?period=2024-02", timeout=4) as resp:
+            self.assertIn(b'<article id="monthly"', resp.read())
+        report = get(url)
+        self.assertEqual(report["active_days"], 2)
+        self.assertEqual(report["highlight_count"], 1)
+        self.assertEqual(report["entries"][0]["source_id"], pick)
+        self.assertEqual(report["entries"][0]["excerpt"], "Sample result.")
+        self.assertNotIn("excerpt", report["entries"][1])
+        with patch.object(career_cases.Monthly, "verified_unit", return_value=None):
+            self.assertNotIn("excerpt", get(url)["entries"][0])
         old = get("/api/visibility")
+        self.cli("privacy", "exclude", "--id", pick)
+        report = get(url)
+        self.assertEqual(report["highlight_count"], 0)
+        self.assertEqual(report["active_days"], 1)
+        self.assertNotIn(pick, json.dumps(report))
         self.cli("privacy", "exclude", "--id", self.sid)
         self.assertNotEqual(old, get("/api/visibility"))
         self.assertEqual(get(url)["entries"], [])

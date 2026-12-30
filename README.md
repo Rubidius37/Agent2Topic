@@ -279,7 +279,13 @@ a2t recap show --period 2026-04 --project "Projects/Alpha" --all
 a2t view --no-update-check
 ```
 
-**My recaps** in the viewer shows the current month, a month picker and saved months. It starts with up to three candidates. The viewer and `show` recompute the preview under current permissions without writing. A changed preview includes late or corrected records. Refresh saves the selected month and updates changed months you already prepared. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
+Open **My recaps** in the viewer to see a dedicated monthly page. Choose a month, then jump to a project from the right-hand outline. On narrow screens, open **Contents**. The project name stays visible as you scroll. Expand **More candidates** to see the rest in groups of 20, starting with cases that need another review.
+
+Each project gets up to three highlights. Selection favors cases you confirmed, outcomes you wrote, completed work, record types, titles and labeled results. It favors different subtopics and avoids duplicate titles and overlapping evidence within a project. **Selection and sources** explains each choice. A project can have no highlights. Only you can confirm a case.
+
+The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across projects. Use `--all` for the full list.
+
+Refresh saves the selected month and updates changed months you already prepared, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
 
 ### Review one case
 

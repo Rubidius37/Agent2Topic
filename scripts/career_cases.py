@@ -15,6 +15,7 @@ import hierarchical_classifier as hc
 from privacy_cleanup import files
 from process_lock import VaultProcessLock
 import recap
+import recap_highlights
 import recording_queue as queue
 from review_ops import locate_source_unit, ReviewError
 import visibility as vis
@@ -149,6 +150,9 @@ class Monthly:
             raise ChangedInputs("Recap inputs changed during this operation. Retry.")
 
     def verify(self, sid):
+        return self.verified_unit(sid) is not None
+
+    def verified_unit(self, sid):
         entry = self.entries[sid]
         if self.tree is None:
             self.tree = hc.parse_rules_from_markdown(self.rules)
@@ -157,9 +161,11 @@ class Monthly:
         try:
             *_, unit = locate_source_unit(self.vault, self.tree, sid, entry, parse_cache=self.cache)
         except (ReviewError, OSError, RuntimeError):
-            return False
-        return (hc.source_unit_fingerprint(unit) == entry["source_fingerprint"]
-                and list(unit.heading_path) == entry.get("source_heading_path"))
+            return None
+        if (hc.source_unit_fingerprint(unit) == entry["source_fingerprint"]
+                and list(unit.heading_path) == entry.get("source_heading_path")):
+            return unit
+        return None
 
     def blocked_text(self, fields):
         return bool(self.access.config and policy.blocked_message(
@@ -225,10 +231,8 @@ class Monthly:
             if state != "excluded":
                 row["fields"] = case["fields"]
         result["entries"] = [r for sid, r in by_id.items() if sid not in excluded]
-        counts = {}
-        for row in result["entries"]:
-            counts[row["topic"]] = counts.get(row["topic"], 0) + 1
-        result.update(project_counts=counts, project_count=len(counts))
+        recap_highlights.arrange(result, self.entries)
+        result["active_days"] = len({self.entries[sid]["date"] for sid in fingerprints})
         result.update(returned_entries=len(result["entries"]), has_more=False)
         result["candidate_count"] = len(result["entries"])
         result["confirmed_cases"] = sum(r["review_state"] == "confirmed" for r in result["entries"])
@@ -316,14 +320,32 @@ def refresh(vault, metadata_path, db, periods, now, zone):
                 data = batch.draft(label, save=True, zone=zone)
                 if label in periods or data["written"]:
                     receipts.append({k: data[k] for k in ("period", "as_of", "timezone", "written",
-                                                         "candidate_count", "confirmed_cases", "pending_in_scope")})
+                                                         "candidate_count", "highlight_count",
+                                                         "confirmed_cases", "pending_in_scope")})
             return receipts
         except ChangedInputs:
             if attempt:
                 raise
 
 
-def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False):
+def _viewer_excerpt(monthly, row):
+    """Only a short plain-text quote from the current, verified unit. Never persist it."""
+    sid = row["source_id"]
+    if row.get("fields", {}).get("outcome") or not row.get("selection_reasons"):
+        return
+    unit = monthly.verified_unit(sid)
+    if unit is None:
+        return
+    _, _, content = hc.extract_manual_categories(unit.content, monthly.tree)
+    body = hc.extract_entry_metadata(hc.replace_active_source_id_comments(content, ""))["search_text"]
+    line, _ = recap_highlights.evidence_line(body[:2048])
+    text = line.replace("**", "").replace("`", "")
+    text = text.strip()
+    if text and safe_reply(text) and not monthly.blocked_text({"excerpt": text}):
+        row["excerpt"] = text if len(text) <= 160 else text[:159] + "…"
+
+
+def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False, viewer=False):
     with queue._database(vault) as db:
         if db is not None:
             db.execute("BEGIN")
@@ -334,6 +356,9 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False)
         if project:
             rows = [r for r in rows if r.get("topic") == project]
         result["entries"] = rows if all_rows else rows[:3]
+        if viewer:
+            for row in result["entries"]:
+                _viewer_excerpt(monthly, row)
         result.update(returned_entries=len(result["entries"]), has_more=len(rows) > len(result["entries"]))
         monthly.check()
         return result

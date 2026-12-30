@@ -425,7 +425,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         path = parsed.path
         try:
             self.validate_request_security()
-            if path in {"/", "/index.html"}:
+            if path in {"/", "/index.html", "/recap"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
             elif path == "/viewer.css":
                 self.send_static("viewer.css", "text/css; charset=utf-8")
@@ -455,7 +455,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
                                      "organizer_metadata.json")
                 try:
-                    report = career_cases.show(self.vault_dir, index, periods[0], all_rows=True)
+                    report = career_cases.show(self.vault_dir, index, periods[0], all_rows=True, viewer=True)
                 except (ValueError, OSError, RuntimeError):
                     raise ReviewError("Monthly recap unavailable. Check the month and index.",
                                       HTTPStatus.CONFLICT) from None

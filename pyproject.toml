@@ -36,6 +36,7 @@ py-modules = [
     "hierarchical_classifier",
     "process_lock",
     "recap",
+    "recap_highlights",
     "recap_schedule",
     "recording_queue",
     "review_content",
