@@ -268,7 +268,9 @@ The dashboard opens in your browser on an available local port. Use `a2t view` f
   - Expand **Subtopics** to override a project for a particular branch. The most specific assignment wins. **Inherit** restores the parent assignment. **Ungrouped** clears membership even under a grouped parent. Deleting a group unassigns its members. Cancel or save the changes together.
   - Saved groups open by default. Use **Groups** to explore a group, its projects, subtopics and sources. **Projects** uses the first two category levels. **Topics** uses the complete category path. Each record belongs to one group, and each date counts once per group in the active days view.
   - Preferences stay in the workspace's local recording database. Logs, classification rules and source IDs remain unchanged. Display names provide no anonymization.
-- **My recaps** shows highlights for the topics you include. Switch between Heatmap, Cards and Kanban. **Documents** opens the searchable folder tree and the document outline.
+- **My recaps** shows highlights for the topics you include. Switch between Heatmap, Cards and Kanban.
+- **Documents** opens the reader. Use the library on the left to search files and the outline on the right to jump to a heading. Both panels can be hidden for more reading space. On small screens, open either panel from the toolbar and select an item or press Esc to return to the document.
+  - Daily logs can be read by topic, in chronological order or as Markdown. Expand record details to inspect file paths and commit references.
   - View past monthly, quarterly and annual candidates with your current groups. Highlight selection, the year-end film, saved drafts and exports retain their original projects.
 - **Year-end letters** keeps a count of the editions you have opened. Choose any year to replay it with your current permissions. A small reminder appears in December. When a new Rewind is ready, the sealed envelope takes the place of the letterbox. Open it December 20–31 to add it to your collection. Stories use records through December 20. Annual statistics include December 31.
 

@@ -8,7 +8,7 @@
       searchPlaceholder: "파일 또는 주제 경로 검색...",
       expandAll: "모두 펼치기",
       collapseAll: "모두 접기",
-      selectPrompt: "좌측 트리에서 문서를 선택하세요.",
+      selectPrompt: "문서함에서 문서를 선택하세요.",
       emptyTree: "표시할 마크다운 파일이 없습니다.",
       statsReviews: "리뷰",
       statsSubjects: "주제 문서",
@@ -29,7 +29,7 @@
       searchPlaceholder: "Filter files or topic paths...",
       expandAll: "Expand all",
       collapseAll: "Collapse all",
-      selectPrompt: "Select a document from the left folder tree.",
+      selectPrompt: "Select a file from the library.",
       emptyTree: "No matching Markdown files found.",
       statsReviews: "Reviews",
       statsSubjects: "Subjects",
@@ -77,6 +77,7 @@
     historyBack: document.getElementById("history-back"),
     historyForward: document.getElementById("history-forward"),
     breadcrumb: document.getElementById("breadcrumb"),
+    error: document.getElementById("reader-error"),
     modeRendered: document.getElementById("mode-rendered"),
     modeChronological: document.getElementById("mode-chronological"),
     modeRaw: document.getElementById("mode-raw"),
@@ -86,6 +87,63 @@
     tocTitle: document.getElementById("toc-title"),
     tocList: document.getElementById("toc-list"),
   };
+
+  const icon = createDashboardIcon(createProjectMarks().svg);
+  const page = document.getElementById("documents-page");
+  page.querySelectorAll("[data-icon]").forEach(i => icon(i, i.dataset.icon));
+  const library = document.getElementById("sidebar");
+  const outlinePanel = document.getElementById("toc-panel");
+  const shade = document.getElementById("reader-shade");
+  const panels = [
+    { node: library, id: "library", compact: window.matchMedia?.("(max-width: 820px)") },
+    { node: outlinePanel, id: "outline", compact: window.matchMedia?.("(max-width: 1110px)") },
+  ];
+  let drawer = null;
+
+  function updatePanels() {
+    for (const panel of panels) {
+      const unavailable = panel.node === outlinePanel && state.viewMode === "raw";
+      const open = !unavailable && (panel.compact?.matches ? drawer === panel : !panel.collapsed);
+      panel.node.hidden = !open;
+      panel.toggle.hidden = unavailable;
+      panel.toggle.setAttribute("aria-expanded", String(open));
+      panel.node.inert = !!drawer && drawer !== panel;
+    }
+    shade.hidden = !drawer;
+    for (const node of page.querySelectorAll(".mast, .reader-toolbar, .reader-scroll")) {
+      node.inert = !!drawer;
+    }
+  }
+
+  function dismissDrawer() {
+    if (!drawer) return;
+    const { toggle } = drawer;
+    drawer = null;
+    updatePanels();
+    toggle.focus({ preventScroll: true });
+  }
+
+  for (const panel of panels) {
+    panel.toggle = document.getElementById("open-" + panel.id);
+    panel.close = document.getElementById("close-" + panel.id);
+    panel.toggle.addEventListener("click", () => {
+      if (panel.compact?.matches) drawer = panel;
+      else panel.collapsed = !panel.collapsed;
+      updatePanels();
+      if (drawer) panel.close.focus();
+      queueTracking();
+    });
+    panel.close.addEventListener("click", dismissDrawer);
+    panel.compact?.addEventListener("change", () => {
+      dismissDrawer();
+      updatePanels();
+    });
+  }
+  shade.addEventListener("click", dismissDrawer);
+  window.addEventListener("keydown", event => {
+    if (event.key === "Escape") dismissDrawer();
+  });
+  updatePanels();
 
   function t(key) {
     return (I18N[state.lang] || I18N.en)[key] || key;
@@ -102,8 +160,16 @@
 
   function applyLanguageUI() {
     document.documentElement.lang = state.lang;
-    els.appTitle.textContent = t("title");
     const ko = state.lang === "ko";
+    els.appTitle.textContent = ko ? "문서함" : "Library";
+    document.getElementById("doc-nav-current").textContent = ko ? "문서" : "Documents";
+    document.getElementById("doc-private").textContent = ko ? "비공개" : "Private";
+    for (const panel of panels) {
+      const title = panel.node === library ? els.appTitle.textContent : t("tocTitle");
+      panel.toggle.title = title;
+      panel.toggle.setAttribute("aria-label", title);
+      panel.close.setAttribute("aria-label", ko ? title + " 닫기" : "Close " + title);
+    }
     document.title = t("title");
     document.getElementById("my-home").href = localizedPath("/");
     els.recaps.href = localizedPath("/recap");
@@ -112,20 +178,31 @@
     document.getElementById("history-back").title = ko ? "뒤로" : "Back";
     document.getElementById("history-forward").title = ko ? "앞으로" : "Forward";
     document.getElementById("folder-tree").setAttribute("aria-label", ko ? "작업 공간 파일" : "Workspace files");
-    document.getElementById("toc-panel").setAttribute("aria-label", t("tocTitle"));
+    els.tocList.setAttribute("aria-label", t("tocTitle"));
+    els.langToggle.setAttribute("aria-label", els.langToggle.title);
     els.recapLabel.textContent = ko ? "내 결산" : "My recaps";
     document.getElementById("my-home").textContent = ko ? "대시보드" : "Dashboard";
+    for (const button of [els.refreshTree, els.historyBack, els.historyForward]) {
+      button.setAttribute("aria-label", button.title);
+    }
     renderVersionNotice();
     els.langToggle.textContent = state.lang === "ko" ? "EN" : "한글";
     els.expandAll.textContent = t("expandAll");
     els.collapseAll.textContent = t("collapseAll");
     els.tocTitle.textContent = t("tocTitle");
     updateModeButtons();
+    localizeDetails();
     if (!state.currentPath) {
       els.breadcrumb.textContent = t("selectPrompt");
     }
     renderStats();
     renderTree();
+  }
+
+  function localizeDetails() {
+    for (const label of els.markdownView.querySelectorAll(".entry-meta summary span")) {
+      label.textContent = state.lang === "ko" ? "기록 정보" : "Record details";
+    }
   }
 
   function renderStats() {
@@ -183,35 +260,54 @@
     return out;
   }
 
+  function treeButton(cls, symbol, label, count, key) {
+    const row = document.createElement("button");
+    row.className = cls;
+    row.title = label;
+    icon(row, symbol);
+    const name = document.createElement("span");
+    name.className = "tree-label";
+    name.textContent = label;
+    row.appendChild(name);
+    if (key) {
+      const badge = document.createElement("span");
+      badge.className = "tree-count";
+      badge.textContent = count;
+      row.appendChild(badge);
+      icon(row, "right");
+      row.setAttribute("aria-expanded", String(!isCollapsed(key)));
+      row.addEventListener("click", () => {
+        const collapsed = currentFolds();
+        if (collapsed.has(key)) collapsed.delete(key);
+        else collapsed.add(key);
+        renderTree(key);
+      });
+      row.dataset.key = key;
+    }
+    return row;
+  }
+
+  // Searching opens matching branches without changing the user's normal tree.
+  const searchFolds = new Set();
+  const currentFolds = () => state.searchQuery ? searchFolds : state.collapsedPaths;
+  const isCollapsed = key => currentFolds().has(key);
+
   function renderNodeList(nodes, container) {
     for (const node of nodes) {
       if (node.type === "folder") {
-        const isCollapsed = !state.searchQuery && state.collapsedPaths.has(node.path);
-        const row = document.createElement("div");
-        row.className = "tree-folder-row";
-        row.innerHTML = `<span class="tree-icon">${isCollapsed ? "▸" : "▾"}</span><span class="tree-label"></span>`;
-        row.querySelector(".tree-label").textContent = `${node.name} (${node.count})`;
-        row.addEventListener("click", () => {
-          if (state.collapsedPaths.has(node.path)) {
-            state.collapsedPaths.delete(node.path);
-          } else {
-            state.collapsedPaths.add(node.path);
-          }
-          renderTree();
-        });
-        container.appendChild(row);
-
-        if (!isCollapsed && node.children && node.children.length > 0) {
+        container.appendChild(treeButton("tree-folder-row", "folder", node.name, node.count, node.path));
+        if (!isCollapsed(node.path) && node.children?.length) {
           const childWrap = document.createElement("div");
           childWrap.className = "tree-children";
           renderNodeList(node.children, childWrap);
           container.appendChild(childWrap);
         }
       } else if (node.type === "file") {
-        const row = document.createElement("div");
-        row.className = "tree-file-row" + (state.currentPath === node.path ? " active" : "");
-        row.innerHTML = `<span class="tree-icon">📄</span><span class="tree-label"></span>`;
-        row.querySelector(".tree-label").textContent = node.name.replace(/\.md$/i, "");
+        const row = treeButton("tree-file-row", "file", node.name.replace(/\.md$/i, ""));
+        if (state.currentPath === node.path) {
+          row.classList.add("active");
+          row.setAttribute("aria-current", "page");
+        }
         row.title = node.path;
         row.addEventListener("click", () => openFile(node.path, true));
         container.appendChild(row);
@@ -219,7 +315,7 @@
     }
   }
 
-  function renderTree() {
+  function renderTree(focusKey) {
     els.folderTree.innerHTML = "";
     els.treeSearch.placeholder = t(state.reviewOnly ? "reviewPlaceholder" : "searchPlaceholder");
     els.treeSearch.setAttribute("aria-label", els.treeSearch.placeholder);
@@ -253,6 +349,10 @@
       totalRendered = renderSections();
     }
 
+    if (focusKey) {
+      const rows = els.folderTree.querySelectorAll("[data-key]");
+      Array.from(rows).find(row => row.dataset.key === focusKey)?.focus({ preventScroll: true });
+    }
     if (totalRendered === 0) {
       const empty = document.createElement("div");
       empty.className = "empty-notice";
@@ -270,23 +370,12 @@
       const secDiv = document.createElement("div");
       secDiv.className = "tree-section";
 
-      const isCollapsed = !state.searchQuery && state.collapsedPaths.has("sec:" + sec.id);
-      const header = document.createElement("div");
-      header.className = "tree-section-header";
+      const key = "sec:" + sec.id;
       const label = state.lang === "ko" ? sec.label_ko : sec.label_en;
-      header.innerHTML = `<span>${isCollapsed ? "▸" : "▾"} ${escapeHtml(label)}</span><span class="tree-count">${sec.count}</span>`;
-      header.addEventListener("click", () => {
-        const key = "sec:" + sec.id;
-        if (state.collapsedPaths.has(key)) {
-          state.collapsedPaths.delete(key);
-        } else {
-          state.collapsedPaths.add(key);
-        }
-        renderTree();
-      });
-      secDiv.appendChild(header);
+      const symbol = { Subject: "book", Daily_Logs: "calendar", Topic_Reviews: "tiles" }[sec.id];
+      secDiv.appendChild(treeButton("tree-section-header", symbol || "folder", label, sec.count, key));
 
-      if (!isCollapsed && filteredChildren.length > 0) {
+      if (!isCollapsed(key) && filteredChildren.length > 0) {
         const childrenContainer = document.createElement("div");
         childrenContainer.className = "tree-children";
         renderNodeList(filteredChildren, childrenContainer);
@@ -432,6 +521,28 @@
     if (!tLine.startsWith("|")) return false;
     const cells = splitTableCells(tLine);
     return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+  }
+
+  // Keep the generated provenance accessible without filling the first screen
+  // with paths. Leave ordinary prose and the raw Markdown untouched.
+  const ENTRY_FIELD = /^<strong>(Kind|Files|Commit|Agent|Session|State|Supersedes)<\/strong>:/;
+  const REVIEW_FIELD = /^<strong>(Category|Period|기록 기간|Entries)<\/strong>:/;
+
+  function renderParagraph(lines, path) {
+    const body = lines.join("<br>");
+    if (path?.startsWith("Topic_Reviews/") && lines.every(line => REVIEW_FIELD.test(line))) {
+      return `<p class="entry-meta">${body}</p>`;
+    }
+    const provenance = path?.startsWith("Subject/") && lines[0].startsWith("<strong>Date/Log</strong>:")
+      && lines.every(line => /^<strong>[^<]+<\/strong>:/.test(line));
+    const details = lines.every(line => ENTRY_FIELD.test(line)) && /<strong>(Files|Commit|Session)<\/strong>:/.test(body);
+    if (provenance || details) {
+      const kind = lines[0].match(/^<strong>Kind<\/strong>: ([a-z][a-z0-9_-]{0,30})$/);
+      const label = state.lang === "ko" ? "기록 정보" : "Record details";
+      const badge = kind ? `<b>${kind[1]}</b>` : "";
+      return `<details class="entry-meta"><summary>${badge}<span>${label}</span></summary><p>${body}</p></details>`;
+    }
+    return `<p>${body}</p>`;
   }
 
   const LIST_ITEM = /^([ \t]*)([-*+]|\d+\.)\s+(.*)$/;
@@ -596,7 +707,7 @@
         paraLines.push(renderInline(lines[i], currentFilePath));
         i++;
       }
-      html.push(`<p>${paraLines.join("<br>")}</p>`);
+      html.push(renderParagraph(paraLines, currentFilePath));
     }
 
     if (timeline.length) {
@@ -640,7 +751,8 @@
         const id = outline ? `heading-${outline.length + 1}` : "";
         if (outline) outline.push({ id, level, depth, rawTitle });
         const anchor = id ? ` id="${id}"` : "";
-        const content = renderInline(rawTitle, currentFilePath);
+        const content = renderInline(rawTitle, currentFilePath)
+          .replace(/^(\d{4}-\d{2}-\d{2})(?= · )/, '<time>$1</time>');
         const heading = `<h${level}${anchor}>${content}</h${level}>`;
         return child.children.length ? heading + "\n" + emit(child.children, depth + 1) : heading;
       }).join("\n");
@@ -648,7 +760,45 @@
     return emit(root.children, 0);
   }
 
+  let activeLink;
+  let outlineItems = [];
+  let tracking = false;
+
+  function trackHeading() {
+    tracking = false;
+    if (!outlineItems.length || page.hidden || outlinePanel.hidden) return;
+    const top = els.readerScroll.getBoundingClientRect().top + 32;
+    let low = 0, high = outlineItems.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (outlineItems[mid].heading.getBoundingClientRect().top > top) high = mid;
+      else low = mid;
+    }
+    const current = outlineItems[low];
+    if (activeLink === current.link) return;
+    activeLink?.removeAttribute("aria-current");
+    activeLink = current.link;
+    activeLink.setAttribute("aria-current", "location");
+    const list = els.tocList.getBoundingClientRect();
+    const link = activeLink.getBoundingClientRect();
+    if (link.top < list.top || link.bottom > list.bottom) {
+      els.tocList.scrollTop += link.top - list.top - list.height / 3;
+    }
+  }
+
+  function queueTracking() {
+    if (tracking) return;
+    tracking = true;
+    window.requestAnimationFrame?.(trackHeading);
+  }
+  els.readerScroll.addEventListener("scroll", queueTracking);
+  window.addEventListener("resize", queueTracking);
+  els.markdownView.addEventListener("toggle", queueTracking, true);
+
   function renderToc(headings) {
+    activeLink = null;
+    outlineItems = [];
+    els.tocList.scrollTop = 0;
     els.tocList.innerHTML = "";
     if (headings.length === 0) {
       const empty = document.createElement("div");
@@ -661,11 +811,22 @@
       const a = document.createElement("a");
       a.href = "#" + id;
       a.className = `toc-item toc-level-${level} toc-depth-${depth}`;
-      a.textContent = rawTitle;
-      a.title = a.textContent;
+      const date = rawTitle.match(/^(\d{4}-\d{2}-\d{2}) · (.+)$/);
+      if (date) {
+        const time = document.createElement("time");
+        time.textContent = date[1];
+        a.append(time, date[2]);
+      } else {
+        a.textContent = rawTitle;
+      }
+      a.title = rawTitle;
+      const heading = els.markdownView.querySelector("#" + id);
+      outlineItems.push({ link: a, heading });
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        dismissDrawer();
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        heading.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
       });
       els.tocList.appendChild(a);
     }
@@ -698,7 +859,7 @@
     els.markdownView.hidden = mode === "raw";
     els.rawView.hidden = mode !== "raw";
     els.readerScroll.scrollTop = 0;
-    els.tocList.parentElement.hidden = mode === "raw";
+    updatePanels();
     if (mode === "raw") return;
     const outline = [];
     const grouped = isDailyLog() && mode === "rendered";
@@ -706,7 +867,7 @@
       state.currentContent, state.currentPath, grouped, outline, isDailyLog() && mode === "chronological"
     );
     renderToc(outline);
-    els.tocList.parentElement.scrollTop = 0;
+    queueTracking();
   }
 
   let homeRows = [];
@@ -734,7 +895,8 @@
       if (window.history) window.history.replaceState(null, "", localizedPath("/documents"));
       document.title = t("title");
       if (!state.currentPath && state.defaultFile) return openFile(state.defaultFile, true);
-      els.recaps.focus();
+      queueTracking();
+      els.readerScroll.focus();
     },
     language: toggleLanguage,
     check(data) {
@@ -764,15 +926,18 @@
     updateHistoryButtons();
   }
 
-  els.recaps.addEventListener("click", (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    readerRequest++;
-    return recaps.open(state.lang);
-  });
+  for (const link of [els.recaps, document.getElementById("my-home")]) {
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      readerRequest++;
+      return link === els.recaps ? recaps.open(state.lang) : recaps.home(state.lang);
+    });
+  }
 
   async function openFile(relPath, pushHistory) {
     const request = ++readerRequest;
+    els.error.hidden = true;
     try {
       const res = await fetch("/api/file?path=" + encodeURIComponent(relPath));
       const data = await res.json();
@@ -782,15 +947,32 @@
       }
       state.currentPath = data.path;
       state.currentContent = data.content;
-      els.breadcrumb.textContent = data.path;
+      dismissDrawer();
+      const parts = data.path.split("/");
+      const name = document.createElement("strong");
+      name.textContent = parts.pop();
+      const directory = document.createElement("span");
+      directory.textContent = parts.length ? parts.join(" / ") + " /" : "";
+      els.breadcrumb.title = data.path;
+      els.breadcrumb.replaceChildren(directory, name);
+      const folders = currentFolds();
+      folders.delete("sec:" + parts[0]);
+      while (parts.length) {
+        folders.delete(parts.join("/"));
+        parts.pop();
+      }
       els.rawView.textContent = data.content;
       setViewMode(state.viewMode);
 
       remember(data.path, pushHistory);
       renderTree();
+      els.folderTree.querySelector(".active")?.scrollIntoView({ block: "nearest" });
     } catch (err) {
       if (readerRequest !== request) return;
-      els.markdownView.innerHTML = `<div class="empty-notice">${escapeHtml(t("loadError") + err.message)}</div>`;
+      dismissDrawer();
+      els.error.textContent = t("loadError") + err.message;
+      els.error.hidden = false;
+      els.readerScroll.scrollTop = 0;
     }
   }
 
@@ -848,6 +1030,13 @@
       state.sections = data.sections || [];
       homeRows = data.home || [];
       state.grouping = data.grouping;
+      if (state.defaultFile === undefined) {
+        for (const section of state.sections) {
+          const paths = [];
+          collectAllFolderPaths(section.children || [], paths);
+          for (const path of paths) state.collapsedPaths.add(path);
+        }
+      }
       state.defaultFile = data.default_file;
       state.reviewEntries = data.review_entries || [];
       if (!state.reviewEntries.length) state.reviewOnly = false;
@@ -889,12 +1078,13 @@
   els.refreshTree.addEventListener("click", () => loadTree(false));
 
   els.treeSearch.addEventListener("input", (e) => {
+    searchFolds.clear();
     state.searchQuery = e.target.value.trim();
     renderTree();
   });
 
   els.expandAll.addEventListener("click", () => {
-    state.collapsedPaths.clear();
+    currentFolds().clear();
     renderTree();
   });
 
@@ -902,7 +1092,8 @@
     for (const sec of state.sections) {
       const paths = [];
       collectAllFolderPaths(sec.children || [], paths);
-      for (const p of paths) state.collapsedPaths.add(p);
+      currentFolds().add("sec:" + sec.id);
+      for (const p of paths) currentFolds().add(p);
     }
     renderTree();
   });
@@ -939,9 +1130,11 @@
       e.preventDefault();
       state.reviewOnly = false;
       renderStats();
+      searchFolds.clear();
       state.searchQuery = folderPath;
       els.treeSearch.value = folderPath;
       renderTree();
+      if (library.hidden) panels[0].toggle.click();
     }
   });
 

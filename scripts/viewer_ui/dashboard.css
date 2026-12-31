@@ -1,5 +1,5 @@
 /* Shared dashboard proportions with the Agent2Topic accent. */
-#recap {
+:is(#recap, #documents-page) {
   font-family:"Segoe UI Variable","Segoe UI","Malgun Gothic",sans-serif;
   font-variant-numeric:tabular-nums;
   .wrap {width:min(1240px,92%)}
@@ -10,13 +10,34 @@
   }
   .dash-nav {gap:30px;align-self:stretch}
   .dash-tools {gap:9px;margin-left:auto}
-  .dash-nav :is(button,#switch-section,#documents) {
+  .dash-nav :is(button,a,#doc-nav-current,#switch-section,#documents) {
     border:0; border-radius:0; padding:0; height:100%; background:transparent; font-size:15px;
     position:relative; color:var(--muted); font-weight:600; white-space:nowrap;
   }
-  .dash-nav :is(button,#switch-section,#documents):is([aria-current=page],:hover) {color:var(--blue)}
-  .dash-nav button[aria-current=page]::after {content:"";height:3px;border-radius:4px;position:absolute;inset:auto 0 -1px;background:currentColor}
+  .dash-nav :is(button,a,#doc-nav-current,#switch-section,#documents):is([aria-current=page],:hover) {color:var(--blue)}
+  .dash-nav [aria-current=page]::after {content:"";height:3px;border-radius:4px;position:absolute;inset:auto 0 -1px;background:currentColor}
   #doc-label,.brand strong {display:inline}
+  .dash-nav a, #doc-nav-current {display:flex;align-items:center;text-decoration:none}
+  .segments {background:#e8ecf5;border-radius:12px;padding:4px;gap:2px}
+  .segments button {padding:8px 19px;text-align:center;min-width:66px;font-size:14px;font-weight:600;color:var(--muted);border-radius:9px}
+  .segments button[aria-pressed=true] {background:white;color:var(--blue);box-shadow:0 1px 5px #123c3619}
+  @media(max-width:1080px) {
+    .head-row {gap:22px}
+  }
+  @media(max-width:920px) {
+    .dash-nav {gap:18px}
+    .dash-tools .private {display:none}
+  }
+  @media(max-width:720px) {
+    .wrap {width:calc(100% - 32px)}
+    .head-row,&.home .head-row {padding:12px 0 0;gap:0;flex-wrap:wrap}
+    .brand {font-size:19px}
+    .brand img {width:28px;height:28px}
+    .dash-nav {order:3;margin-top:6px;gap:22px;width:100%}
+    .dash-nav :is(button,a,#doc-nav-current,#switch-section,#documents) {padding:12px 0;font-size:14px}
+  }
+}
+#recap {
   .period-bar {justify-content:space-between;gap:12px;margin:27px 0 20px}
   .period-bar .calendar {margin:0;gap:8px;width:auto}
   .period-bar .calendar .ic {width:35px;height:35px;border-radius:50%}
@@ -24,9 +45,6 @@
   .period-bar .month i:last-child {display:block;right:5px}
   #period {font-size:23px;font-weight:700;padding:0 27px 0 4px;letter-spacing:-.04em;max-width:320px;
     width:auto;field-sizing:content;min-height:40px; border:0; background:none}
-  .segments {background:#e8ecf5;border-radius:12px;padding:4px;gap:2px}
-  .segments button {padding:8px 19px;text-align:center;min-width:66px;font-size:14px;font-weight:600;color:var(--muted);border-radius:9px}
-  .segments button[aria-pressed=true] {background:white;color:var(--blue);box-shadow:0 1px 5px #123c3619}
   #dash-overview {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,27%);gap:18px}
   &:not(.home) #dash-overview {display:block}
   &:not(.home) :is(#dash-cards,#dash-trend) {display:none}
@@ -76,7 +94,6 @@
     #dash-cards article {padding:14px 10px}
     #dash-cards article div {gap:5px;font-size:13px}
     #dash-overview {gap:14px}
-    .head-row {gap:22px}
   }
   @media(max-width:920px) {
     #dash-overview {grid-template-columns:1fr}
@@ -88,17 +105,8 @@
       .letter {position:absolute;right:1%;top:50%;transform:translateY(-50%);width:32%;margin:0}
       #annual-open {margin:4px 0 0}
     }
-    .dash-nav {gap:18px}
-    .dash-tools .private {display:none}
-    .head-row {gap:22px}
   }
   @media(max-width:720px) {
-    .wrap {width:calc(100% - 32px)}
-    .head-row,&.home .head-row {padding:12px 0 0;gap:0;flex-wrap:wrap}
-    .brand {font-size:19px}
-    .brand img {width:28px;height:28px}
-    .dash-nav {order:3;margin-top:6px;gap:22px;width:100%}
-    .dash-nav :is(button,#switch-section,#documents) {padding:12px 0;font-size:14px}
     .period-bar {margin:18px 0 16px;flex-direction:column}
     .period-bar .calendar {justify-content:space-between;width:100%}
     .calendar .month {margin:auto;min-width:0}

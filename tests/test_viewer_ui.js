@@ -87,7 +87,9 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     window.location.search = url.includes("?") ? "?" + url.split("?")[1] : "";
   } };
   window.setInterval = (check) => { privacy.check = check; };
-  if (privacy.playback) window.matchMedia = () => ({matches:!!privacy.reduce});
+  if (privacy.playback) window.matchMedia = query => ({
+    matches: query.includes("prefers-reduced-motion") && !!privacy.reduce, addEventListener() {},
+  });
   vm.runInNewContext(js, { document, fetch, window, URLSearchParams, AbortController, URL,
     setTimeout(callback) { privacy.tick=callback; return 1; },
     clearTimeout() { privacy.tick=null; }
@@ -891,9 +893,9 @@ test("daily log groups nonadjacent topics by parent, preserving every H6 and its
     ["First result.", "Other result.", "Second result.", "Last result."]);
   ui["mode-raw"].click();
   assert.equal(ui["raw-view"].textContent, md);
-  assert.equal(ui["toc-list"].parentElement.hidden, true);
+  assert.equal(ui["toc-panel"].hidden, true);
   ui["mode-rendered"].click();
-  assert.equal(ui["toc-list"].parentElement.hidden, false);
+  assert.equal(ui["toc-panel"].hidden, false);
   assert.equal(ui["markdown-view"].html, html);
   ui["lang-toggle"].click();
   assert.equal(ui["mode-rendered"].textContent, "주제별");
@@ -922,6 +924,19 @@ test("entries recorded directly on a parent stay outside the last child topic", 
   assert.match(ui["toc-list"].children[4].className, /toc-depth-3/);
   ui["mode-chronological"].click();
   assert.deepEqual(titles(ui), ["Project A", "A-1", "Child", "Child entry", "A-1", "Parent entry"]);
+});
+
+test("generated record details keep links, escape markup and preserve the original file", async () => {
+  const md = "# Field notes\n\n**Kind**: experiment\n**Files**: `data/field.csv`\n" +
+    "**Commit**: `abc1234`\n\n**Files**: <img>\nKeep this visible.";
+  const ui = await viewer(md);
+  const html = ui["markdown-view"].html;
+  assert.match(html, /<details class="entry-meta"><summary><b>experiment<\/b><span>Record details/);
+  assert.match(html, /<code>abc1234<\/code>.*<\/details>/);
+  assert.match(html, /<p><strong>Files<\/strong>: &lt;img&gt;<br>Keep this visible\.<\/p>/);
+  assert.equal(ui["raw-view"].textContent, md);
+  const subject = await viewer("**Date/Log**: [April](../Daily_Logs/day.md)\n**Source ID**: 123\n\nText", [], "Subject/Fruit.md");
+  assert.match(subject["markdown-view"].html, /<details .*data-md-path="Daily_Logs\/day.md".*<\/details>/);
 });
 
 test("subject and review documents retain repeated section labels in source order", async () => {

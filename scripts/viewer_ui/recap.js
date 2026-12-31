@@ -1,9 +1,11 @@
 /* Read-only recap boards. No network or storage outside the local viewer. */
-function createRecap(host) {
-  "use strict";
-  const { svg, identity, tone, mark } = createProjectMarks();
-  const $ = (id) => document.getElementById(id);
+function createDashboardIcon(svg) {
   const paths = {
+    library: "M4 4v16M8 4v16m4-16 2 16m1-16 5 15",
+    folder: "M3 6q0-1 1-1h5l2 2h9q1 0 1 1v10q0 1-1 1H4q-1 0-1-1ZM3 10h18",
+    file: "M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5",
+    search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",
+    outline: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
     play: "M6 3 20 12 6 21Z",
     pause: "M8 4v16m8-16v16",
     sparkles: "M10 3c0 6-3 9-8 9 5 0 8 3 8 9 0-6 3-9 8-9-5 0-8-3-8-9ZM19 2v6m-3-3h6",
@@ -29,13 +31,6 @@ function createRecap(host) {
     wrench: "M20 6l-4 4-2-2 4-4a6 6 0 0 0-8 7l-7 7 3 3 7-7a6 6 0 0 0 7-8Z",
     mark: "M6 4h12v16l-6-4-6 4Z",
   };
-  function el(tag, cls, text, parent) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    if (parent) parent.append(n);
-    return n;
-  }
   function icon(parent, key) {
     const n = svg(parent, "svg", {
       viewBox: "0 0 24 24",
@@ -49,6 +44,21 @@ function createRecap(host) {
       "aria-hidden": true,
     });
     svg(n, "path", { d: paths[key] });
+  }
+  return icon;
+}
+
+function createRecap(host) {
+  "use strict";
+  const { svg, identity, tone, mark } = createProjectMarks();
+  const $ = (id) => document.getElementById(id);
+  const icon = createDashboardIcon(svg);
+  function el(tag, cls, text, parent) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    if (parent) parent.append(n);
+    return n;
   }
   $("recap")
     .querySelectorAll("[data-icon]")

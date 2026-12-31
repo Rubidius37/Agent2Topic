@@ -14,66 +14,72 @@
 </head>
 <body>
   <div class="app-shell" id="documents-page" hidden>
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-header">
-        <div class="brand-row">
-          <div class="brand-title">
-            <img src="/a2t.svg" alt="" width="25" height="25">
-            <span id="app-title">Agent2Topic Viewer</span>
-          </div>
-          <div class="header-actions">
-            <button id="lang-toggle" class="icon-btn" type="button" title="Switch language">EN</button>
-            <button id="refresh-tree" class="icon-btn" type="button" title="Refresh folder tree">↻</button>
-          </div>
+    <header class="mast">
+      <div class="wrap head-row">
+        <div class="brand"><img src="/a2t.svg" alt="" width="31" height="31"><strong>Agent2Topic</strong></div>
+        <nav class="dash-nav">
+          <a id="my-home" href="/">Dashboard</a>
+          <a id="my-recaps" href="/recap"><span id="recap-label">My recaps</span></a>
+          <span id="doc-nav-current" aria-current="page">Documents</span>
+        </nav>
+        <div class="dash-tools">
+          <span class="private"><i data-icon="lock"></i><span id="doc-private">Private</span></span>
+          <button class="ic" id="lang-toggle">EN</button>
+          <button class="ic" id="refresh-tree"><i data-icon="refresh"></i></button>
         </div>
-        <div id="stats-bar" class="stats-bar"></div>
+      </div>
+    </header>
+
+    <div class="wrap reader-toolbar" id="reader-toolbar">
+      <button id="open-library" class="ic" aria-controls="sidebar"><i data-icon="library"></i></button>
+      <div class="nav-buttons">
+        <button id="history-back" disabled><i data-icon="left"></i></button>
+        <button id="history-forward" disabled><i data-icon="right"></i></button>
+      </div>
+      <div id="breadcrumb" class="breadcrumb"></div>
+      <div id="view-modes" class="segments">
+        <button id="mode-rendered">Rendered</button>
+        <button id="mode-chronological" hidden>Chronological</button>
+        <button id="mode-raw">Markdown</button>
+      </div>
+      <button id="open-outline" class="ic" aria-controls="toc-panel"><i data-icon="outline"></i></button>
+    </div>
+
+    <div class="wrap reader-body-grid">
+      <aside class="sidebar" id="sidebar" aria-labelledby="app-title">
+        <div class="panel-title">
+          <i data-icon="library"></i><h2 id="app-title">Library</h2>
+          <button id="close-library"><i data-icon="close"></i></button>
+        </div>
         <div id="version-notice" role="status" hidden></div>
-        <a id="my-home" href="/">홈</a>
-        <a id="my-recaps" href="/recap">
-          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-            <rect x="2" y="4" width="16" height="14" rx="3"/>
-            <path d="M6 2v4m8-4v4M2 9h16M6 15v-2m4 2v-4m4 4v-3"/>
-          </svg>
-          <span id="recap-label">내 결산</span>
-        </a>
-        <div class="search-row">
-          <input id="tree-search" type="search" placeholder="파일 또는 주제 경로 검색..." autocomplete="off">
-        </div>
+        <label class="search-row">
+          <i data-icon="search"></i>
+          <input id="tree-search" type="search" autocomplete="off">
+        </label>
         <div class="tree-controls">
-          <button id="expand-all" class="link-btn" type="button">모두 펼치기</button>
+          <button id="expand-all">Expand all</button>
           <span>·</span>
-          <button id="collapse-all" class="link-btn" type="button">모두 접기</button>
+          <button id="collapse-all">Collapse all</button>
         </div>
-      </div>
-      <nav id="folder-tree" class="folder-tree" aria-label="Workspace files"></nav>
-    </aside>
+        <nav id="folder-tree" class="folder-tree"></nav>
+        <div id="stats-bar" class="stats-bar"></div>
+      </aside>
 
-    <main class="reader-pane">
-      <header class="reader-toolbar" id="reader-toolbar">
-        <div class="nav-buttons">
-          <button id="history-back" class="toolbar-btn" type="button" disabled title="뒤로">←</button>
-          <button id="history-forward" class="toolbar-btn" type="button" disabled title="앞으로">→</button>
-        </div>
-        <div id="breadcrumb" class="breadcrumb">문서를 선택하세요</div>
-        <div id="view-modes" class="view-mode-switch">
-          <button id="mode-rendered" class="mode-btn active" type="button">본문</button>
-          <button id="mode-chronological" class="mode-btn" type="button" hidden>시간순</button>
-          <button id="mode-raw" class="mode-btn" type="button">Markdown</button>
-        </div>
+      <main id="reader-scroll" class="reader-scroll" tabindex="0">
+        <div id="reader-error" role="alert" hidden></div>
+        <article id="markdown-view" class="markdown-body"></article>
+        <pre id="raw-view" class="raw-body" hidden></pre>
+      </main>
 
-      </header>
-
-      <div class="reader-body-grid">
-        <div id="reader-scroll" class="reader-scroll">
-          <article id="markdown-view" class="markdown-body"></article>
-          <pre id="raw-view" class="raw-body" hidden></pre>
+      <aside id="toc-panel" class="toc-panel" aria-labelledby="toc-title">
+        <div class="panel-title">
+          <i data-icon="outline"></i><h2 id="toc-title">On this page</h2>
+          <button id="close-outline"><i data-icon="close"></i></button>
         </div>
-        <aside id="toc-panel" class="toc-panel" aria-label="On-page table of contents">
-          <div id="toc-title" class="toc-title">목차</div>
-          <nav id="toc-list" class="toc-list"></nav>
-        </aside>
-      </div>
-    </main>
+        <nav id="toc-list" class="toc-list"></nav>
+      </aside>
+    </div>
+    <div id="reader-shade" hidden></div>
   </div>
   <div id="recap" hidden>
     <header class="mast">
