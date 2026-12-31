@@ -14,6 +14,7 @@ from workspace_paths import (  # noqa: E402
     find_workspace_from_cwd,
     resolve_active_workspace_dir,
     resolve_workspace_dir,
+    resolve_workspace_state_dir,
 )
 
 
@@ -38,6 +39,17 @@ class WorkspacePathTests(unittest.TestCase):
 
             self.assertEqual(os.path.abspath(workspace_dir), resolve_workspace_dir(script_dir))
             self.assertEqual(workspace_dir, resolve_active_workspace_dir(script_dir, cwd=script_dir))
+            self.assertEqual(script_dir, resolve_workspace_state_dir(script_dir, workspace_dir))
+
+    def test_wheel_next_to_workspace_reads_the_same_index_as_an_external_install(self):
+        with tempfile.TemporaryDirectory() as root:
+            package = os.path.join(root, "site-packages")
+            vault = os.path.join(root, "Workspace")
+            os.makedirs(package)
+            os.makedirs(vault)
+            with open(os.path.join(vault, "Classification_Rules.md"), "w", encoding="utf-8") as rules:
+                rules.write("rules")
+            self.assertEqual(os.path.join(vault, "scripts"), resolve_workspace_state_dir(package, vault))
 
     def test_legacy_root_layout_remains_supported_without_workspace_rules(self):
         with tempfile.TemporaryDirectory() as root:
