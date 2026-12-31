@@ -27,7 +27,7 @@ from review_ops import resolve_ui_language
 import visibility as vis
 
 
-READERS = {name: module.events for module in (import_databases, import_files, import_terminals)
+READERS = {name: module for module in (import_databases, import_files, import_terminals)
            for name in module.AGENTS}
 AGENTS = (*native.SOURCES, *READERS)
 # Only vocabulary from this list, existing rules or a checked project label may
@@ -174,6 +174,25 @@ def _snapshot(db, root, mode):
     return state, raw, marker
 
 
+def _fingerprint(agent, paths, owner):
+    """Only stat previously discovered files. Never access a transcript's project paths."""
+    stamps = []
+    try:
+        for p in sorted(set(paths)):
+            if native._linked(p) or not p.is_file():
+                return None
+            if p.suffix in (".db", ".sqlite3", ".vscdb"):
+                # Immutable SQLite reads can't account for outstanding writes.
+                if any(os.path.lexists(str(p) + ext) for ext in ("-wal", "-journal")):
+                    return None
+            st = p.stat()
+            stamps.append((os.fsencode(p).hex(), st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size))
+    except (OSError, ValueError):
+        return None
+    if stamps:
+        return vis.digest([agent, owner, stamps]), len(stamps), sum(row[-1] for row in stamps)
+
+
 @dataclass
 class Summary:
     receipt: str
@@ -218,9 +237,18 @@ class Plan:
             raise ValueError("Use a year from 2000 through the current year.")
         with queue._database(self.root) as db:
             state, raw, self.marker = _snapshot(db, self.root, mode)
+            # Unrelated hook submissions change origins but not the read policy.
+            # Consent still uses the full marker when the user confirms a plan.
+            self.permissions = vis.digest([str(self.root), mode, state.config, state.revision,
+                                           state.choices_version, sorted(state.choices.items()),
+                                           vis.get(db, "policy_version", 0)])
             self.seen = set()
+            self.erased = set()
             if policy._table(db, "history_imports"):
-                self.seen.update(r[0] for r in db.execute("SELECT receipt FROM history_imports"))
+                for key, sid in db.execute("SELECT receipt, source_id FROM history_imports"):
+                    self.seen.add(key)
+                    if sid is None:
+                        self.erased.add(key)
         self.mode = mode
         self.config = state.config
         self.rules = raw
@@ -239,7 +267,7 @@ class Plan:
         self.duplicates = set()
         self.warnings = Counter()
         self.skipped = Counter()
-        self.known = set()
+        self.known = defaultdict(set)
         meta = hc.load_metadata(privacy_cleanup.state_dir(self.root) / "organizer_metadata.json")
         state.check(meta)
         self.index_marker = vis.digest(meta.get("entries", {}))
@@ -249,8 +277,67 @@ class Plan:
                 if state.choices.get(("source", sid)) == "exclude":
                     self.blocked.add(ref)
                 if entry.get("kind") != "activity":
-                    self.known.add((ref, entry.get("date")))
+                    self.known[ref].add(entry.get("date"))
         self.filter = {"topics": list(self.excluded)}
+        self.unchanged_files = self.unchanged_bytes = 0
+        self.cached, self.scanned = {}, {}
+        self.has_erased = False
+        with queue._database(self.root) as db:
+            if policy._table(db, "history_scan_cache"):
+                self.cached = {key: (dup, filtered) for key, dup, filtered in db.execute(
+                    "SELECT fingerprint, duplicates, filtered FROM history_scan_cache WHERE scope=?",
+                    (self._cache_scope(raw),))
+                    if all(type(n) is int and n >= 0 for n in (dup, filtered))}
+
+    def _cache_scope(self, rules):
+        # Bump for changes in reader semantics, filters, tag vocabulary or grouping.
+        return vis.digest([1, self.permissions, rules, sorted(self.seen), self.year, self.language,
+                           sorted(self.blocked), os.environ.get("TZ"), time.tzname, time.timezone,
+                           time.altzone, native.zstd is not None])
+
+    def _read_group(self, agent, inputs, consume, owner=None):
+        """Process one complete session, or one store whose files depend on each other."""
+        first = _fingerprint(agent, inputs(), owner)
+        if first and first[0] in self.cached:
+            key, count, size = first
+            duplicates, filtered = self.scanned[key] = self.cached[key]
+            if duplicates:
+                self.skipped["duplicate"] += duplicates
+            if filtered:
+                self.skipped["filtered"] += filtered
+            self.unchanged_files += count
+            self.unchanged_bytes += size
+            return
+        before = self.skipped.copy()
+        warnings = self.warnings.copy()
+        previous = len(self.buckets)
+        self.has_erased = False
+        consume()
+        if (first and self.warnings == warnings and self.skipped["policy"] == before["policy"]
+                and not self.has_erased and first == _fingerprint(agent, inputs(), owner)):
+            # The next run sees each newly inserted group once as a duplicate.
+            self.scanned[first[0]] = (len(self.buckets) - previous + self.skipped["duplicate"] - before["duplicate"],
+                                      self.skipped["filtered"] - before["filtered"])
+
+    def _save_cache(self, db, rules):
+        # Bounded to the last confirmed scan. No names, paths, messages, session IDs
+        # or receipt IDs are persisted in this disposable cache.
+        db.execute("""CREATE TABLE IF NOT EXISTS history_scan_cache(
+            scope TEXT, fingerprint TEXT PRIMARY KEY, duplicates INTEGER, filtered INTEGER)""")
+        db.execute("DELETE FROM history_scan_cache")
+        scope = self._cache_scope(rules)
+        db.executemany("INSERT INTO history_scan_cache VALUES (?, ?, ?, ?)",
+                       ((scope, key, *counts) for key, counts in self.scanned.items()))
+
+    def warm_cache(self):
+        """Only an authorized --sync may refresh an existing journal without additions."""
+        if self.scanned == self.cached or not self.config.get("allow") or self.buckets:
+            return
+        with VaultProcessLock(self.root, "history-import", command="a2t import --sync"):
+            with queue.transaction(self.root) as db:
+                _, _, marker = _snapshot(db, self.root, self.mode)
+                if self.marker == marker:
+                    self._save_cache(db, self.rules)
 
     def warn(self, reason):
         self.warnings[reason] += 1
@@ -292,7 +379,7 @@ class Plan:
             return
         if self.year and day[:4] != str(self.year):
             return
-        if any((ref, day) in self.known for ref in (refs if agent == "codex" else refs[-1:])):
+        if any(day in self.known.get(ref, ()) for ref in (refs if agent == "codex" else refs[-1:])):
             self.skipped["duplicate"] += 1
             return
         if (not isinstance(prompt, str) or not eligible_prompt(prompt, self.mode)
@@ -339,11 +426,22 @@ class Plan:
             self.skipped["policy"] += 1
             return
         ref = refs[0] if agent == "codex" else refs[-1]
-        receipt = vis.digest([agent, ref, day, [hc.normalize_name(p) for p in path]])
+        labels = [hc.normalize_name(p) for p in path]
+        receipt = vis.digest([agent, ref, day, labels])
+        # An older or archived rollout discovered later can move the first ID.
+        # Match any original receipt (including an erasure) before importing.
+        if agent == "codex" and len(refs) > 1:
+            for alias in refs:
+                previous = vis.digest([agent, alias, day, labels])
+                if previous in self.seen:
+                    receipt = previous
+                    break
         if receipt in self.seen:
             if receipt not in self.duplicates:
                 self.skipped["duplicate"] += 1
                 self.duplicates.add(receipt)
+            if receipt in self.erased:
+                self.has_erased = True
             return
         item = self.buckets.setdefault(receipt, Summary(receipt, agent, day, path, ref, projects, set(), set()))
         item.times.add(clock)
@@ -378,33 +476,50 @@ class Plan:
             for key, count in counts.items():
                 if key in ("compressed", "invalid"):
                     self.warnings["compressed" if key == "compressed" else "unreadable"] += count
+            # Always read headers for ownership and alias checks. A changed or
+            # newly discovered fragment invalidates the whole resumed session.
+            groups = defaultdict(list)
             for session in sessions:
-                refs = session.refs
-                route = self.route(session.folder, refs)
-                if not route:
-                    self.skipped["policy"] += 1
-                    continue
-                try:
-                    for stamp, prompt in _native_events(session, self.warn):
-                        self.add(agent, refs, route, stamp, prompt)
-                except native.READ_ERRORS:
-                    self.warn("unreadable")
+                groups[session.refs].append(session)
+            for refs, group in groups.items():
+                owner = [refs, [(s.folder, s.day) for s in group],
+                         [sorted(self.known.get(ref, ()), key=str) for ref in refs]]
+                self._read_group(agent, lambda: (s.source for s in group),
+                                 lambda: self._read_native(agent, group), owner)
         if codex_home is None:
-            for agent, reader in READERS.items():
+            # Other stores expose session IDs only after parsing their bodies.
+            coverage = vis.digest({ref: sorted(days, key=str) for ref, days in self.known.items()})
+            for agent, module in READERS.items():
                 try:
-                    for event in reader(agent, base, self.warn):
-                        if not event.session or re.search(r"[\ud800-\udfff]", event.session):
-                            self.warn("unsupported")
-                            continue
-                        refs = (policy.key(event.session), policy.session_key(agent, event.session))
-                        route = self.route(event.folder, refs)
-                        if not route:
-                            self.skipped["policy"] += 1
-                            continue
-                        self.add(agent, refs, route, event.stamp, event.prompt)
+                    self._read_group(agent, lambda: module.inputs(agent, base),
+                                     lambda: self._read_store(agent, module.events(agent, base, self.warn)), coverage)
                 except (*native.READ_ERRORS, sqlite3.Error, KeyError, AttributeError, IndexError):
                     self.warn("unreadable")
         return self.finish()
+
+    def _read_native(self, agent, group):
+        for session in group:
+            route = self.route(session.folder, session.refs)
+            if not route:
+                self.skipped["policy"] += 1
+                continue
+            try:
+                for stamp, prompt in _native_events(session, self.warn):
+                    self.add(agent, session.refs, route, stamp, prompt)
+            except native.READ_ERRORS:
+                self.warn("unreadable")
+
+    def _read_store(self, agent, events):
+        for event in events:
+            if not event.session or re.search(r"[\ud800-\udfff]", event.session):
+                self.warn("unsupported")
+                continue
+            refs = (policy.key(event.session), policy.session_key(agent, event.session))
+            route = self.route(event.folder, refs)
+            if not route:
+                self.skipped["policy"] += 1
+                continue
+            self.add(agent, refs, route, event.stamp, event.prompt)
 
     def finish(self):
         # Resolve the candidate paths before evaluating their explicit Category lines.
@@ -415,12 +530,14 @@ class Plan:
             try:
                 self._validate(row, planned)
             except policy.Denied:
+                self.scanned.clear()
                 self.skipped["policy"] += 1
                 del self.buckets[key]
         counts = Counter("/".join(row.path) for row in self.buckets.values())
         self.token = vis.digest([self.marker, self.index_marker, self.scope, self.year, self.language,
                                  [(k, sorted(r.tags), sorted(r.times), r.projects, r.path) for k, r in sorted(self.buckets.items())]])[:24]
         return dict(status="ok", count=len(self.buckets), days=len({r.day for r in self.buckets.values()}),
+                    unchanged_files=self.unchanged_files, unchanged_bytes=self.unchanged_bytes,
                     years=sorted({int(r.day[:4]) for r in self.buckets.values()}),
                     agents=dict(Counter(r.agent for r in self.buckets.values())),
                     topics=[dict(path=path, count=n) for path, n in counts.most_common()],
@@ -524,6 +641,9 @@ class Plan:
             if (target.read_bytes().decode() if _local(target, directory=False) else "") != old:
                 raise ValueError("A daily journal changed. Preview again.")
             cli.atomic_write_text(target, new)
+        if self.mode != "personal" or self.config:
+            self.seen.update(self.buckets)
+            self._save_cache(db, updated)
 
     def apply(self, token):
         if not self.buckets or not token or token != self.token:
@@ -541,6 +661,7 @@ class Plan:
             with queue.transaction(root) as db:
                 self._write(db)
             result = dict(status="saved", count=len(self.buckets),
+                          unchanged_files=self.unchanged_files, unchanged_bytes=self.unchanged_bytes,
                           years=sorted({int(row.day[:4]) for row in self.buckets.values()}))
             try:
                 rebuilt = cli.run_production_classifier(str(root), lock_held_by_parent=True,
@@ -578,17 +699,20 @@ def run(vault, args):
     if args.sync and not plan.config.get("allow"):
         raise ValueError("Sync requires an allowed project and topic. Use 'a2t policy allow' or preview without --sync.")
     result = plan.scan(home=args.home, codex_home=args.codex_home, archived=args.include_archived)
+    unchanged = f"Unchanged files: {plan.unchanged_files} ({plan.unchanged_bytes} bytes)"
     if args.sync and not result["count"]:
-        return result, ["No new activities in allowed projects.", "Warnings: " + json.dumps(result["warnings"])]
+        plan.warm_cache()
+        return result, ["No new activities in allowed projects.", unchanged, "Warnings: " + json.dumps(result["warnings"])]
     if args.sync or args.confirm is not None:
         saved = plan.apply(result["token"] if args.sync else args.confirm)
         saved.update(agents=result["agents"], warnings=result["warnings"], skipped=result["skipped"])
         result = saved
-        return result, [f"Imported {result['count']} activities.",
+        return result, [f"Imported {result['count']} activities.", unchanged,
                         "Warnings: " + json.dumps(result["warnings"]),
                         "Open a2t rewind to see the journal." if result["status"] == "ok" else
                         "Journal saved. Run a2t update to finish indexing."]
     lines = [f"Local preview ({mode}) | {result['count']} new activities on {result['days']} days",
+             unchanged,
              "Only topic summaries and local times enter the journal and recaps. Completion is unverified.",
              "Agents: " + json.dumps(result["agents"])]
     lines.extend(f"  {entry['path']} ({entry['count']})" for entry in result["topics"])

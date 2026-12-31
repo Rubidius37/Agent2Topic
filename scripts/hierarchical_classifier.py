@@ -2117,11 +2117,20 @@ def _main_unlocked(argv=None, *, privacy_cleanup=False):
                 metadata_payload["documents"] = signatures
                 if preserved:
                     metadata_payload["preserved"] = sorted(preserved)
-                atomic_write_json(metadata_path, metadata_payload)
+                atomic_write_json(metadata_path, metadata_payload, indent=None)
                 write_report(report_path, stats, issues, dry_run=False)
     except RuntimeError:
         print("Collection policy changed or unavailable. Retry classification.")
         return 2
+
+    if args.production and not args.dry_run and not privacy_cleanup:
+        # Still under the vault lock, after publication has committed. Optional
+        # housekeeping must never turn a saved journal into a failed update.
+        try:
+            from backup_storage import maintain
+            maintain(vault_dir)
+        except (ValueError, RuntimeError, OSError, ImportError):
+            print("Warning: backup maintenance did not complete. Check storage settings.", file=sys.stderr)
 
     print(f"Source files: {stats['source_files']}")
     if args.incremental:

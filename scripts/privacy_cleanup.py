@@ -9,6 +9,7 @@ from fnmatch import fnmatch
 import re
 
 from atomic_io import atomic_write_text
+import backup_storage
 import collection_policy as policy
 import document_utils as documents
 import hierarchical_classifier as hc
@@ -239,8 +240,16 @@ def _edits(path, raw, tree, selected, detach):
 
 
 def _copies(vault):
-    yield from files(state_dir(vault) / "source_id_backups", "*.md")
+    for path in files(state_dir(vault) / "source_id_backups"):
+        if path.name.casefold().endswith((".md", ".md.gz")):
+            yield path
     yield from files(vault / "Daily_Logs", "*.md")
+
+
+def _read_copy(path):
+    if path.suffix.casefold() == ".gz":
+        return backup_storage.read_gzip(path)
+    return path.read_bytes().decode()
 
 
 def _private(vault):
@@ -301,10 +310,10 @@ def plan(inv, action, kind, ref):
         backup = path not in inv.raw
         if backup and detach:
             continue
-        raw = path.read_bytes().decode() if backup else inv.raw[path]
+        raw = _read_copy(path) if backup else inv.raw[path]
         key = vis.digest(str(path))
         ids = [s for s, _ in units(path, raw, inv.tree)]
-        if backup and path.name in names:
+        if backup and (path.stem if path.suffix.casefold() == ".gz" else path.name) in names:
             copies[key] = vis.digest(raw)
             if None in ids or any(sid not in inv.records for sid in ids):
                 impacts["uncertain_backups"] += 1
@@ -332,6 +341,8 @@ def begin(db, inv, job, topic):
     kind, ref = job["scope"]
     ids = job["impacts"]["source_ids"] + job["pending"]
     if job["action"] != "detach":
+        if policy._table(db, "history_scan_cache"):
+            db.execute("DELETE FROM history_scan_cache")
         for sid in ids:
             if sid in inv.receipts:
                 task = inv.receipts[sid]["task"]
@@ -378,7 +389,7 @@ def finish(vault, refresh):
         key = vis.digest(str(path))
         if key not in remaining:
             continue
-        raw = path.read_bytes().decode()
+        raw = _read_copy(path)
         before, after = job["edits"][key]
         if vis.digest(raw) != after:
             if vis.digest(raw) != before:
@@ -386,15 +397,18 @@ def finish(vault, refresh):
             edited = _edits(path, raw, tree, ids, detach)
             if vis.digest(edited) != after:
                 raise ValueError("Unexpected source edit.")
-            atomic_write_text(path, edited)
-        if vis.digest(path.read_bytes().decode()) != after:
+            if path.suffix.casefold() == ".gz":
+                backup_storage.write_gzip(path, edited.encode(), replace=True)
+            else:
+                atomic_write_text(path, edited)
+        if vis.digest(_read_copy(path)) != after:
             raise RuntimeError("Source verification failed.")
         remaining.remove(key)
     if remaining:
         raise RuntimeError("A confirmed file is missing. Restore it before resuming.")
     if not detach:
         for path in _copies(vault):
-            if any(sid in ids for sid, _ in units(path, path.read_bytes().decode(), tree)):
+            if any(sid in ids for sid, _ in units(path, _read_copy(path), tree)):
                 raise RuntimeError("An unconfirmed copy appeared. Check logs and backups.")
     refresh(vault)
     metadata = hc.load_metadata(str(state_dir(vault) / "organizer_metadata.json"))

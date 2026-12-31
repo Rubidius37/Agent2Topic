@@ -1077,6 +1077,16 @@ def build_parser():
     p_status.add_argument("--compact", action="store_true", help="Return indexed counts only, without reading logs.")
     p_status.add_argument("--max-chars", type=int, help="Bound compact status JSON.")
 
+    storage = sub.add_parser("storage", help="Inspect disk use or preview automatic backup retention.")
+    storage.add_argument("storage_action", choices=("show", "clean", "disable"), default="show", nargs="?",
+                         help="Show managed sizes, preview cleanup, or turn off daily maintenance.")
+    storage.add_argument("--sources", action="store_true",
+                         help="Also estimate sizes for 22 agents from file metadata, including shared databases.")
+    storage.add_argument("--days", type=int, help="Keep all automatic snapshots for these calendar days (1-3650).")
+    storage.add_argument("--automatic", action="store_true", help="Enable daily maintenance after confirmation.")
+    storage.add_argument("--confirm", help="Apply the exact storage clean preview with the same options.")
+    storage.add_argument("--json", action="store_true")
+
     p_classify = sub.add_parser("classify", help="Assign or clear manual Category: for a Source ID.")
     p_classify.add_argument("--source-id", required=True, help="Target Source ID.")
     p_classify.add_argument("--path", action="append", default=[], help="Category path to assign (may be repeated).")
@@ -1394,6 +1404,12 @@ def _run(parser, args):
         rules_path = os.path.join(vault_dir, "Classification_Rules.md")
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
+
+        if args.subcommand == "storage":
+            import workspace_storage
+            result, lines = workspace_storage.run(vault_dir, args)
+            _emit(result, args.json, lines)
+            return 0
 
         if args.subcommand == "import":
             import import_history

@@ -255,18 +255,43 @@ _READERS = {
 }
 
 
-def _streams(agent, home, warn):
-    reader, patterns = _READERS[agent]
-    args = (_kimi_folders(home, warn),) if agent == "kimi" else ()
-    for pattern in patterns:
+def _paths(agent, home):
+    for pattern in _READERS[agent][1]:
         for path in files(home, pattern):
             if agent == "kiro-cli" and path.parent.parent.name in (".history", "snapshots"):
                 continue
-            yield reader(path, *args)
+            yield path
     if agent == "kiro-cli":
         for base in (".local/share", "Library/Application Support", "AppData/Roaming", "AppData/Local"):
-            for path in files(home, base + "/kiro-cli/data.sqlite3"):
-                yield _kiro_database(path, warn)
+            yield from files(home, base + "/kiro-cli/data.sqlite3")
+
+
+def inputs(agent, home, *, history_only=False):
+    if history_only:
+        yield from _paths(agent, home)
+        return
+    if agent == "kimi":
+        yield from files(home, ".kimi/kimi.json")
+        yield from files(home, ".kimi-code/session_index.jsonl")
+    for path in _paths(agent, home):
+        yield path
+        if agent == "kimi":
+            modern = path.parent.name == "main" and path.parents[1].name == "agents"
+            yield from files(path.parents[2] if modern else path.parent, "state.json")
+        elif agent == "grok-build":
+            yield from files(path.parent, "summary.json")
+            yield from files(path.parents[1], ".cwd")
+        elif agent == "kiro-cli" and path.suffix == ".jsonl":
+            yield from files(path.parent, "session.json" if path.name == "messages.jsonl" else path.stem + ".json")
+
+
+def _streams(agent, home, warn):
+    args = (_kimi_folders(home, warn),) if agent == "kimi" else ()
+    for path in _paths(agent, home):
+        if path.suffix == ".sqlite3":
+            yield _kiro_database(path, warn)
+        else:
+            yield _READERS[agent][0](path, *args)
 
 
 def events(agent, home: Path, warn):

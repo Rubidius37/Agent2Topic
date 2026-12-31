@@ -314,6 +314,27 @@ def _layouts(agent):
                 yield base + layout + ".aider.chat.history.md", _aider
 
 
+def inputs(agent, home, *, history_only=False):
+    """Include the project and ownership metadata that can change a task's route."""
+    if agent in _EXTENSIONS:
+        for base in editor_paths():
+            prefix = f"{base}/globalStorage/{_EXTENSIONS[agent]}"
+            patterns = ("tasks/*/ui_messages.json",)
+            if not history_only:
+                patterns += ("state/taskHistory.json", "tasks/_index.json")
+            for tail in patterns:
+                yield from files(home, f"{prefix}/{tail}")
+    for pattern, reader in _layouts(agent):
+        for path in files(home, pattern):
+            yield path
+            if history_only:
+                continue
+            if reader is _vscode:
+                yield from files(path.parent.parent, "workspace.json")
+            elif agent == "cline":
+                yield from files(path.parent, path.name.removesuffix(".messages.json") + ".json")
+
+
 def events(agent, home, warn):
     if agent in _EXTENSIONS:
         yield from tasks(agent, home, warn)

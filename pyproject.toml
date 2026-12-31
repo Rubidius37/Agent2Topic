@@ -51,6 +51,8 @@ py-modules = [
     "dashboard_launcher",
     "dashboard_groups",
     "dashboard_scope",
+    "backup_storage",
+    "workspace_storage",
     "dashboard_start",
     "portfolio",
     "codex_hooks",

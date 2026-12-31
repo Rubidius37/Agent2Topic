@@ -132,6 +132,7 @@ class HistoryTests(unittest.TestCase):
         with queue._database(self.vault) as db:
             row = db.execute("SELECT source_id, origin FROM history_imports").fetchone()
             self.assertEqual(tuple(row), (None, None))
+            self.assertEqual(db.execute("SELECT count(*) FROM history_scan_cache").fetchone()[0], 0)
         self.assertEqual(self.preview()["count"], 0)
 
     def test_existing_journal_entry_invalidates_preview_and_covers_that_session_day(self):

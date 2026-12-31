@@ -392,7 +392,7 @@ def _update_entry_manual_heading_path(metadata, entry, metadata_path, heading_pa
             return
         entry["manual_heading_path"] = list(heading_path)
     try:
-        atomic_write_json(metadata_path, metadata)
+        atomic_write_json(metadata_path, metadata, indent=None)
     except OSError:
         pass
 

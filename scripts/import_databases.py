@@ -328,18 +328,54 @@ def _cursor_db(path, folders, warn):
                 yield from bubble(sid, bid, _obj(data))
 
 
+def _stores(agent, home):
+    if agent == "cursor":
+        for base in import_files.editor_paths(("Cursor",)):
+            for glob in ("workspaceStorage/*/state.vscdb", "globalStorage/state.vscdb"):
+                yield from files(home, base + "/" + glob)
+        yield from files(home, ".cursor/projects/**/agent-transcripts/**/*.jsonl")
+    elif agent in ("opencode", "kilo-code"):
+        product = "kilo" if agent == "kilo-code" else "opencode"
+        yield from files(home, f".local/share/{product}/{product}*.db")
+    elif agent == "goose":
+        for base in (".local/share", "Library/Application Support", "AppData/Roaming", "AppData/Local"):
+            for name in ("goose", "Block/goose", "Block/goose/data"):
+                yield from files(home, f"{base}/{name}/sessions/sessions.db")
+    elif agent == "zed":
+        for base in (".local/share/zed", "Library/Application Support/Zed", "AppData/Local/Zed"):
+            yield from files(home, base + "/threads/threads.db")
+
+
+def inputs(agent, home, *, history_only=False):
+    for path in _stores(agent, home):
+        yield path
+        if path.suffix == ".vscdb" and not history_only:
+            yield from files(path.parent, "workspace.json")
+    if agent in ("opencode", "kilo-code"):
+        product = "kilo" if agent == "kilo-code" else "opencode"
+        for kind in ("session", "message", "part"):
+            yield from files(home, f".local/share/{product}/storage/{kind}/*/*.json")
+        if agent == "kilo-code":
+            yield from import_files.inputs(agent, home, history_only=history_only)
+    elif agent == "crush":
+        if not history_only:
+            yield from files(home, ".local/share/crush/projects.json")
+        for path, _ in _crush_projects(home, lambda reason: None):
+            yield path
+
+
 def _sources(agent, home, warn):
     if agent == "cursor":
         folders = {}
-        for base in import_files.editor_paths(("Cursor",)):
-            for glob in ("workspaceStorage/*/state.vscdb", "globalStorage/state.vscdb"):
-                yield from _read(files(home, base + "/" + glob), warn, _cursor_db, folders, warn)
-        transcripts = files(home, ".cursor/projects/**/agent-transcripts/**/*.jsonl")
-        yield from _read(transcripts, warn, _cursor_line, folders)
+        for path in _stores(agent, home):
+            if path.suffix == ".vscdb":
+                yield from _read([path], warn, _cursor_db, folders, warn)
+            else:
+                yield from _read([path], warn, _cursor_line, folders)
     elif agent in ("opencode", "kilo-code"):
         product = "kilo" if agent == "kilo-code" else "opencode"
         base = ".local/share/" + product
-        yield from _read(files(home, f"{base}/{product}*.db"), warn, _open_db, agent, warn)
+        yield from _read(_stores(agent, home), warn, _open_db, agent, warn)
         yield from _open_files(home, base + "/storage", agent, warn)
         if agent == "kilo-code":
             yield from import_files.tasks(agent, home, warn)
@@ -347,13 +383,9 @@ def _sources(agent, home, warn):
         for path, folder in _crush_projects(home, warn):
             yield from _read([path], warn, _messages, agent, folder, warn)
     elif agent == "goose":
-        for base in (".local/share", "Library/Application Support", "AppData/Roaming", "AppData/Local"):
-            for name in ("goose", "Block/goose", "Block/goose/data"):
-                paths = files(home, f"{base}/{name}/sessions/sessions.db")
-                yield from _read(paths, warn, _messages, agent, "", warn)
+        yield from _read(_stores(agent, home), warn, _messages, agent, "", warn)
     elif agent == "zed":
-        for base in (".local/share/zed", "Library/Application Support/Zed", "AppData/Local/Zed"):
-            yield from _read(files(home, base + "/threads/threads.db"), warn, _zed, warn)
+        yield from _read(_stores(agent, home), warn, _zed, warn)
 
 
 def events(agent, home: Path, warn):

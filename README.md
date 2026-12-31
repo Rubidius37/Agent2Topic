@@ -122,6 +122,24 @@ a2t rewind --year 2026
 - In a protected journal, imports respect allowed project folders and existing topic paths, pauses and blocks. From the project folder, use `a2t policy allow --project . --path "Projects/Alpha"` with your own existing topic. See the workspace examples below.
 - For subsequent runs, `a2t import --sync` saves new groups without a preview **only for explicitly allowed project and topic pairs**. It runs once. It does not install hooks or schedule future scans.
 
+#### Storage and backup retention
+
+Choose **Manage storage** in the local dashboard toolbar. The bar shows logical file sizes for A2T journals, generated documents, backups, indexes, attachments and supporting files. **Check agent log sizes** lists external history separately. It checks the known locations for 22 agents, including the local Crush project list, archived Codex sessions and whole shared editor databases. These figures are estimates. No conversations are opened or deleted by this check.
+
+```sh
+a2t storage
+a2t storage --sources
+a2t storage clean --days 7
+a2t storage clean --days 7 --confirm TOKEN
+```
+
+- **Preview cleanup** shows the file counts and estimated savings. Replace `TOKEN` with the preview token after reviewing it. Changes to the selected backups or settings require a new preview. Removing old copies is permanent.
+- The default preview keeps every automatic backup for the last seven calendar days including today. For earlier days, A2T keeps the last copy of each journal file per backup day. It compresses that copy to `.md.gz` if smaller, verifies it and leaves the recent copies intact. Use a gzip reader to extract a copy to a separate folder before restoring. Privacy deletion also checks compressed backups.
+- Only automatic snapshots under `source_id_backups/automatic` with standard date filenames are eligible. Rebuilds, classification review backups, journal originals, attachments and agent logs stay in place.
+- Automatic cleanup starts **off**. To opt in, select the checkbox before previewing and confirming, or add `--automatic` to both cleanup commands. A2T runs it at most once per day after a successful journal update. `a2t storage disable` stops future runs without cleaning.
+- A confirmed import or authorized sync can cache file fingerprints and counts. Previews never write this cache. Codex, Claude Code and Gemini CLI still check session headers, then skip unchanged bodies. The other 19 readers check groups of related files per agent. Changes in scope, permissions, rules or files can require another scan. You can inspect `unchanged_files` and `unchanged_bytes` with `a2t import --json`.
+- Normal index updates write compact JSON. Previous indexes are still readable.
+
 #### Preview past sessions before you have a journal
 
 `a2t rewind --sessions` opens a separate activity preview. Choose **Work** or **Personal** and start the scan. A protected workspace fixes the mode, requires allowed projects and applies its blocks. Default locations cover Codex (`CODEX_HOME` or `~/.codex`), Claude Code (`CLAUDE_CONFIG_DIR` or `~/.claude`) and Gemini CLI (`~/.gemini`). The preview combines detected sources by project. It counts eligible session starts, never adds them to work totals and does not import chat transcripts.
@@ -511,6 +529,7 @@ a2t recap schedule disable
 | Subcommand | Example | Description |
 | :--- | :--- | :--- |
 | `import` | `a2t import [--year YYYY] [--include-archived] [--json]` | Preview local history from 22 agents. Repeat with `--confirm TOKEN` to save, or use `--sync` for allowed projects in a protected journal. |
+| `storage` | `a2t storage [show\|clean\|disable] [--json]` | Inspect managed file sizes, preview backup cleanup or disable automatic cleanup. |
 | `rewind` | `a2t rewind [--year YYYY] [--no-browser] [--port PORT]` | Open the combined annual journal. Use `--sessions` for a separate preview. |
 | `connect` | `a2t connect [--json]` | List history sources, import commands and hook settings for this workspace. |
 | `init` | `a2t init [--here] [--mode MODE] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. Set MODE to `work` or `personal` for protected recording. |

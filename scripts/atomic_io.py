@@ -80,11 +80,13 @@ def write_generated_text(path, content):
 
 
 def atomic_write_json(path, value, indent=2, ensure_ascii=False):
+    """Use indent=None for compact generated indexes. Keep other state readable."""
     try:
         content = json.dumps(
             value,
             indent=indent,
             ensure_ascii=ensure_ascii,
+            separators=(",", ":") if indent is None else None,
         )
     except (TypeError, ValueError) as exc:
         raise StateFileError(f"Could not serialize JSON state for {path}: {exc}") from exc

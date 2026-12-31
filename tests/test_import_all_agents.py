@@ -9,12 +9,14 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import career_cases
 import import_history
 import recording_queue
+import workspace_storage
 
 
 class CombinedImportTests(unittest.TestCase):
@@ -119,6 +121,10 @@ class CombinedImportTests(unittest.TestCase):
 
         expected = dict.fromkeys(import_history.AGENTS, 1)
         self.assertEqual(len(expected), 22)
+        with patch.object(Path, "home", return_value=home), patch.dict("os.environ", CODEX_HOME="", CLAUDE_CONFIG_DIR=""):
+            sizes = workspace_storage.sources()
+        self.assertEqual(set(sizes), set(expected))
+        self.assertTrue(all(row["bytes"] > 0 for row in sizes.values()))
         plan = import_history.Plan(vault, "work")
         preview = plan.scan(home=home)
         self.assertEqual(preview["agents"], expected, preview)
@@ -151,5 +157,9 @@ class CombinedImportTests(unittest.TestCase):
         retry = import_history.Plan(vault, "work").scan(home=home)
         self.assertEqual(retry["count"], 0)
         self.assertEqual(retry["skipped"].get("duplicate"), 22)
+        # Gemini always verifies its owner marker before reusing a session.
+        inputs = [p for p in home.rglob("*") if p.is_file() and p.name != ".project_root"]
+        self.assertEqual(retry["unchanged_files"], len(inputs))
+        self.assertEqual(retry["unchanged_bytes"], sum(p.stat().st_size for p in inputs))
         self.assertIsNone(retry["token"])
         self.assertEqual(daily.read_text(encoding="utf-8"), journal)

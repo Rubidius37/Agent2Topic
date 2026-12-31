@@ -431,7 +431,11 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                         self.server.preview = rewind_preview.Preview(None, self.vault_dir, str(date.today().year))
                 return rewind_preview.respond_preview(self, self.server.preview, path.removeprefix("/agent-rewind"))
             index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir), "organizer_metadata.json")
-            if path in {"/api/history/preview", "/api/history/apply"}:
+            if path.startswith("/api/storage/"):
+                import workspace_storage
+                result = workspace_storage.dashboard(self.server, self.vault_dir, path.removeprefix("/api/storage/"),
+                                                     self.read_json_payload(1024))
+            elif path in {"/api/history/preview", "/api/history/apply"}:
                 from import_history import dashboard
                 result = dashboard(self.server, self.vault_dir, path, self.read_json_payload(2048))
             elif path == "/api/first-record":
@@ -577,9 +581,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 self.send_static("instant.html", "text/html; charset=utf-8")
             elif path in {"/instant.css", "/instant.js"} and self.dashboard_enabled():
                 self.send_static(path[1:], "text/css" if path.endswith(".css") else "text/javascript")
-            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css", "/groups.css", "/welcome.css"}:
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css", "/groups.css", "/welcome.css", "/storage.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
-            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js", "/groups.js", "/welcome.js"}:
+            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js", "/groups.js", "/welcome.js", "/storage.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
             elif path == "/a2t.svg":
                 self.send_static("a2t.svg", "image/svg+xml")
@@ -818,6 +822,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.send_error_json(exc)
             return
         if path in {"/api/history/preview", "/api/history/apply",
+                    "/api/storage/show", "/api/storage/sources", "/api/storage/preview",
+                    "/api/storage/apply", "/api/storage/disable",
                     "/api/first-record", "/api/recap/scope", "/agent-rewind/options",
                     "/agent-rewind/catalog", "/agent-rewind/play"}:
             return self.dashboard_post(path)
@@ -900,6 +906,8 @@ def main(argv=None, *, version=None):
     server.preview_lock = threading.Lock()
     server.history_lock = threading.Lock()
     server.history_plan = None
+    server.storage_lock = threading.Lock()
+    server.storage_preview = None
     server.app_version = None if args.no_update_check else version
 
     url = f"http://127.0.0.1:{server.server_port}"

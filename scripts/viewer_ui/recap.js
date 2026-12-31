@@ -2,6 +2,7 @@
 function createDashboardIcon(svg) {
   const paths = {
     library: "M4 4v16M8 4v16m4-16 2 16m1-16 5 15",
+    storage: "M3 13 6 5h12l3 8m-18 0h18v5q0 1-1 1H4q-1 0-1-1ZM7 16h.1M10 16h.1",
     folder: "M3 6q0-1 1-1h5l2 2h9q1 0 1 1v10q0 1-1 1H4q-1 0-1-1ZM3 10h18",
     file: "M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5",
     search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",

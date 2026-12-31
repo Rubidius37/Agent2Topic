@@ -55,6 +55,7 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
       t("대시보드를 여는 것만으로 대화가 수집되지는 않아요. 수동 기록과 기존 기록은 결산에 직접 포함해야 해요.",
         "Opening the dashboard does not collect conversations. Manual and older records need your permission for recaps."));
     cli(body, "policy status");
+    if (config().actions) action(body, t("저장공간 관리", "Manage storage"), () => $("open-storage").click(), "soft");
     el("h3", "", t("결산 포함 범위", "Recap selection"), body);
     info(body, t("결산에서 뺀 기록도 대시보드에서 읽을 수 있어요. 주제·세션 차단과 공개 승인은 별도 설정입니다.",
       "Records excluded from recaps stay readable on the dashboard. Blocking and publication approval are separate."));
@@ -258,6 +259,9 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
       info(body, t("다른 연도를 확인하거나 이 기기에 에이전트 기록이 저장돼 있는지 살펴보세요.",
         "Try another year or check that this device contains local agent history."));
     }
+    if (data.unchanged_files) info(body, t(
+      "변경 없는 파일 " + n(data.unchanged_files) + "개는 본문을 다시 읽지 않았어요.",
+      "Skipped the contents of " + n(data.unchanged_files) + " unchanged files."));
     const reasons = {
       policy: t("수집 정책에 따라 제외됨. 보호된 작업공간에서는 프로젝트와 주제 허용 범위를 확인하세요.",
         "Excluded by policy. In protected workspaces check project and topic permissions."),
@@ -547,6 +551,11 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
     const missing = !opt.indexed && (opt.has_logs || host.rows().length > 0);
     const empty = !host.rows().length && !opt.has_logs;
     const landing = empty || missing;
+    const storage = $("open-storage");
+    storage.hidden = !opt.actions;
+    storage.title = t("저장공간 관리", "Manage storage");
+    storage.setAttribute("aria-label", storage.title);
+    storage.onclick = () => openStorage({panel, show, el, action, info, t, agentName});
     const launch = $("get-started");
     launch.hidden = landing;
     launch.title = t("시작하기 및 Agent Rewind", "Get started and Agent Rewind");

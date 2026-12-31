@@ -73,7 +73,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "groups.js", "welcome.js", "recap.js", "viewer.js"].map(
+  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "groups.js", "welcome.js", "storage.js", "recap.js", "viewer.js"].map(
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
