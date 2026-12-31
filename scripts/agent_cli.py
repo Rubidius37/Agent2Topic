@@ -596,13 +596,16 @@ def _compose_entry(target_path, tree, resolved, existing, merge_same_topic, titl
 def _find_review_path_for_category(vault_dir, category_tuple):
     if any(part in ("", ".", "..") or os.path.basename(part) != part for part in category_tuple):
         return None
-    review_dir = os.path.join(vault_dir, "Topic_Reviews", *category_tuple)
+    # Windows may expand an 8.3 vault path or restore its on-disk casing.
+    # Resolve only the vault so redirected topic directories still fail the check.
+    vault_real = os.path.realpath(vault_dir)
+    review_dir = os.path.join(vault_real, "Topic_Reviews", *category_tuple)
     if os.path.isdir(filesystem_path(review_dir)):
         for fname in sorted(os.listdir(filesystem_path(review_dir))):
             if fname.casefold().endswith(".md"):
                 full_rev = os.path.realpath(os.path.join(review_dir, fname))
-                if os.path.dirname(full_rev) == os.path.abspath(review_dir):
-                    return normalize_rel_path(os.path.relpath(full_rev, os.path.realpath(vault_dir)))
+                if os.path.dirname(full_rev) == review_dir:
+                    return normalize_rel_path(os.path.relpath(full_rev, vault_real))
     return None
 
 

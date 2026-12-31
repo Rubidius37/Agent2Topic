@@ -130,6 +130,33 @@ class AgentCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(src["source_id"], source_id)
 
+    def test_review_lookup_accepts_an_alias_for_the_vault(self):
+        vault = os.path.join(self.vault, "MyVault")
+        alias = os.path.join(self.vault, "myvault")
+        folder = os.path.join(vault, "Topic_Reviews", "Projects")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "Review.md"), "w", encoding="utf-8") as review:
+            review.write("Example")
+        if not os.path.isdir(alias):
+            os.symlink(vault, alias, target_is_directory=True)
+        self.assertEqual(agent_cli._find_review_path_for_category(alias, ("Projects",)),
+                         "Topic_Reviews/Projects/Review.md")
+
+    def test_review_lookup_rejects_a_redirected_topic(self):
+        folder = os.path.join(self.vault, "Topic_Reviews", "Projects")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "Review.md"), "w", encoding="utf-8") as review:
+            review.write("Example")
+        # Simulate a junction without requiring Windows symlink privileges.
+        realpath = os.path.realpath
+        redirected = os.path.join(realpath(self.vault), "Other")
+
+        def resolve(path):
+            return realpath(path).replace(realpath(folder), redirected)
+
+        with patch.object(os.path, "realpath", side_effect=resolve):
+            self.assertIsNone(agent_cli._find_review_path_for_category(self.vault, ("Projects",)))
+
     def test_append_groups_returning_topics_and_keeps_chronological_retrieval(self):
         with open(self.rules_path, "a", encoding="utf-8") as rules:
             rules.write("| Project A | A-1 | A-1-1 | | | |\n| | A-2 | A-2-1 | | | |\n")
