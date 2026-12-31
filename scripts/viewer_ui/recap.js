@@ -181,10 +181,12 @@ function createRecap(host) {
   const sum = (a) => a.reduce((s, v) => s + v, 0);
   const pct = (v) => v.toFixed(1) + "%";
   const weight = (list) => (dayMode() ? new Set(list.map((r) => r.date)).size : list.length);
-  const grouping = createGrouping({ $, el, t, icon, identity, mark, tone, host, change() {
+  const topics = createTopicLabels(() => data, t, identity);
+  const grouping = createGrouping({ $, el, t, icon, identity, mark, tone, host, change(saved) {
     direct = false;
     trail = [];
     if (homeMode) return renderHome();
+    if (saved) return load(current, mode);
     organize();
     fillProjects("");
     render();
@@ -368,7 +370,7 @@ function createRecap(host) {
           [t("확정 실적", "Credited"), year.credited_count],
           [t("근거", "Evidence"), year.evidence_count],
           [t("전체 기록", "Records"), data.record_count],
-          [t("프로젝트", "Projects"), data.project_count],
+          [data.grouped ? t("그룹", "Groups") : t("프로젝트", "Projects"), data.project_count],
         ]
       : [
           [t("대표 후보", "Highlights"), data.highlight_count],
@@ -459,14 +461,18 @@ function createRecap(host) {
     $("time").textContent =
       info + " · " + data.as_of.slice(0, 16).replace("T", " ") + " (" + data.timezone + ")";
   }
-  function recapBuckets(all = false) {
+  // The private cards use the report's scoring scope even after drilling down or changing tabs.
+  function recapBuckets(forCards = false) {
     grouping.sync();
-    const paths = new Map(host.rows().map(r => [r.source_id, r.category]));
+    const paths = forCards ? null : new Map(host.rows().map(r => [r.source_id, r.category]));
     const buckets = new Map();
     for (const r of data.entries) {
-      const category = paths.get(r.source_id) || r.topic.split("/");
-      if (!all && !grouping.inside(category)) continue;
-      const item = grouping.root(category);
+      const category = paths?.get(r.source_id) || r.topic.split("/");
+      if (!forCards && !grouping.inside(category, r.group_topic)) continue;
+      const topic = r.group_topic;
+      const item = topic && (forCards || grouping.atGroups())
+        ? { topic, group: topic.slice("group:".length), name: topics.name(topic), ...topics.artwork(topic) }
+        : grouping.root(category);
       if (!buckets.has(item.topic)) buckets.set(item.topic, { ...item, rows: [], picks: [] });
       const bucket = buckets.get(item.topic);
       bucket.rows.push(r);
@@ -487,7 +493,7 @@ function createRecap(host) {
   }
   function compute() {
     const months = Object.keys(data.month_counts);
-    const previous = grouping.byProject() && data.previous;
+    const previous = (data.grouped ? grouping.atGroups() : grouping.byProject()) && data.previous;
     const field = dayMode() ? "days" : "count";
     for (const g of groups) {
       g.count = weight(g.rows);
@@ -570,7 +576,7 @@ function createRecap(host) {
     card.onclick = () => details(g);
     const top = el("div", "card-top", null, card);
     const title = el("h3", "", g.name, top);
-    title.title = g.topic;
+    title.title = g.group === undefined ? g.topic : g.name;
     el(
       "span",
       "subcount",
@@ -653,10 +659,10 @@ function createRecap(host) {
   };
   function caseArticle(item, parent) {
     const section = el("article", "case", null, parent);
-    tone(section, identity(item.topic));
+    tone(section, topics.artwork(item.group_topic || item.topic));
     const meta = el("div", "meta", null, section);
     el("b", "kind", t(...changes[item.change]), meta);
-    el("span", "", item.topic.replace(/^Projects\//, ""), meta);
+    el("span", "", topics.context(item), meta).title = item.topic;
     el("span", "review", t(states[item.review_state], englishStates[item.review_state]), meta);
     el("h4", "", item.title, section);
     sourceButtons(item, section);
@@ -741,18 +747,19 @@ function createRecap(host) {
       for (const id of year.representative_ids) {
         const item = data.portfolio.cases.find((c) => c.case_id === id);
         const pick = el("details", "", null, featured);
-        const title = item.topic.replace(/^Projects\//, "") + " · " + item.title;
+        const title = topics.context(item) + " · " + item.title;
         el("summary", "", title, pick);
         caseArticle(item, pick);
       }
     }
     if (year.top_projects.length) {
-      const projects = block(t("후보가 많은 프로젝트", "Projects by candidate count"));
+      const projects = block(data.grouped ? t("후보가 많은 그룹", "Groups by candidate count")
+        : t("후보가 많은 프로젝트", "Projects by candidate count"));
       for (const p of year.top_projects)
         el(
           "p",
           "",
-          p.topic.replace(/^Projects\//, "") + " · " + number(p.candidates) + t("건", " candidates"),
+          topics.name(p.topic) + " · " + number(p.candidates) + t("건", " candidates"),
           projects,
         );
     }
@@ -767,7 +774,7 @@ function createRecap(host) {
         parent,
       );
     for (const s of year.statements) {
-      const article = block(s.topic.replace(/^Projects\//, ""));
+      const article = block(topics.context(s));
       for (const [title, value] of [
         [t("커리어 문장", "Career statement"), s.career_statement],
         [t("내 역할", "My role"), s.role],
@@ -891,6 +898,7 @@ function createRecap(host) {
           const item = el("article", row === focus ? "selected" : "", null, list);
           const meta = el("div", "meta", null, item);
           decorate(meta, row);
+          if (row.group_topic) el("span", "", topics.context(row), meta).title = row.topic;
           if (row.review_state !== "confirmed")
             el("span", "review", t(states[row.review_state], englishStates[row.review_state]), meta);
           el("h4", "", row.title, item);
@@ -1125,11 +1133,13 @@ function createRecap(host) {
           ? t("월별 대표 후보를 모았습니다.", "Highlights are collected from each month.")
           : t("프로젝트당 최대 3건을 선별합니다.", "Up to three highlights per project.")) +
         t(" 직접 검토한 사례만 확정으로 표시합니다.", " Only cases you confirm count as confirmed.");
-    if (!grouping.byProject()) {
+    if (data.grouped || !grouping.byProject()) {
       const total = groups.reduce((n, g) => n + g.rows.length, 0);
+      const selection = data.grouped
+        ? t("그룹별로 매월 최대 3건을 대표 후보로 선별합니다.", "Up to three highlights per group each month.")
+        : t("프로젝트별로 매월 최대 3건을 대표 후보로 선별합니다.", "Up to three highlights per project each month.");
       $("caption").textContent = t("후보 " + number(total) + "건 · ", number(total) + " candidates · ") +
-        (isMap && dayMode() ? t("각 항목 안에서 같은 날짜는 한 번만 세요.", "Days count once within each item.") :
-          t("대표 후보와 실적은 원래 프로젝트 기준입니다.", "Highlights and credits retain their original projects."));
+        selection + (isMap && dayMode() ? t(" 각 항목에서 같은 날은 한 번만 셉니다.", " Days count once within each item.") : "");
     }
     board.scrollLeft = 0;
     updateArrows();
@@ -1148,12 +1158,12 @@ function createRecap(host) {
     icon,
     mark,
     tone,
-    identity,
+    topics,
     number,
     label,
     fullLabel,
     report: () => data,
-    groups: () => grouping.context() ? recapBuckets(true) : groups,
+    groups: () => data.grouped ? recapBuckets(true) : groups,
     check: host.check,
     change: async (period) => {
       await load(period);
@@ -1276,7 +1286,6 @@ function createRecap(host) {
       (!terms[0] || terms.every((term) => [r.title, r.date, ...r.category, ...grouping.terms(r.category)]
         .join(" ").toLowerCase().includes(term)))
     ).sort((a, b) => b.date.localeCompare(a.date));
-    dashboard.summary(rows);
     const crumbs = $("crumbs");
     crumbs.replaceChildren();
     grouping.crumbs(crumbs, () => drill([]));
@@ -1304,6 +1313,7 @@ function createRecap(host) {
       buckets.get(item.topic).rows.push(row);
     }
     groups = [...buckets.values()];
+    dashboard.summary(rows, grouping.atGroups() ? groups.length : undefined);
     grouping.separate(groups);
     const months = [...new Set(dates.map((d) => d.slice(0, 7)))].slice(0, 12).reverse();
     data = { entries: rows, annual: true, month_counts: Object.fromEntries(months.map((m) => [m, 0])) };

@@ -24,7 +24,8 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
   const waiting = () => Boolean(active || holding);
   const hasResults = captions.length > 2;
   const marks = labels.some(list => list.length) ? createProjectMarks() : null;
-  const displayName = topic => topic.replace(/^Projects\//, "");
+  const displayName = topic => typeof topic === "string" ? topic.replace(/^Projects\//, "")
+    : topic.name || t("미분류", "Ungrouped");
   const seen = new Set();
   const names = english
     ? ["Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review"]
@@ -223,7 +224,7 @@ function playStories(stage, cues, english = false, labels = [], captions = []) {
     }
   }
   function projectIcon(parent, topic) {
-    const id = marks.identity(topic);
+    const id = topic.color == null ? marks.identity(topic.topic || topic) : topic;
     marks.tone(parent, id);
     marks.mark(parent, id);
   }

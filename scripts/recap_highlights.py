@@ -4,6 +4,8 @@ from collections import defaultdict
 import re
 from unicodedata import normalize
 
+from dashboard_groups import bucket
+
 
 # Only metadata signals are exposed. A linked file or commit is not validation.
 KINDS = {
@@ -99,7 +101,8 @@ def _select(rows, entries, linked):
         entry = entries[sid]
         score, reasons = _signals(row, entry)
         if score:
-            topic = tuple(entry["primary_category"][2:])
+            # Projects with the same subtopic are distinct evidence within a shared group.
+            topic = tuple(entry["primary_category"][0 if "group_topic" in row else 2:])
             title = " ".join(normalize("NFKC", row["title"]).casefold().split())
             ranked.append((score, reasons, topic, title, row))
 
@@ -126,11 +129,12 @@ def _select(rows, entries, linked):
 
 
 def arrange(result, entries, linked=()):
-    """Keep every eligible row alongside the per-project shortlist."""
+    """Keep every eligible row alongside the shortlist for its current group or project."""
     groups = defaultdict(list)
     linked = set(linked)
     for row in result["entries"]:
-        groups[row["topic"]].append(row)
+        row.pop("selection_reasons", None)
+        groups[bucket(row)].append(row)
         linked.update(set(row.get("sources", ())) - {row["source_id"]})
     order = sorted(groups, key=lambda name: (-len(groups[name]), name.casefold(), name))
     picks = [_select(groups[name], entries, linked) for name in order]

@@ -40,6 +40,58 @@ def preferences(vault, rows):
     return _visible(config, _paths(rows))
 
 
+def category(entry):
+    """Use the same path in the editor and in recaps, excluding an entry-title leaf."""
+    paths = entry.get("matched_categories") or []
+    primary = entry.get("primary_category") or (
+        paths[0]["path"] if paths else (entry.get("source_heading_path") or [])[:-1])
+    if len(primary) > 2 and primary[-1] == entry.get("source_heading"):
+        primary = primary[:-1]
+    return list(primary)
+
+
+class RecapGroups:
+    """Resolve one settings snapshot, only for rows that passed the recap's privacy checks."""
+
+    def __init__(self, db):
+        config = _read(db)
+        self.groups = {g["id"]: {k: g[k] for k in ("name", "color", "shape")} for g in config["groups"]}
+        self.rules = config["rules"]
+        self.aliases = config["aliases"]
+        self.cache = {}
+
+    def _resolve(self, path):
+        if path not in self.cache:
+            keys = visibility.topic_keys(path)
+            # Empty is an explicit override. A deeper override always wins.
+            group = next((self.rules[k] for k in reversed(keys) if k in self.rules), "")
+            alias = self.aliases.get(keys[min(2, len(keys)) - 1]) if keys else None
+            self.cache[path] = group, alias
+        return self.cache[path]
+
+    def apply(self, report, rows, entries):
+        if not self.groups and not self.aliases:
+            return
+        labels = {}
+        for row in rows:
+            path = category(entries[row["source_id"]])
+            group, alias = self._resolve(tuple(path))
+            if alias:
+                labels[row["topic"]] = dict(name=alias)
+            if self.groups:
+                topic = row["group_topic"] = "group:" + group
+                labels[topic] = self.groups.get(group, dict(name="", shape=1, color=10))
+        if self.groups:
+            report["grouped"] = True
+        if self.groups or labels:
+            report["topic_labels"] = labels
+
+
+def bucket(row):
+    """The display identity is separate from the original, filterable project path."""
+    return row.get("group_topic", row["topic"])
+
+
 def _require(condition):
     if not condition:
         raise ReviewError("Invalid dashboard groups.")

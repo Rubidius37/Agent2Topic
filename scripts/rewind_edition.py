@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import date
 import re
 
+from dashboard_groups import bucket, category
 import recap_highlights
 import recording_queue as queue
 import visibility
@@ -69,15 +70,20 @@ def remember(vault, year, revision):
         visibility.put(db, "rewind_opened", dates)
 
 
-def _contents(eligible, entries, leaders):
+def _contents(eligible, entries, leaders, labels=None):
     """Count each eligible record once, without journal titles or identifiers."""
     chapters = {name: defaultdict(list) for name in leaders}
+    labels = labels or {}
     for row in eligible:
-        topic = row["topic"]
+        topic = bucket(row)
         if topic not in chapters:
             continue
-        path = entries[row["source_id"]]["primary_category"]
-        branch = " / ".join(path[2:]) if "/".join(path[:2]) == topic else ""
+        path = category(entries[row["source_id"]])
+        parts = path[2:] if "/".join(path[:2]) == row["topic"] else []
+        if "group_topic" in row:
+            project = labels.get(row["topic"], {}).get("name") or row["topic"].removeprefix("Projects/")
+            parts = [project, *parts]
+        branch = " / ".join(parts)
         chapters[topic][branch].append(row["date"])
     return {topic: [
         dict(branch=key, records=len(dates), days=len(set(dates)), start=min(dates), end=max(dates))
@@ -106,9 +112,7 @@ def attach(report, rows, entries):
     # A late-December entry must not displace a highlight from the edition.
     groups = defaultdict(list)
     for r in eligible:
-        item = r.copy()
-        item.pop("selection_reasons", None)
-        groups[r["date"][:7]].append(item)
+        groups[r["date"][:7]].append(r.copy())
     highlights = 0
     for group in groups.values():
         part = {"entries": group}
@@ -117,14 +121,24 @@ def attach(report, rows, entries):
     calendar = sorted({r["date"] for r in eligible})
     activity = defaultdict(set)
     for row in eligible:
-        activity[row["topic"]].add(row["date"])
-    counts = dict(Counter(row["topic"] for row in eligible))
+        activity[bucket(row)].add(row["date"])
+    counts = dict(Counter(bucket(row) for row in eligible))
     days = {k: len(v) for k, v in activity.items()}
+    labels = report.get("topic_labels", {})
+    leaders = _leaders(days, counts)
     report["rewind_counts"] = dict(period=year, active_days=len(calendar),
         calendar_days=calendar, project_days=days,
         month_counts={m: months[m] for m in report["month_counts"]},
-        project_counts=counts, book_pages=_contents(eligible, entries, _leaders(days, counts)),
+        project_counts=counts, book_pages=_contents(eligible, entries, leaders, labels),
         highlight_count=highlights)
+    # A late or excluded project's alias must not enter an earlier edition.
+    visible = set(leaders)
+    for story in report["wrapped_stories"]:
+        visible.update(story["topics"][:4])
+    if report.get("grouped"):
+        report["rewind_counts"]["grouped"] = True
+    if visible.intersection(labels):
+        report["rewind_counts"]["topic_labels"] = {k: v for k, v in labels.items() if k in visible}
 
 
 def personal_edition(report):
@@ -148,4 +162,4 @@ def personal_edition(report):
                 record_count=sum(counts.values()), calendar_days=report["calendar_days"],
                 leaders=[dict(topic=k, active_days=days[k], record_count=counts[k]) for k in leaders],
                 book_pages=report.get("book_pages", {}),
-                stories=stories)
+                stories=stories, **{k: report[k] for k in ("grouped", "topic_labels") if k in report})

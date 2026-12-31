@@ -73,24 +73,25 @@ _RING = [(cos(i*tau/112), sin(i*tau/112)) for i in range(113)]
 
 
 def _english(kind, values, year, stats, length):
+    unit = "group" if stats.get("grouped") else "project"
     if kind == "title":
         return year, "Rewind", f"Through Dec 20 · {stats['days']:,} active days · {length} stories"
     if kind == "closing":
         return year + " in review", "That’s a wrap", f"{stats['days']:,} days · {sum(stats['months']):,} records"
     a = values[0]
     if kind == "streak":
-        return "How long did the streak last?", f"{a} days", "Most consecutive days on the same project"
+        return "How long did the streak last?", f"{a} days", f"Most consecutive days on the same {unit}"
     if kind == "overtake":
         return "Who took the lead?", f"Month {a}", f"Candidates in months {a-1} and {a}"
     if kind == "duet":
-        return "Two projects in tandem", f"{a} of {values[1]} days", "Shared days for the less frequent project"
+        return f"Two {unit}s in tandem", f"{a} of {values[1]} days", f"Shared days for the less frequent {unit}"
     if kind == "signature":
         names = ("Experiment", "Measurement", "Feature", "Bug fix", "Decision", "Release", "Review")
         return "Your most frequent activity?", names[a], f"{values[1]} of {values[2]} active days"
     if kind == "crossroads":
-        return "Projects in a single day", f"{a} projects", f"Days with this many projects · {values[1]}"
+        return f"{unit.title()}s in a single day", f"{a} {unit}s", f"Days with this many {unit}s · {values[1]}"
     if kind == "return":
-        return "A comeback after…", f"{a} days", "Days between records on the same project"
+        return "A comeback after…", f"{a} days", f"Days between records on the same {unit}"
     if kind == "debut":
         return "A late arrival", f"{values[1]:,} records", f"Recorded on {a} days since its first appearance this year"
     if kind == "records":
@@ -116,7 +117,7 @@ def captions(stats, *, english=False):
         elif kind == "days":
             lines = "기록을 남긴 날", f"{values[0]:,}일", "같은 날짜의 기록은 한 번만 셌어요"
         else:
-            lines = _caption(kind, values)
+            lines = _caption(kind, values, grouped=stats.get("grouped", False))
         question, answer, detail = lines
         caption = dict(kind=kind, chapter=chapter, ink=ink, primary=primary,
                        question=question, answer=answer, detail=detail)

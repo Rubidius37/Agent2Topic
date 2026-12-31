@@ -8,6 +8,7 @@ const vm = require("node:vm");
 class Element {
   constructor(tag) {
     this.tag = tag;
+    if (tag === "input") this.value = "";
     this.parentElement = {};
     this.children = [];
     this.className = "";
@@ -61,6 +62,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     ? privacy.movie(JSON.parse(options.body)) : ({
     ok: true,
     json: async () => url.startsWith("/api/rewind/edition?") ? privacy.edition
+      : url === "/api/groups" ? privacy.saveGroups(JSON.parse(options.body))
       : url === "/api/rewind/open" ? {status:"opened",year:JSON.parse(options.body).year}
       : url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
       : url === "/api/version" ? release : url === "/api/visibility"
@@ -189,6 +191,7 @@ test("group, project and topic maps assign each visible record once and keep dir
   const names = () => Array.from(ui.list.children, r => r.querySelector(".p-name").textContent);
   assert.deepEqual(names(),["Research","Ungrouped","Tools"]);
   assert.equal(ui["home-heading"].textContent,"Group map");
+  assert.equal(ui["dash-cards"].children[2].children[0].children.at(-1).textContent,"Groups");
   ui.list.children[0].onclick();
   assert.deepEqual(names(),["Notebook","Beta"]);
   ui.list.children[0].onclick();
@@ -226,6 +229,114 @@ test("recap grouping cannot add dashboard-only records or drop a selected group'
   assert.equal(ui.list.children.length,1);
   ui["by-topic"].onclick();
   assert.equal(ui.list.children.length,2);
+});
+
+const childrenText = node => [node.textContent, ...node.children.map(childrenText)].join(" ");
+
+test("saving groups refetches monthly selections and cards keep their group scope after a drill-down", async () => {
+  const opt = testHierarchy();
+  let saved = false, requests = 0;
+  const ui = await recapPage({...opt,search:"?period=2024-02&view=grid",
+    saveGroups(draft) {
+      saved = true;
+      assert.equal(draft.visibility, 0);
+      assert.equal(draft.rules.find(r => r.path[2] === "Build").group, "ga");
+      return {visibility:0, grouping:{...draft,revision:2}};
+    },
+    recap() {
+      requests++;
+      const data = boardData();
+      data.grouped = true;
+      data.topic_labels = {"group:ga":opt.grouping.groups[0], "group:gb":opt.grouping.groups[1],
+        "Projects/Alpha":{name:"Notebook"}};
+      data.entries = data.entries.slice(0,2).map((r,i)=>({...r, topic:"Projects/Alpha",
+        group_topic: !saved && i ? "group:gb" : "group:ga",
+        selection_reasons:saved && i ? undefined : r.selection_reasons}));
+      data.candidate_count = 2;
+      data.project_count = data.highlight_count = saved ? 1 : 2;
+      return data;
+    }
+  });
+  assert.match(ui.caption.textContent,/three highlights per group/);
+  assert.equal(ui.board.children.length,2);
+  ui["manage-groups"].onclick();
+  const dialog = ui["group-editor"];
+  const list = dialog.querySelector(".ge-body").querySelector(".ge-projects").querySelector(".ge-list");
+  list.children[0].querySelector(".ge-name").querySelector(".ge-expand").onclick();
+  const assign = list.children[1].children.at(-1);
+  assign.value = "ga";
+  assign.onchange();
+  await dialog.querySelector(".ge-footer").querySelector(".solid").onclick();
+  await nextFrame();
+  assert.equal(dialog.open,false);
+  assert.equal(requests,2);
+  assert.equal(ui.board.children.length,1);
+  assert.equal(ui.metrics.children[0].children[0].textContent,"1");
+  ui.board.children[0].onclick();
+  assert.match(childrenText(ui.board),/Notebook/);
+  ui["wrapped-open"].onclick();
+  assert.match(childrenText(ui["w-body"]),/Groups/);
+  ui.wrapped.onkeydown({key:"ArrowRight",preventDefault(){}});
+  assert.match(childrenText(ui["w-body"]),/Research.*100\.0%/);
+  ui.wrapped.onkeydown({key:"ArrowRight",preventDefault(){}});
+  assert.match(childrenText(ui["w-body"]),/Research \/ Notebook/);
+  assert.equal(requests,2);
+});
+
+test("grouped cards rotate through groups before repeats and honor the monthly shortlist", async () => {
+  const opt = testHierarchy(), data = boardData();
+  data.grouped = true;
+  data.topic_labels = {"group:ga":opt.grouping.groups[0], "group:gb":opt.grouping.groups[1]};
+  data.entries = ["Skipped", "First", "Second", "Third", "Other"].map((title,i)=>({
+    ...data.entries[i], title, group_topic:i===4 ? "group:gb" : "group:ga",
+    review_state:i===4 ? "candidate" : "confirmed", selection_reasons:i ? ["verification"] : undefined
+  }));
+  data.candidate_count = 5;
+  data.highlight_count = 4;
+  const ui = await recapPage({...opt,search:"?period=2024-02",recap:data});
+  ui["wrapped-open"].onclick();
+  const next = () => ui.wrapped.onkeydown({key:"ArrowRight",preventDefault(){}});
+  next();
+  for (const expected of ["First", "Other", "Second"]) {
+    next();
+    assert.match(childrenText(ui["w-body"]), new RegExp(expected));
+  }
+});
+
+test("annual review and private stories show grouped selections, alias, and the ungrouped bucket", async () => {
+  const opt = testHierarchy(), data = boardData("2024");
+  data.grouped = true;
+  data.topic_labels = {"group:ga":opt.grouping.groups[0], "group:":{name:"",color:10,shape:1},
+    "Projects/Alpha":{name:"Notebook"}};
+  const context = {topic:"Projects/Alpha",group_topic:"group:ga"};
+  data.entries = data.entries.map((r,i)=>({...r,...context,group_topic:i ? "group:" : "group:ga"}));
+  data.portfolio = { case_count: 1, credited_count: 1, changes: {}, cases: [
+    {...context, case_id:"id", title:"Sample", revision:1, change:"new", review_state:"confirmed",
+      credited_here:true, credit_period:"2024-12", origin_period:"2024-Q4", sources:["0"],
+      source_dates:{"0":"2024-12-15"}, added_sources:[], changed_sources:[], document:[]}
+  ]};
+  data.annual = {year:"2024", credited_count:1, recorded_months:1, evidence_count:1,
+    unknown_months:[], representative_ids:["id"], top_projects:[{topic:"group:",candidates:22}],
+    months:Object.entries(data.month_counts).map(([month,records])=>({month,records,credited:0,status:"unknown"})),
+    statements:[{...context,case_id:"id",sources:["0"],career_statement:"Reviewed"}],
+    metrics:[], corrections:[], manual_sources:[]};
+  data.wrapped_stories = [
+    {kind:"streak",topics:["group:ga"],dates:["2024-12-01","2024-12-07"],days:7,examples:["0"]},
+    {kind:"overtake",topics:["group:ga","group:"],dates:[],examples:[],month:4,before:[13,8],after:[6,22]},
+  ];
+  const ui = await recapPage({...opt,search:"?period=2024",recap:data});
+  assert.match(childrenText(ui.metrics),/Groups/);
+  ui.portfolio.onclick();
+  assert.match(childrenText(ui.entries),/Research \/ Notebook · Sample/);
+  assert.match(childrenText(ui.entries),/Groups by candidate count.*Ungrouped · 22 candidates/);
+  assert.doesNotMatch(childrenText(ui.entries),/group:/);
+  ui.close.onclick();
+  ui["wrapped-open"].onclick();
+  ui.wrapped.onkeydown({key:"ArrowRight",preventDefault(){}});
+  assert.match(childrenText(ui["w-body"]),/Which group.*Research \/ Notebook/);
+  ui.wrapped.onkeydown({key:"ArrowRight",preventDefault(){}});
+  assert.match(childrenText(ui["w-body"]),/Research.*Ungrouped/);
+  assert.doesNotMatch(childrenText(ui["w-body"]),/group:/);
 });
 
 test("home filters and drills down without opening the entire daily file", async () => {
@@ -543,7 +654,8 @@ test("private movie waits for choices and complete results, with uninterrupted m
   ];
   const captions = [{kind:"title"}, {kind:"streak",answer:"7 days",values:[7]},
     {kind:"overtake",bars:["9 → 3", "4 → 5"]}, {kind:"signature"}, {kind:"duet"}, {kind:"closing"}];
-  const labels = [["Projects/A"], ["Projects/A", "Projects/B"], [], ["Projects/B", "Projects/A"]];
+  const labels = [["Projects/A"], [{topic:"Projects/A",name:"Notebook"},
+    {topic:"group:ga",name:"Research",color:3,shape:6}], [], ["Projects/B", "Projects/A"]];
   vm.runInNewContext(player + "\nplayStories(stage, cues, true, labels, captions);", {
     document, window, stage, cues, captions, labels,
     requestAnimationFrame(fn) { frames.set(++serial, fn); return serial; },
@@ -650,7 +762,7 @@ test("private movie waits for choices and complete results, with uninterrupted m
   compareMark(bars.children[0].children[0].children[0]);
   assert.match(bars.children[0].children[1].textContent,/Month 3/);
   bars.children[0].onclick();
-  assert.match(feedback.textContent,/B took the lead/);
+  assert.match(feedback.textContent,/Research took the lead/);
   assert.match(bars.children[0].children[1].textContent,/Month 4/);
   at(10);
   assert.equal(copy.children.at(-1).children[1].textContent,"4 → 5");

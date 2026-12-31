@@ -216,9 +216,7 @@ def _home_row(state, sid, entry):
             or state.hidden(sid, [primary, heading, *paths], entry.get("session"))):
         return None
     title = entry.get("source_heading") or ""
-    category = list(primary)
-    if len(category) > 2 and category[-1] == title:
-        category.pop()
+    category = dashboard_groups.category(entry)
     return dict(source_id=sid, title=title, date=entry.get("date") or "", category=category)
 
 

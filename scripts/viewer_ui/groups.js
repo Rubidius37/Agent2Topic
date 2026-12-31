@@ -24,15 +24,15 @@ function createGrouping({ $, el, t, icon, identity, mark, tone, host, change }) 
     if (view == null || (!byId.size && view === "group")) view = byId.size ? "group" : "project";
     if (selected && !byId.has(selected)) selected = null;
   }
-  function choose(next, id = null) {
+  function choose(next, id = null, saved = false) {
     view = next;
     selected = id;
-    change();
+    change(saved);
   }
   const groupName = id => byId.get(id)?.name || ungrouped();
   const projectName = path => aliases.get(key(project(path))) || title(project(path));
   const atGroups = () => view === "group" && selected === null;
-  const inside = path => selected === null || groupId(path, rules) === selected;
+  const inside = (path, bucket) => selected === null || (bucket ? bucket === "group:" + selected : groupId(path, rules) === selected);
   const terms = path => [projectName(path), ...(byId.size ? [groupName(groupId(path, rules))] : [])];
   const rootTitle = () => view === "topic" ? t("주제 지도", "Topic map") :
     atGroups() ? t("그룹 지도", "Group map") : t("프로젝트 지도", "Project map");
@@ -130,8 +130,8 @@ function createGrouping({ $, el, t, icon, identity, mark, tone, host, change }) 
     const header = el("div", "ge-head", null, dialog);
     const copy = el("div", "", null, header);
     el("h2", "", t("그룹 관리", "Manage groups"), copy).id = "group-title";
-    el("p", "", t("프로젝트를 그룹으로 끌어 놓거나 목록에서 선택하세요. 원본 분류와 일지는 유지됩니다.",
-      "Drag projects onto groups or use the menus. Source categories and journals stay intact."), copy);
+    el("p", "", t("프로젝트를 끌어 놓거나 목록에서 선택하세요. 저장하면 원본 일지는 그대로 두고 대표 후보와 연말 결산을 그룹별로 다시 계산합니다.",
+      "Drag projects or use the menus. Saving recalculates highlights and Rewind by group. Source journals stay intact."), copy);
     const close = button(header, "", "ic", () => dialog.close());
     close.setAttribute("aria-label", t("닫기", "Close"));
     icon(close, "close");
@@ -344,7 +344,7 @@ function createGrouping({ $, el, t, icon, identity, mark, tone, host, change }) 
         draft.aliases = [...labels].map(([k, name]) => ({ path: JSON.parse(k), name }));
         await host.saveGroups(draft);
         dialog.close();
-        choose(draft.groups.length ? "group" : "project");
+        choose(draft.groups.length ? "group" : "project", null, true);
       } catch (error) {
         status.textContent = error.message === "409"
           ? t("다른 곳에서 변경했습니다. 새로고침 후 다시 시도하세요.", "Settings changed. Reload and try again.")
@@ -359,7 +359,7 @@ function createGrouping({ $, el, t, icon, identity, mark, tone, host, change }) 
     dialog.showModal();
   }
 
-  return { sync, controls, crumbs, inside, root, rootTitle, separate, projectName, terms,
+  return { sync, controls, crumbs, inside, root, rootTitle, separate, projectName, terms, atGroups,
     reset: () => { selected = null; },
     enter: id => choose("group", id),
     context: () => selected === null ? "" : groupName(selected),

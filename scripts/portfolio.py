@@ -5,7 +5,9 @@ The generated document is structured text, never executable markup or a public e
 """
 
 from collections import Counter
+from itertools import chain
 
+from dashboard_groups import bucket
 import recap
 
 
@@ -126,10 +128,13 @@ def preview(batch, period):
     rows = [r for part in reversed(parts) for r in part["entries"]]
     totals = {key: sum(p[key] for p in parts) for key in
               ("record_count", "candidate_count", "highlight_count", "confirmed_cases", "active_days")}
-    counts = Counter(r["topic"] for r in rows)
+    counts = Counter(bucket(r) for r in rows)
     pending = recap.pending_count(batch.pending, period, (), batch.access, batch.entries, through=batch.through)
     result = dict(status="ok", period=period.label, entries=rows, **totals,
                   month_counts={p["period"]: p["record_count"] for p in parts},
                   project_counts=dict(counts), project_count=len(counts), pending_in_scope=pending,
                   portfolio=build(batch, period, rows))
+    # A saved case may originate outside this period. Use its own primary source,
+    # not the date or group of a later verification or linked piece of evidence.
+    batch.grouping.apply(result, chain(rows, result["portfolio"]["cases"]), batch.entries)
     return result, parts

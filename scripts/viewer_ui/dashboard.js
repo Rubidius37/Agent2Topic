@@ -97,7 +97,7 @@ function createDashboard({$, t, el, icon, number, label, fullLabel, quantity, lo
     }
   }
 
-  function summary(rows) {
+  function summary(rows, groupCount) {
     const dates = [...new Set(rows.map(r=>r.date).filter(d=>d && !d.startsWith("0000")))].sort();
     let longest = 0, run = 0, previous;
     for (const day of dates) {
@@ -111,7 +111,8 @@ function createDashboard({$, t, el, icon, number, label, fullLabel, quantity, lo
     const values = [
       ["book", t("기록 수","Records"), rows.length],
       ["calendar", t("활동일","Active days"), dates.length],
-      ["tiles", t("프로젝트","Projects"), new Set(rows.map(r=>r.category.slice(0,2).join("/"))).size],
+      ["tiles", groupCount == null ? t("프로젝트","Projects") : t("그룹","Groups"),
+        groupCount ?? new Set(rows.map(r=>r.category.slice(0,2).join("/"))).size],
       ["launch", t("최장 연속 기록","Longest streak"), longest]
     ];
     for (const [shape,title,count] of values) {

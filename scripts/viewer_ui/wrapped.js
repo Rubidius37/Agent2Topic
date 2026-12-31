@@ -6,7 +6,7 @@ function createWrapped({
   icon,
   mark,
   tone,
-  identity,
+  topics: labels,
   number,
   label,
   fullLabel,
@@ -166,7 +166,8 @@ function createWrapped({
     const picks = data.annual?.representative_ids || [];
     const chosen = new Set();
     pages = [overview];
-    if (groups().length) pages.push(projects);
+    const ranked = groups();
+    if (ranked.length) pages.push(card => projects(card, ranked));
     function add(item) {
       if (!item || chosen.has(item.case_id) || pages.length >= 5 || item.review_state === "needs_review")
         return;
@@ -174,8 +175,24 @@ function createWrapped({
       pages.push((card) => story(card, item));
     }
     for (const id of picks) add(shortlist.get(id));
+    if (data.grouped) {
+      // Respect the server's monthly shortlist. Give each group a card before repeating one.
+      const eligible = data.portfolio ? cases : cases.filter(c => c.selection_reasons?.length);
+      const featured = new Set([...chosen].map(id => shortlist.get(id).group_topic));
+      const ordered = [
+        ...eligible.filter(c => c.review_state === "confirmed"),
+        ...ranked.flatMap(g => g.picks.map(row => shortlist.get(row.source_id))),
+      ];
+      for (const item of ordered) {
+        if (!item || item.review_state === "needs_review" || featured.has(item.group_topic)) continue;
+        add(item);
+        featured.add(item.group_topic);
+      }
+      for (const item of ordered) add(item);
+      return;
+    }
     for (const item of cases) if (item.review_state === "confirmed") add(item);
-    for (const g of groups()) if (g.picks.length) add(shortlist.get(g.picks[0].source_id));
+    for (const g of ranked) if (g.picks.length) add(shortlist.get(g.picks[0].source_id));
   }
   function eyebrow(card, text) {
     const tag = el("div", "w-tag", null, card);
@@ -196,7 +213,10 @@ function createWrapped({
   }
   function discoveries(card, fact) {
     const { kind, topics, dates } = fact;
-    const names = topics.map((topic) => topic.replace(/^Projects\//, ""));
+    const names = topics.map(labels.name);
+    const grouped = report().grouped;
+    const unit = grouped ? t("그룹", "group") : t("프로젝트", "project");
+    const which = grouped ? "그룹은?" : "프로젝트는?";
     const date = (iso) => t(Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8)) + "일", iso);
     const days = (n) => number(n) + t("일", " days");
     const activityNames = {
@@ -205,13 +225,13 @@ function createWrapped({
       decision: t("의사 결정", "Decision"), release: t("배포", "Release"), review: t("검토", "Review"),
     };
     const themes = {
-      streak: [0, t("올해의 집념", "On a roll"), t("하루도 빠짐없이 기록한 프로젝트는?", "Which project had the longest streak?")],
+      streak: [0, t("올해의 집념", "On a roll"), t("하루도 빠짐없이 기록한 " + which, "Which " + unit + " had the longest streak?")],
       overtake: [3, t("순위 역전", "A new leader"), t("월간 1위가 바뀐 순간은?", "When did the monthly lead change?")],
-      duet: [2, t("올해의 단짝", "In tandem"), t("가장 자주 같은 날 등장한 두 프로젝트는?", "Which projects shared the most days?")],
+      duet: [2, t("올해의 단짝", "In tandem"), t("가장 자주 같은 날 등장한 두 " + which, "Which " + unit + "s shared the most days?")],
       signature: [1, t("기록 습관", "Your signature"), t("어떤 활동이 가장 자주 등장했을까요?", "Which activity appeared on the most days?")],
-      crossroads: [9, t("교차점", "Crossroads"), t("하루에 몇 개의 프로젝트까지 기록했을까요?", "How many projects fit in a single day?")],
-      return: [5, t("다시 만난 프로젝트", "The comeback"), t("가장 긴 공백 뒤에 돌아온 프로젝트는?", "What came back after the longest break?")],
-      debut: [0, t("새로 등장한 이름", "A late arrival"), t("올해 기록에 뒤늦게 합류한 프로젝트는?", "Which project made a late entrance this year?")],
+      crossroads: [9, t("교차점", "Crossroads"), t("하루에 몇 개의 " + unit + "까지 기록했을까요?", "How many " + unit + "s fit in a single day?")],
+      return: [5, t("다시 만난 " + unit, "The comeback"), t("가장 긴 공백 뒤에 돌아온 " + which, "What came back after the longest break?")],
+      debut: [0, t("새로 등장한 이름", "A late arrival"), t("올해 기록에 뒤늦게 합류한 " + which, "Which " + unit + " made a late entrance this year?")],
     };
     const [color, name, question] = themes[kind];
     card.classList.add("w-discovery");
@@ -229,7 +249,7 @@ function createWrapped({
     const note = (v) => el("p", "", v, answer);
     function project(i, parent = answer) {
       const line = el("div", "w-name", null, parent);
-      mark(line, identity(topics[i]));
+      mark(line, labels.artwork(topics[i]));
       el("b", "", names[i], line);
       return line;
     }
@@ -255,15 +275,15 @@ function createWrapped({
         for (const counts of [fact.before, fact.after])
           el("b", counts[i] > counts[1-i] ? "won" : "", number(counts[i]), grid);
       }
-      note(t("두 프로젝트가 모두 등장한 연속 두 달의 단독 1위를 비교했어요.",
-             "The lead changed between adjacent months with both projects present."));
+      note(t("두 " + unit + " 모두 등장한 연속 두 달의 단독 1위를 비교했어요.",
+             "The lead changed between adjacent months with both " + unit + "s present."));
     } else if (kind === "duet") {
       project(0);
       project(1);
       value(t(days(fact.days) + " 중 " + days(fact.shared), fact.shared + " of " + days(fact.days)));
       dots(fact.shared, fact.days);
-      note(t("첫 프로젝트의 기록일 중 두 프로젝트가 함께 등장한 날이에요.",
-             "Days with both projects out of all days with the first."));
+      note(t("첫 " + unit + "의 기록일 중 두 " + unit + " 모두 등장한 날이에요.",
+             "Days with both " + unit + "s out of all days with the first."));
     } else if (kind === "signature") {
       el("div", "w-name", activityNames[fact.activity], answer);
       value(t(days(fact.total) + " 중 " + days(fact.days), fact.days + " of " + days(fact.total)));
@@ -271,7 +291,7 @@ function createWrapped({
       note(t("활동 유형 7개를 비교했어요. 같은 유형은 하루에 한 번만 셌어요.",
              "Seven activity types, each counted once per day."));
     } else if (kind === "crossroads") {
-      value(number(fact.count) + t("개", " projects"));
+      value(number(fact.count) + t("개", " " + unit + "s"));
       note(date(dates[0]) + (fact.occurrences > 1
         ? t(" 외 " + days(fact.occurrences - 1) + "도 같은 기록이에요.", " · " + days(fact.occurrences) + " tied.")
         : ""));
@@ -282,8 +302,8 @@ function createWrapped({
       project(0);
       value(days(fact.gap) + t(" 공백", " away"));
       note(date(dates[0]) + " → " + date(dates[1]));
-      note(t("두 날짜 사이에 이 프로젝트의 기록이 없었어요.",
-             "No records for this project between those dates."));
+      note(t("두 날짜 사이에 이 " + unit + "의 기록이 없었어요.",
+             "No records for this " + unit + " between those dates."));
     } else {
       project(0);
       value(date(dates[0]));
@@ -294,7 +314,7 @@ function createWrapped({
     el("summary", "", t("기록 예시 보기", "View sample records"), evidence);
     for (const id of fact.examples) {
       const r = report().entries.find((row) => row.source_id === id);
-      if (r) el("code", "", [r.date, r.topic.replace(/^Projects\//, ""), r.title, id].join(" · "), evidence);
+      if (r) el("code", "", [r.date, labels.context(r), r.title, id].join(" · "), evidence);
     }
     el("p", "", t("결산에 포함된 후보 기준입니다. 날짜는 기록을 남긴 날을 뜻합니다.",
                   "Based on eligible candidates. Dates reflect journal entries."), evidence);
@@ -366,7 +386,7 @@ function createWrapped({
     const strip = el("div", "w-stats", null, card);
     for (const [key, val] of [
       [t("전체 기록", "Records"), data.record_count],
-      [t("프로젝트", "Projects"), data.project_count],
+      [data.grouped ? t("그룹", "Groups") : t("프로젝트", "Projects"), data.project_count],
       [t("대표 후보", "Highlights"), data.highlight_count],
     ]) {
       const cell = el("div", "", null, strip);
@@ -374,8 +394,8 @@ function createWrapped({
       el("span", "", key, cell);
     }
   }
-  function projects(card) {
-    const g = groups()[0],
+  function projects(card, ranked) {
+    const g = ranked[0],
       total = report().candidate_count;
     tone(card, g);
     card.classList.add("w-project");
@@ -395,7 +415,7 @@ function createWrapped({
       main,
     );
     const bars = el("div", "w-strip", null, card);
-    for (const item of groups()) {
+    for (const item of ranked) {
       const part = el("span", "", null, bars);
       part.style.flex = String(item.rows.length);
       tone(part, item);
@@ -412,14 +432,14 @@ function createWrapped({
       : confirmed
         ? t("검토한 사례", "Reviewed case")
         : t("대표 후보", "Candidate");
-    const g = identity(item.topic);
+    const g = labels.artwork(item.group_topic || item.topic);
     tone(card, g);
     card.classList.add("w-story");
     eyebrow(card, badge);
     const main = el("div", "w-main", null, card);
     const tag = el("div", "w-project-name", null, main);
     mark(tag, g);
-    el("span", "", item.topic.replace(/^Projects\//, ""), tag);
+    el("span", "", labels.context(item), tag).title = item.topic;
     if (confirmed && f.metric && f.before && f.after && f.unit && f.baseline && f.conditions) {
       el("h2", "", f.metric, main);
       const value = el("strong", "w-value", f.before + " → " + f.after + " " + f.unit, main);
@@ -574,8 +594,9 @@ function createWrapped({
       frame.title = t("개인용 Rewind 영상", "Private Rewind movie");
       videoUrl = URL.createObjectURL(blob);
       frame.src = videoUrl + (annual ? "#intro" : "");
-      info.textContent = (data.annual && data.wrapped_stories?.length
-        ? t("개인용 HTML · 프로젝트명 포함", "Private HTML · Includes project names")
+      info.textContent = (annual
+        ? data.grouped ? t("개인용 HTML · 그룹명과 프로젝트명 포함", "Private HTML · Includes group and project names")
+          : t("개인용 HTML · 프로젝트명 포함", "Private HTML · Includes project names")
         : t("개인용 HTML · 집계만 포함", "Private HTML · Counts only")) +
         (res.headers?.get("X-Wrapped-Music") === "1" ? t(" · 음원 포함", " · Includes music") : "");
       const save = el("a", "w-action", t("개인용 HTML 저장", "Save private HTML"), nav);

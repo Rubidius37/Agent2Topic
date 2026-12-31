@@ -50,6 +50,8 @@ def counts(data):
                  first_month=int(next(iter(data["month_counts"]))[-2:]),
                  days=data["active_days"], highlights=data["highlight_count"],
                  projects=sorted(data["project_counts"].values(), reverse=True))
+    if data.get("grouped"):
+        stats["grouped"] = True
     if data.get("wrapped_stories"):
         stats["stories"] = [_numbers(s) for s in data["wrapped_stories"]]
     return stats
@@ -86,7 +88,8 @@ def cues(stats):
 def scene_names(report):
     """Personal HTML only. Do not feed titles, notes or names to the video encoder."""
     # The board derives the icon from the complete topic, before shortening its label.
-    return [list(story.get("topics", ()))[:4]
+    labels = report.get("topic_labels", {})
+    return [[dict(topic=t, **labels[t]) if t in labels else t for t in story.get("topics", ())[:4]]
             for story in report.get("wrapped_stories", ())]
 
 
@@ -99,23 +102,25 @@ def interactive(stats, video, *, names=None, music=None, layout=None, track="", 
                   layout=layout, track=track, captions=text, english=english)
 
 
-def _caption(kind, values):
+def _caption(kind, values, *, grouped=False):
     a = values[0]
+    unit = "그룹" if grouped else "프로젝트"
     if kind == "streak":
-        return "얼마나 길게 이어졌을까요?", f"{a}일 연속", "한 프로젝트에 매일 기록을 남긴 최장 기간"
+        return "얼마나 길게 이어졌을까요?", f"{a}일 연속", f"한 {unit}에 매일 기록을 남긴 최장 기간"
     if kind == "overtake":
-        return "다음 달에도 1위였을까요?", f"{a}월", f"{a-1}월과 {a}월의 두 프로젝트 후보 수"
+        return "다음 달에도 1위였을까요?", f"{a}월", f"{a-1}월과 {a}월의 두 {unit} 후보 수"
     if kind == "duet":
-        return "같은 날 등장한 두 프로젝트", f"{values[1]}일 중 {a}일", "기록일이 적은 쪽을 기준으로 센 날"
+        return f"같은 날 등장한 두 {unit}", f"{values[1]}일 중 {a}일", "기록일이 적은 쪽을 기준으로 센 날"
     if kind == "signature":
         names = ("실험", "측정", "기능 추가", "버그 수정", "의사 결정", "배포", "검토")
         return "가장 자주 등장한 활동은?", names[a], f"기록일 {values[2]}일 중 {values[1]}일에 등장 · 7개 유형 비교"
     if kind == "crossroads":
-        return "하루에 만난 프로젝트", f"최대 {a}개", f"이만큼 다양한 프로젝트가 등장한 날은 {values[1]}일"
+        noun = "그룹이" if grouped else "프로젝트가"
+        return f"하루에 만난 {unit}", f"최대 {a}개", f"이만큼 다양한 {noun} 등장한 날은 {values[1]}일"
     if kind == "return":
-        return "다시 등장하기까지", f"{a}일 공백", "같은 프로젝트의 두 기록 사이에 비어 있던 날"
+        return "다시 등장하기까지", f"{a}일 공백", f"같은 {unit}의 두 기록 사이에 비어 있던 날"
     if kind == "debut":
-        return "뒤늦게 등장한 프로젝트", f"{values[1]:,}건", f"올해 처음 기록된 뒤 {a}일에 걸쳐 남긴 기록"
+        return f"뒤늦게 등장한 {unit}", f"{values[1]:,}건", f"올해 처음 기록된 뒤 {a}일에 걸쳐 남긴 기록"
     raise ValueError("Unknown story.")
 
 
@@ -199,7 +204,7 @@ def _story_art(draw, text, kind, values, reveal, accent, ink, t):
         star(432, 672, 56*reveal, t*.55, "white")
 
 
-def _frames(period, months, first_month, days, highlights, projects, stories=()):
+def _frames(period, months, first_month, days, highlights, projects, stories=(), grouped=False):
     from PIL import Image, ImageDraw, ImageFont
     font = recap_print._font(None)
     recap_print._checked_font(font, ["개인용 활동 요약"])
@@ -217,6 +222,7 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
     active = [(first_month + i, n) for i, n in enumerate(months) if n]
     total = sum(months)
     candidates = sum(projects)
+    unit = "그룹" if grouped else "프로젝트"
     scenes = ["title"]
     if stories:
         scenes.extend(["story"] * len(stories))
@@ -236,7 +242,7 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
         palette = scene
         if scene == "story":
             kind, values = stories[j-1]
-            question, result, detail = _caption(kind, values)
+            question, result, detail = _caption(kind, values, grouped=grouped)
             palette = ("records", "share", "change", "picks")[(j - 1) % 4]
         for i in range(SCENE_SECONDS * FPS):
             t = i / FPS
@@ -277,7 +283,7 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
                     text(x, y - 42, f"{n:,}", min(29, int((step - 6) / (len(f"{n:,}") * .62))), ink, True)
                     text(x, 890, f"{month}월", min(26, step // 3), ink)
             elif scene == "share":
-                text(55, 179, "후보가 가장 많은 프로젝트", 43, ink, True)
+                text(55, 179, f"후보가 가장 많은 {unit}", 43, ink, True)
                 text(45, 310, f"{v * projects[0] / candidates * 100:.1f}%", 145, accent, True)
                 text(56, 542, f"전체 후보 {candidates:,}건 중 {projects[0]:,}건", 38, ink, True)
                 start = 58
@@ -288,7 +294,7 @@ def _frames(period, months, first_month, days, highlights, projects, stories=())
                     draw.rounded_rectangle((start, 697, start + int(width * v), 774), 10,
                                            fill=["#bd5319", "#ed8c51", "#fcbd83", "#f9d3b0"][k])
                     start += width + 5
-                text(56, 837, f"총 {len(projects)}개 프로젝트의 후보 비중", 32, ink)
+                text(56, 837, f"총 {len(projects)}개 {unit}의 후보 비중", 32, ink)
             elif scene == "picks":
                 text(55, 178, "다시 살펴볼 대표 후보", 47, ink, True)
                 text(46, 295, f"{round(highlights * v)}건", 140, accent, True)

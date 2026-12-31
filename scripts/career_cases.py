@@ -14,6 +14,7 @@ import recap_export
 from atomic_io import atomic_write_json, load_json_state
 from collection_content import safe_reply
 import collection_policy as policy
+import dashboard_groups
 import hierarchical_classifier as hc
 from privacy_cleanup import files
 from process_lock import VaultProcessLock
@@ -149,6 +150,7 @@ class Monthly:
         self.vault = Path(vault).resolve()
         self.db = db
         self.access = vis.snapshot(db)
+        self.grouping = dashboard_groups.RecapGroups(db)
         self.now = now or datetime.now().astimezone()
         self.through = self.now.date().isoformat()
         self.index = Path(metadata_path)
@@ -303,6 +305,14 @@ class Monthly:
         result["review_fields"] = list(MONTHLY_FIELDS)
         result["schema_version"] = 1
         result["input_digest"] = vis.digest([self.policy, fingerprints, cases, result])
+        # Preserve the original evidence digest for reviewed empty months, including
+        # those annotated before grouping existed. Only a draft depends on presentation.
+        self.grouping.apply(result, result["entries"], self.entries)
+        if "topic_labels" in result:
+            result["evidence_digest"] = result.pop("input_digest")
+            if result.get("grouped"):
+                recap_highlights.arrange(result, self.entries, linked)
+            result["input_digest"] = vis.digest(result)
         result["review_fields"] = list(FIELDS)
         return result, by_id, cases
 
@@ -512,7 +522,7 @@ def _previous_activity(monthly, period, topics):
         return None
     days = {}
     for row in report["entries"]:
-        days.setdefault(row["topic"], set()).add(row["date"])
+        days.setdefault(dashboard_groups.bucket(row), set()).add(row["date"])
     return dict(period=previous, count=report["candidate_count"],
                 days=sum(map(len, days.values())),
                 projects={name: {"count": report["project_counts"][name], "days": len(days[name])}

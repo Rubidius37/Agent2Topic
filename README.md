@@ -269,9 +269,11 @@ The dashboard opens in your browser on an available local port. Use `a2t view` f
   - Saved groups open by default. Use **Groups** to explore a group, its projects, subtopics and sources. **Projects** uses the first two category levels. **Topics** uses the complete category path. Each record belongs to one group, and each date counts once per group in the active days view.
   - Preferences stay in the workspace's local recording database. Logs, classification rules and source IDs remain unchanged. Display names provide no anonymization.
 - **My recaps** shows highlights for the topics you include. Switch between Heatmap, Cards and Kanban.
+  - Saved groups guide monthly shortlists, quarterly portfolio picks, annual highlights and Rewind, including replays. A group can combine several projects. The cards favor different groups before repeating one and keep the contributing project visible.
+  - Changing groups leaves your source links, reviews and public approvals intact. Reopen a recap to view the current grouping. Refresh a saved draft to update it. A previously downloaded file stays as saved.
+  - The compact `a2t recap --period` index still lists the original projects. Use `a2t recap show` for the grouped selection.
 - **Documents** opens the reader. Use the library on the left to search files and the outline on the right to jump to a heading. Both panels can be hidden for more reading space. On small screens, open either panel from the toolbar and select an item or press Esc to return to the document.
   - Daily logs can be read by topic, in chronological order or as Markdown. Expand record details to inspect file paths and commit references.
-  - View past monthly, quarterly and annual candidates with your current groups. Highlight selection, the year-end film, saved drafts and exports retain their original projects.
 - **Year-end letters** keeps a count of the editions you have opened. Choose any year to replay it with your current permissions. A small reminder appears in December. When a new Rewind is ready, the sealed envelope takes the place of the letterbox. Open it December 20–31 to add it to your collection. Stories use records through December 20. Annual statistics include December 31.
 
 ![A new Rewind with previous years still available](assets/rewind-ready-en.png)
@@ -338,11 +340,11 @@ Run `a2t dashboard` to open the local dashboard on an available loopback port, e
 
 Open **My recaps** and select a month, quarter or year. All periods start in **Heatmap**. Switch between **Heatmap**, **Cards** and **Kanban** for any period. Small tiles show project symbols, with ranks in the list. Project symbols and colors come from the project path locally.
 
-Size heatmap tiles by candidate count or by active days per project. A day with work on two projects counts once for each. The project list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
+Size heatmap tiles by candidate count or by active days. Work on two projects in the same group counts as one active day for that group. The list beside or below the map lets you open even the smallest tiles. Open a project and select **All candidates** to browse in batches of 20, starting with cases that need another review.
 
-Each project gets up to three highlights per month. Selection favors cases you confirmed, outcomes you wrote, completed work, record types, titles and labeled results. It favors different subtopics and avoids duplicate titles and overlapping evidence within a project. **Selection and sources** explains each choice. A project can have no highlights. Only you can confirm a case.
+Each group gets up to three highlights per month. Without groups the same limit applies per project. Selection favors cases you confirmed, outcomes you wrote, completed work, record types, titles and labeled results. It favors different subtopics and avoids duplicate titles and overlapping evidence. **Selection and sources** explains each choice. A group can have no highlights. Only you can confirm a case.
 
-The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across projects. Use `--all` for the full list.
+The viewer and `show` recompute the preview under current permissions without writing. The viewer can quote up to 160 characters from a checked source if you have not written an outcome. Those excerpts stay out of saved drafts. By default, `show` returns up to three candidates in total, starting with highlights across groups or projects. Use `--all` for the full list.
 
 Refresh saves the selected period and updates changed drafts of the same cycle, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
 

@@ -20,7 +20,8 @@ def render_player(result, assets, *, product, language, music=None, track="", au
     if not separator:
         raise ValueError("Missing project marks")
     data = {key: result[key] for key in (
-        "period", "active_days", "topic_count", "record_count", "calendar_days", "leaders", "book_pages"
+        "period", "active_days", "topic_count", "record_count", "calendar_days", "leaders", "book_pages",
+        "grouped", "topic_labels"
     ) if key in result}
     data["stories"] = [{k: story[k] for k in ("kind", "topics", "evidence")}
                        for story in result["stories"]]

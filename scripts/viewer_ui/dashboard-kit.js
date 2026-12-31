@@ -166,6 +166,25 @@ function createProjectMarks() {
   }
   return { svg, identity, tone, mark };
 }
+
+// Names and artwork travel with the report so the private player also works offline.
+function createTopicLabels(report, t, identity, fallback = topic => topic.replace(/^Projects\//, "")) {
+  const label = topic => report()?.topic_labels?.[topic];
+  function name(topic) {
+    if (report()?.grouped && topic === "group:") return t("미분류", "Ungrouped");
+    return label(topic)?.name || fallback(topic);
+  }
+  function artwork(topic) {
+    const value = label(topic);
+    return value?.color != null ? {color: value.color, shape: value.shape} : identity(topic);
+  }
+  function context(item) {
+    const project = name(item.topic);
+    return item.group_topic ? name(item.group_topic) + " / " + project : project;
+  }
+  return { name, artwork, context };
+}
+
 function browserLanguage(fallback = "en") {
   const browser = window.navigator;
   const primary = browser?.languages?.[0] || browser?.language || fallback;

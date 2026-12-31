@@ -7,6 +7,7 @@ import re
 
 from atomic_io import load_json_state
 from collection_content import safe_reply
+from dashboard_groups import bucket
 import hierarchical_classifier as hc
 import visibility as vis
 
@@ -57,7 +58,8 @@ def _references(batch, period, sources, *, editing=False):
 
 def _review_digest(part, references):
     month = part["period"]
-    return vis.digest([part["input_digest"], [s for s in references if s["date"][:7] == month]])
+    evidence = part.get("evidence_digest", part["input_digest"])
+    return vis.digest([evidence, [s for s in references if s["date"][:7] == month]])
 
 
 def annotate(batch, period, path, changes, revision):
@@ -137,12 +139,13 @@ def select_details(year, rows, project, sid, all_rows):
 
 
 def _representatives(cases, counts):
-    """Prefer credited work. Give different projects a turn before repeating one."""
-    ranked = sorted(cases, key=lambda c: (not c["credited_here"], -counts.get(c["topic"], 0)))
+    """Prefer credited work. Cover distinct groups or projects before repeating one."""
+    eligible = (c for c in cases if c["review_state"] not in ("needs_review", "excluded"))
+    ranked = sorted(eligible, key=lambda c: (not c["credited_here"], -counts.get(bucket(c), 0)))
     selected, seen = [], set()
     for item in ranked:
-        if item["topic"] not in seen:
-            seen.add(item["topic"])
+        if bucket(item) not in seen:
+            seen.add(bucket(item))
             selected.append(item["case_id"])
             if len(selected) == 3:
                 return selected
@@ -199,6 +202,8 @@ def summarize(batch, period, report, parts, path):
                                decision=fields.get("decision") or None,
                                career_statement=fields.get("career_statement") or fields["outcome"],
                                role=fields["my_role"], sources=item["sources"]))
+        if "group_topic" in item:
+            statements[-1]["group_topic"] = item["group_topic"]
     top = sorted(report["project_counts"].items(), key=lambda pair: (-pair[1], pair[0]))
     return dict(year=period.label, change=change, months=flow,
                 top_projects=[dict(topic=t, candidates=n) for t, n in top[:5]],

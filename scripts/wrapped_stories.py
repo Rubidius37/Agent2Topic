@@ -28,7 +28,7 @@ def select(year, rows, *, unavailable=()):
     counts = Counter()
     seen = set()
     for row in sorted(rows, key=lambda r: (r["date"], r["source_id"])):
-        sid, topic = row["source_id"], row["topic"]
+        sid, topic = row["source_id"], row.get("group_topic", row["topic"])
         if sid in seen or sid in blocked or row["date"][:4] != year:
             continue
         if row.get("kind") == "recap" or row.get("state") in ("superseded", "rejected", "deferred"):
