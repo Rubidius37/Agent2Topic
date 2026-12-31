@@ -76,6 +76,27 @@ flowchart TD
 
 ## Quick Start
 
+### See your year with Codex
+
+You can try **Codex Rewind** with existing local sessions before setting up an A2T workspace or hooks. From a checkout containing this command, run the following in a Python 3.10+ virtual environment.
+
+```bash
+python -m pip install ".[rewind]"
+a2t rewind
+```
+
+1. Pick the year and projects in the local browser window. Nothing is selected initially. The chart counts sessions by **local start date** through December 31. Multiple starts on one day count as one day. Resuming a session adds no days.
+2. Open your letter from December 20 to 31. The story covers starts through December 20 inclusive. You can reopen it later, including outside that window. The app remembers only the opening date for each year, separately from workspace Rewind. Each launch recomputes results from available files.
+3. Use the download icon to keep a self-contained, private HTML edition. Names are masked by default. Turning masking off includes eligible folder names. Even a masked file contains dates and counts. Review it before sharing.
+
+The preview listens on `127.0.0.1`. Close all preview tabs or press Ctrl+C to stop it. No AI service, account or journal import is required.
+If the opening date cannot be written, the player warns you that the opening will be forgotten when the preview closes. Save the HTML to replay it later.
+
+- A2T looks in `$CODEX_HOME/sessions` (default `~/.codex/sessions`). To try a copy, run `a2t rewind --codex-home ./codex-copy` where the copy contains `sessions/`. Add `--include-archived` to include `archived_sessions/`.
+- Only the first session metadata line of supported `rollout-*.jsonl` and `.jsonl.zst` files is parsed. Session IDs help detect duplicates and exclusions. The picker groups by working directory and shows folder names. Automated runs, subagents and forks are skipped. Chat messages, commands, absolute paths and session IDs are excluded from the HTML. The counts describe session starts. They cannot measure work hours or completed tasks.
+- Python 3.10–3.13 needs the `rewind` extra for compressed sessions. Python 3.14+ has built-in support. The picker reports unreadable files and missing compression support.
+- To apply an existing workspace's blocks and exclusions, run `a2t --vault-dir ./Workspace rewind`. A configured or locally discovered workspace is also checked. Without one, only the local session filters and your selections apply. The preview does not write entries to your workspace.
+
 ### 1. Install from PyPI
 
 Use Python 3.10 or later. In an active virtual environment, install [agent2topic](https://pypi.org/project/agent2topic/) and check the CLI version.
@@ -430,6 +451,7 @@ a2t recap schedule disable
 
 | Subcommand | Example | Description |
 | :--- | :--- | :--- |
+| `rewind` | `a2t rewind [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | Open a local year in review from Codex session starts. |
 | `init` | `a2t init [--here] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. |
 | `rules` | `a2t rules [--compact --query "Alpha"] [--json]` | List all rules or filter leaf paths in compact mode. |
 | `rule-add` | `a2t rule-add --path "Projects/Alpha/API" --keywords "rest, endpoint" [--json]` | Add a new topic path or keywords to the inherited table in `Classification_Rules.md`. |

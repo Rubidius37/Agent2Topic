@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Codex Rewind · Agent2Topic</title>
+  <link rel="icon" href="/a2t.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/instant.css">
+  <script defer src="/dashboard-kit.js"></script>
+  <script defer src="/instant.js"></script>
+</head>
+<body>
+  <header>
+    <img src="/a2t.svg" width="32" height="32" alt="">
+    <strong>Agent2Topic</strong>
+    <span class="local"></span>
+    <select id="year" disabled aria-label="Year"></select>
+    <button id="lang" disabled>한국어</button>
+  </header>
+  <p id="status" role="status">Codex Rewind …</p>
+  <main hidden>
+    <aside id="warning" hidden><span></span> <code hidden>python -m pip install "agent2topic[rewind]"</code></aside>
+    <section class="story">
+      <div class="envelope">
+        <small id="badge"></small>
+        <svg class="letter" viewBox="0 0 280 155" aria-hidden="true">
+          <ellipse cx="139" cy="134" rx="89" ry="10" fill="#c87c4c" opacity=".12"/>
+          <g transform="rotate(-8 140 80)">
+            <rect x="65" y="29" width="150" height="102" rx="9" fill="#eab683"/>
+            <rect x="65" y="25" width="150" height="103" rx="9" fill="#f9d8ae"/>
+            <path d="M69 125l71-55 71 55q-2 3-7 3H76q-4 0-7-3" fill="#ffedd0"/>
+            <path d="M65 34q0-9 10-9h130q10 0 10 9L148 88q-8 6-16 0Z" fill="#e6ab78"/>
+            <path d="M65 33q0-9 10-9h130q10 0 10 9L148 83q-8 6-16 0Z" fill="#fff6e2"/>
+            <circle cx="140" cy="79" r="19" fill="#b94c32"/><circle cx="140" cy="76" r="19" fill="#ee704b"/>
+            <circle cx="140" cy="76" r="15" fill="none" stroke="#ffac7e" stroke-width="1.6"/>
+            <path d="m133 76 5 5 10-11" fill="none" stroke="#fff5d9" stroke-width="3"/>
+          </g>
+          <path fill="#eb8e46" d="M44 36l4 11 11 4-11 4-4 11-4-11-11-4 11-4zM238 82l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM195 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+          <g stroke="#279388" stroke-width="3" stroke-linecap="round"><path d="m222 21 5-8m3 17 11-2M43 96l7 4m-6 12 10-2"/></g>
+        </svg>
+        <h1>Codex Rewind <b></b></h1>
+        <p id="through"></p>
+        <button id="open" disabled></button>
+      </div>
+      <div class="totals">
+        <h2></h2>
+        <div id="numbers"></div>
+        <div id="months"></div>
+      </div>
+    </section>
+    <section class="picker">
+      <div class="row"><h2></h2><button id="all"></button></div>
+      <p id="privacy"></p>
+      <input type="search" id="filter" autocomplete="off">
+      <div id="list"></div>
+      <label class="option"><input id="anonymous" type="checkbox" checked><span></span></label>
+      <p id="about"></p>
+    </section>
+  </main>
+  <dialog aria-label="Codex Rewind"></dialog>
+</body>
+</html>

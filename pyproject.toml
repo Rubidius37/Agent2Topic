@@ -12,6 +12,7 @@ license = "GPL-3.0-only"
 dependencies = []
 
 [project.optional-dependencies]
+rewind = ["zstandard>=0.22; python_version < '3.14'"]
 export = ["reportlab>=4.2", "Pillow>=10", "pypdf>=5"]
 
 [project.urls]
@@ -44,6 +45,8 @@ py-modules = [
     "dashboard_launcher",
     "portfolio",
     "codex_hooks",
+    "codex_rewind",
+    "rewind_preview",
     "collection_content",
     "collection_policy",
     "document_utils",

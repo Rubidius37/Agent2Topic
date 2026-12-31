@@ -16,7 +16,10 @@ def state(vault, year, *, today=None):
 
 
 def _dates(db):
-    dates = visibility.get(db, "rewind_opened", {})
+    return opening_dates(visibility.get(db, "rewind_opened", {}))
+
+
+def opening_dates(dates):
     if not isinstance(dates, dict):
         raise ValueError("Invalid Rewind history.")
     for year, stamp in dates.items():
@@ -32,11 +35,17 @@ def _dates(db):
 def edition(db, year, today):
     if not isinstance(year, str) or not re.fullmatch(r"[0-9]{4}", year) or year == "0000":
         raise ValueError("Select a calendar year.")
-    start = date(max(int(year), today.year), 12, 20)
     try:
-        opened = sorted((y for y, stamp in _dates(db).items() if stamp <= today.isoformat()), reverse=True)
+        dates = _dates(db)
     except ValueError:
         return dict(status="unavailable", year=year, opened_years=[])
+    return calendar_state(year, today, dates)
+
+
+def calendar_state(year, today, dates):
+    """Shared opening window for independent journal and local Codex editions."""
+    start = date(max(int(year), today.year), 12, 20)
+    opened = sorted((y for y, stamp in dates.items() if stamp <= today.isoformat()), reverse=True)
     return dict(year=year, today=today.isoformat(), through=year + "-12-20", opened_years=opened,
                 available_on=start.isoformat(), days_left=max(0, (start - today).days),
                 status="opened" if year in opened else "ready" if today >= start else "locked")

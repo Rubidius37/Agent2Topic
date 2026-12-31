@@ -1065,6 +1065,13 @@ def build_parser():
     window.add_argument("--offset", type=int, help="Start character of a bounded source window.")
     window.add_argument("--around", help="Show a window around the first literal match.")
 
+    instant = sub.add_parser("rewind", help="Explore local Codex session starts without importing chats or creating a vault.")
+    instant.add_argument("--codex-home", help="Codex home or a copy containing sessions/ (default: CODEX_HOME or ~/.codex).")
+    instant.add_argument("--include-archived", action="store_true", help="Also scan archived_sessions/.")
+    instant.add_argument("--year", help="Year to show initially (default: current year).")
+    instant.add_argument("--port", type=int, default=0, help="Loopback port (default: automatically selected).")
+    instant.add_argument("--no-browser", action="store_true", help="Print the private link instead of opening it.")
+
     p_view = sub.add_parser("view", aliases=["dashboard"], help="Open the local dashboard and document reader.")
     sub.add_parser("tray", help="Start the optional Windows dashboard tray for this workspace.")
     shortcut = sub.add_parser("shortcut", help="Create a Windows dashboard shortcut for this workspace.")
@@ -1298,6 +1305,9 @@ def main(argv=None):
         if args.subcommand in ("search", "recap") and args.limit is None:
             args.limit = 5 if args.compact else 10
     try:
+        if args.subcommand == "rewind":
+            import rewind_preview
+            return rewind_preview.main(args)
         if args.subcommand == "version":
             return _version(args)
         if args.subcommand == "upgrade":

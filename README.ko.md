@@ -83,6 +83,27 @@ flowchart TD
 
 ## 빠른 시작
 
+### 기존 Codex 기록으로 바로 연말 결산 보기
+
+A2T 작업공간이나 훅을 설정하기 전에도 **Codex Rewind**를 볼 수 있습니다. 이 명령이 포함된 저장소에서 Python 3.10 이상 가상환경을 활성화한 뒤 실행합니다.
+
+```powershell
+python -m pip install ".[rewind]"
+a2t rewind
+```
+
+1. 브라우저에서 연도와 프로젝트를 선택합니다. 처음에는 아무 프로젝트도 선택되지 않습니다. 연간 통계는 12월 31일까지 **이 기기의 현지 날짜로 세션을 시작한 날**을 집계합니다. 하루에 여러 번 시작해도 하루로 세고, 기존 세션을 이어 간 날은 추가하지 않습니다.
+2. 12월 20~31일에 편지를 처음 열 수 있습니다. 이야기에는 12월 20일까지 시작한 세션이 들어갑니다. 개봉한 연도는 이후에도 다시 볼 수 있습니다. 작업공간 결산과 별도로 연도별 개봉 날짜만 저장하며, 실행할 때마다 남아 있는 파일로 다시 집계합니다.
+3. 재생 중 다운로드 아이콘을 누르면 오프라인에서 재생할 수 있는 개인용 HTML이 저장됩니다. 기본값은 프로젝트 이름 숨기기입니다. 해제하면 표시 가능한 폴더명이 들어갑니다. 이름을 숨겨도 날짜와 건수가 남으므로 공유 전에 내용을 확인하세요.
+
+미리보기는 이 기기의 `127.0.0.1`에서만 열립니다. 모든 미리보기 탭을 닫거나 Ctrl+C를 누르면 종료됩니다. 외부 AI 호출, 계정 연결, 일지 가져오기 과정이 없습니다.
+개봉 날짜를 저장할 수 없으면 재생 화면에 안내가 표시됩니다. 이때는 미리보기 종료 후 개봉 이력이 사라지므로 HTML을 저장해 두세요.
+
+- 기본 위치는 `$CODEX_HOME/sessions`이며 환경 변수가 없으면 `~/.codex/sessions`를 사용합니다. 복사본은 `sessions/`를 담은 상위 폴더를 `a2t rewind --codex-home ./codex-copy`로 지정합니다. `--include-archived`를 추가하면 `archived_sessions/`도 포함합니다.
+- `rollout-*.jsonl`과 `.jsonl.zst`의 첫 줄에 있는 세션 정보만 해석합니다. 세션 ID로 중복과 제외 대상을 확인하고, 작업 폴더별로 묶어 선택 화면에 폴더명을 표시합니다. 자동 실행, 하위 에이전트, 분기 세션은 제외합니다. 대화 본문, 명령, 절대 경로, 세션 ID는 HTML에 넣지 않습니다. 세션 시작 횟수로 작업 시간이나 완료한 업무 수를 판단할 수는 없습니다.
+- Python 3.10~3.13에서는 압축 파일을 읽으려면 `rewind` 옵션이 필요합니다. Python 3.14부터는 내장 기능을 사용합니다. 읽지 못한 파일이나 압축 지원 누락은 선택 화면에 표시됩니다.
+- 기존 작업공간의 차단·제외 설정을 적용하려면 `a2t --vault-dir ./Workspace rewind`를 실행합니다. 환경 변수나 현재 위치에서 찾은 작업공간도 확인합니다. 작업공간이 없으면 로컬 세션 필터와 직접 선택한 범위만 적용합니다. 미리보기는 작업공간에 일지를 쓰지 않습니다.
+
 ### 1. PyPI에서 설치하기
 
 Python 3.10 이상이 필요합니다. 가상환경을 활성화한 뒤 [agent2topic](https://pypi.org/project/agent2topic/)을 설치하고 버전을 확인합니다.
@@ -668,6 +689,7 @@ a2t recap schedule disable
 
 | 명령어 | 설명 |
 | :--- | :--- |
+| `a2t rewind [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | 로컬 Codex 세션 시작 정보로 연말 결산을 엽니다. |
 | `a2t init [--here] [--json]` | `Workspace/Daily_Logs/`, `attachments/`, `Classification_Rules.md` 초기 생성 |
 | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Python 분류기를 실행하여 `Subject/`, `Topic_Reviews/`, 검색 색인 갱신 |
 | `a2t rules [--compact --query "Alpha"] [--json]` | 전체 분류 규칙 조회 또는 경량 모드에서 말단 경로 검색 |

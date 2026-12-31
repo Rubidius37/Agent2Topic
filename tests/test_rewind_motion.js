@@ -36,6 +36,67 @@ const player = data => `<!doctype html><html lang="en"><style>${read("rewind-pla
   </script></body></html>`;
 const html = player(edition);
 
+test("Codex Rewind only plays selected projects and distinguishes the story cutoff", {
+  skip: !chromium && "Install Playwright to exercise the browser dashboard",
+}, async t => {
+  const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
+  t.after(() => browser.close());
+  const page = await browser.newPage({locale: "ko-KR", reducedMotion: "reduce", viewport: {width: 375, height: 800}});
+  const requests = [];
+  await page.route("http://127.0.0.1/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/watch") return route.fulfill({contentType: "text/event-stream", body: ": ok\n\n"});
+    if (url.pathname === "/catalog") {
+      const year = route.request().postDataJSON().year || "2024";
+      return route.fulfill({json: {
+        year, years: ["2024", "2023"], counts: {compressed: 3}, language_auto: true,
+        edition: {status: year === "2024" ? "ready" : "locked", through: year + "-12-20", available_on: "2025-12-20"},
+        projects: [
+          {key: "first", name: "Alpha", dates: [year + "-12-20", year + "-12-31"]},
+          {key: "second", name: "Beta", dates: [year + "-12-30"]},
+        ],
+      }});
+    }
+    if (url.pathname === "/play") {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({contentType: "text/html", body: player({...edition, codex: true}),
+        headers: {"X-A2T-Rewind-Receipt": "temporary"}});
+    }
+    return route.fulfill({path: path.join(assets, url.pathname === "/" ? "instant.html" : url.pathname)});
+  });
+  await page.goto("http://127.0.0.1/");
+  await page.locator("#all").waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "ko");
+  assert.ok(await page.locator("#warning code").isVisible());
+  assert.ok(await page.locator("#open").isDisabled());
+  assert.equal(await page.locator("#list :checked").count(), 0);
+  await page.locator("#filter").fill("Beta");
+  await page.locator("#all").click();
+  assert.ok(await page.locator("#open").isDisabled());
+  await page.locator("#all").click();
+  await page.locator("#filter").fill("alpha");
+  await page.locator("#all").click();
+  await page.locator("#lang").click();
+  assert.match(await page.locator("#through").textContent(), /1 session start/);
+  assert.deepEqual(await page.locator("#numbers b").allTextContents(), ["1", "2", "2"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await page.locator("#open").click();
+  const frame = page.frameLocator("iframe");
+  await frame.locator("#save").waitFor();
+  assert.match(await page.locator("dialog aside").textContent(), /Could not save/);
+  await page.locator("dialog aside button").click();
+  assert.equal(await page.locator("dialog aside").count(), 0);
+  assert.deepEqual(requests, [{year: "2024", projects: ["first"], anonymous: true, language: "en", auto_language: false}]);
+  assert.equal(await frame.locator("#cards").isVisible(), false);
+  await frame.locator("#close").click();
+  await page.locator("iframe").waitFor({state: "detached"});
+  await page.selectOption("#year", "2023");
+  await page.getByText("SEALED", {exact: true}).waitFor();
+  assert.equal(await page.locator("#list :checked").count(), 0);
+  await page.locator("#all").click();
+  assert.ok(await page.locator("#open").isDisabled());
+});
+
 test("only a ready edition takes over the letterbox, preserving older replays", {
   skip: !chromium && "Install Playwright to exercise the browser dashboard",
 }, async t => {

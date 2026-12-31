@@ -6,7 +6,7 @@ import json
 import re
 
 
-def render_player(result, assets, *, product, language, music=None, track="", auto_language=False):
+def render_player(result, assets, *, product, language, music=None, track="", auto_language=False, codex=False):
     period = result["period"]
     if language not in ("ko", "en") or not re.fullmatch("[0-9]{4}", period):
         raise ValueError("Invalid edition")
@@ -25,6 +25,8 @@ def render_player(result, assets, *, product, language, music=None, track="", au
     data["stories"] = [{k: story[k] for k in ("kind", "topics", "evidence")}
                        for story in result["stories"]]
     data.update(product=product, track=track, auto_language=auto_language)
+    if codex:
+        data["codex"] = True
     payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", r"\u003c")
     script = marks + "\n" + read("offline.js") + "\nplayRewind(" + payload + ");"
     digest = b64encode(sha256(script.encode("utf-8")).digest()).decode("ascii")
