@@ -1,5 +1,5 @@
 /* Dashboard uses only visible home rows. The private edition always reloads its own scope. */
-function createDashboard({$, t, el, icon, number, fullLabel, localMonth, shift, open, select}) {
+function createDashboard({$, t, el, icon, number, label, fullLabel, quantity, localMonth, shift, open, select}) {
   const tabs = ["all-time", "month-tab", "quarter-tab", "year-tab"];
   let key, serial = 0, busy = false, year;
   const monthOf = p => p.includes("-Q") ? 3 * Number(p.at(-1)) : Number(p.slice(5, 7)) || 12;
@@ -150,7 +150,7 @@ function createDashboard({$, t, el, icon, number, fullLabel, localMonth, shift, 
       const step = Math.max(1,Math.ceil(peak/4));
       const top = Math.max(1,Math.min(4,peak))*step;
       for (let i=0;i<=top;i+=step) el("span","dash-line",number(i),plot).style.bottom = (100*i/top)+"%";
-      const detail = b=>title(b)+" · "+number(counts.get(b))+ (days ? t("일"," days") : t("건"," records"));
+      const detail = b => title(b) + " · " + quantity(counts.get(b), days);
       const leader = peak ? t("가장 활발한 시기","Most active")+" · "+detail(buckets.find(b=>counts.get(b)===peak)) : t("기록 없음","No records");
       note.textContent = leader;
       for (const [i,b] of buckets.entries()) {
@@ -163,7 +163,7 @@ function createDashboard({$, t, el, icon, number, fullLabel, localMonth, shift, 
         } else { bar.tabIndex=0; bar.setAttribute("role","img"); }
         el("i",n && peak===n ? "peak":"",null,bar).style.height = (100*n/top)+"%";
         if (type===1 ? i===0 || (i+1)%5===0 : i%Math.ceil(buckets.length/12)===0)
-          el("small","",b.length===4 ? b : String(Number(b.slice(-2)))+(type===1 ? "" : t("월","")),bar);
+          el("small","",type === 1 ? String(Number(b.slice(-2))) : label(b),bar);
         bar.onfocus = bar.onpointerenter = () => {note.textContent = bar.title;};
         bar.onblur = bar.onpointerleave = () => {note.textContent = leader;};
       }

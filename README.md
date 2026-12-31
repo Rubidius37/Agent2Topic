@@ -38,7 +38,7 @@ flowchart TD
     D["Subject Documents & Pre-Built Index<br/>Workspace/Subject/ + organizer_metadata.json"]
     E["Bounded Topic Reviews<br/>Workspace/Topic_Reviews/"]
     F["Ranked search and source excerpts<br/>a2t search --compact / a2t source --around ..."]
-    G["Human Read-Only Web Viewer<br/>a2t view (127.0.0.1:8000)"]
+    G["Local dashboard and document reader<br/>a2t dashboard"]
 
     A --> B
     B --> C
@@ -58,8 +58,8 @@ flowchart TD
    - `a2t search --compact` ranks matches across titles, files, content, metadata and topic paths. The index holds up to 4,000 characters of searchable text per entry. If a truncated entry misses a query, the CLI checks its source.
 3. **Read just the evidence you need**
    - `a2t context --compact` lists recent entries for a topic. Use `a2t source --compact` to read one entry around a phrase. The default JSON limit is 1,200 characters in compact mode and 12,000 for regular `search` and `context`.
-4. **Human Audit via Obsidian, VS Code, or Read-Only Web Viewer (`a2t view`)**:
-   - Humans can open `Workspace/` in any Markdown editor or run `a2t view` to browse the folder tree, on-page TOC, and rendered Markdown in a local browser.
+4. **Explore your work in the local dashboard**
+   - Run `a2t dashboard` to go from an activity chart to the project map and the original entries. You can also open `Workspace/` in any Markdown editor.
 
 ---
 
@@ -215,13 +215,23 @@ Merge the event handlers in [hooks.json](https://github.com/Rubidius37/Agent2Top
 - `Stop` retries the current pending recording once. If no submission exists and the final reply indicates completed work in English or Korean, it can request one continuation to record it. Follow the existing recording policy. The check is heuristic and can miss work or produce a false reminder.
 - The hooks skip recognized opt-outs, plans and casual replies. They never search history or copy the prompt, transcript or final reply into the log. A missing body requires an agent to supply it.
 
-### 6. Browse in the Read-Only Web Viewer (`a2t view`)
+### 6. Explore the dashboard
 
 ```bash
-a2t view
+a2t dashboard
 ```
 
-Opens `http://127.0.0.1:8000` with the project heatmap. Choose **Documents** for folder tree navigation, real-time filtering, an on-page TOC and rendered Markdown. Closing all browser tabs automatically stops the server after 3 seconds.
+The dashboard opens in your browser on an available local port. Use `a2t view` for port 8000. Closing the last tab stops the server after a short delay.
+
+![Year view with activity, the letterbox and a project heatmap using fictional entries](assets/dashboard-en.png)
+
+- **Dashboard** shows records, active days, projects and your longest streak. Choose a month, quarter or year, or explore all time. Select a tile to drill into a project, then open a record to read the source.
+- **My recaps** shows highlights for the topics you include. Switch between Heatmap, Cards and Kanban. **Documents** opens the searchable folder tree and the document outline.
+- **Year-end letters** keeps a count of the editions you have opened. Choose any year to replay it with your current permissions. A small reminder appears in December. When a new Rewind is ready, the sealed envelope takes the place of the letterbox. Open it December 20–31 to add it to your collection. Stories use records through December 20. Annual statistics include December 31.
+
+![A new Rewind with previous years still available](assets/rewind-ready-en.png)
+
+The dashboard and Rewind use Korean if your browser's first preferred language is Korean and English otherwise. Use **한글** or **EN** to switch. A link with `?lang=en` or `?lang=ko` overrides the default for that view. Set `AGENT2TOPIC_LANGUAGE` to `en` or `ko` to pin the default. In automatic mode, a newly saved private Rewind HTML file follows the browser that opens it. A manual selection stays with the file. Project names and entries retain their original text.
 
 Daily logs open **By topic**. The article and outline group repeated H1–H5 paths in first-seen order. Each topic lists its own H6 entries before its subtopics. **Chronological** uses the sequence in source ID comments to restore recording order within the file. Unnumbered entries appear first in file order. **Markdown** shows the file as stored. Inserting entries can shift line numbers, so use source IDs for references. Switching views never rewrites a log or changes source IDs.
 
@@ -435,7 +445,8 @@ a2t recap schedule disable
 | `recap` | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | Count eligible activity and browse candidates across projects. |
 | `classify` | `a2t classify --source-id <ID> --path "Projects/Alpha/API" [--json]` | Assign or clear a manual `Category:` override for a specific `Source ID`. |
 | `source` | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | Read an exact source window by position or first literal match. Bounded JSON includes the source location and omits duplicate index fields. |
-| `view` | `a2t view [--port 8000] [--refresh]` | Launch the local dashboard and document reader (`http://127.0.0.1:8000`). |
+| `dashboard` | `a2t dashboard` | Open the local dashboard on an available port. |
+| `view` | `a2t view [--port 8000] [--refresh]` | Open the same dashboard and document reader on port 8000 by default. |
 | `version` | `a2t version [--check] [--json]` | Show installation details. Add `--check` for a fresh release lookup. |
 | `upgrade` | `a2t upgrade [--dry-run] [--version X.Y.Z] [--yes] [--json]` | Preview or install a stable release using the original manager. |
 

@@ -165,7 +165,9 @@ function createRecap(host) {
   const valid = (p) => /^(?!0000)\d{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]))?$/.test(p);
   const viewFor = () => "map";
   const dayMode = () => $("area").value === "days";
-  const units = () => (dayMode() ? t("일", " d") : t("건", " records"));
+  const quantity = (n, days = dayMode()) => number(n) + (days
+    ? t("일", n === 1 ? " day" : " days")
+    : t("건", n === 1 ? " record" : " records"));
   const sum = (a) => a.reduce((s, v) => s + v, 0);
   const pct = (v) => v.toFixed(1) + "%";
   const weight = (list) => (dayMode() ? new Set(list.map((r) => r.date)).size : list.length);
@@ -255,6 +257,8 @@ function createRecap(host) {
     };
     for (const [id, text] of Object.entries(names)) $(id).textContent = text;
     const actions = {
+      "recap-lang": t("영어로 보기", "Switch to Korean"),
+      "w-close": t("닫기", "Close"),
       documents: t("문서 보기", "Documents"),
       "recap-refresh": t("새로고침", "Refresh"),
       prev: t("이전 기간", "Previous period"),
@@ -291,7 +295,7 @@ function createRecap(host) {
     const change = !first
       ? "No records in scope."
       : first === last
-        ? number(first.records) + " records in " + label(first.month) + " only."
+        ? quantity(first.records, false) + " in " + label(first.month) + " only."
         : "Monthly records from " +
           label(first.month) +
           " (" +
@@ -479,7 +483,7 @@ function createRecap(host) {
         g.series.unshift(count);
         g.points.unshift((100 * count) / previous[field]);
       }
-      g.description = g.name + " · " + number(g.count) + units() + " · " + pct(g.share);
+      g.description = g.name + " · " + quantity(g.count) + " · " + pct(g.share);
     });
     return sorted;
   }
@@ -509,7 +513,7 @@ function createRecap(host) {
       el("span", "", label(datesHere[i]), row);
       const line = el("div", "track", null, row);
       el("div", "fill", null, line).style.width = v + "%";
-      if (full) el("span", "", number(g.series[i]) + units(), row);
+      if (full) el("span", "", quantity(g.series[i]), row);
       el("strong", "", pct(v), row);
     }
   }
@@ -545,7 +549,7 @@ function createRecap(host) {
     el(
       "span",
       "subcount",
-      t("후보 " + number(g.rows.length) + "건", number(g.rows.length) + " candidates"),
+      t("후보 " + number(g.rows.length) + "건", number(g.rows.length) + (g.rows.length === 1 ? " candidate" : " candidates")),
       top,
     );
     mark(card, g);
@@ -577,7 +581,8 @@ function createRecap(host) {
       "subcount",
       t(
         "대표 " + g.picks.length + "건 · 전체 후보 " + number(g.rows.length) + "건",
-        g.picks.length + " highlights · " + number(g.rows.length) + " candidates",
+        g.picks.length + (g.picks.length === 1 ? " highlight · " : " highlights · ") +
+          number(g.rows.length) + (g.rows.length === 1 ? " candidate" : " candidates"),
       ),
       header,
     );
@@ -990,7 +995,7 @@ function createRecap(host) {
       if (font >= 10.5) el("strong", "short", short, b).style.fontSize = font + "px";
       else return symbolTile(b, g);
       if (h >= 76) el("span", "", pct(g.share), b);
-      if (h >= 105 && w > 100) el("small", "", number(g.count) + units(), b);
+      if (h >= 105 && w > 100) el("small", "", quantity(g.count), b);
       return;
     }
     const wide = w >= 247 && h >= 202;
@@ -1002,7 +1007,7 @@ function createRecap(host) {
     mark(head, g);
     const info = el("div", "map-info", null, b);
     el("strong", "", pct(g.share), info);
-    el("span", "", number(g.count) + units(), info);
+    el("span", "", quantity(g.count), info);
     if (wide && h >= 300 && g.picks.length) {
       const pick = el("div", "featured", null, b);
       const row = g.picks[0];
@@ -1100,7 +1105,7 @@ function createRecap(host) {
     const params = new URLSearchParams({ period: current });
     if (mode !== viewFor(current)) params.set("view", mode);
     if (mode === "map" && dayMode()) params.set("area", "days");
-    window.history.replaceState(null, "", "/recap?" + params);
+    window.history.replaceState(null, "", localizedPath("/recap?" + params));
   }
   const wrapped = createWrapped({
     $,
@@ -1199,7 +1204,7 @@ function createRecap(host) {
     el("option", "", "", $("period")).value = "";
     for (const p of [...periods].sort().reverse()) el("option", "", fullLabel(p), $("period")).value = p;
     $("period").value = "";
-    window.history.replaceState(null, "", "/");
+    window.history.replaceState(null, "", localizedPath("/"));
     renderHome();
     page.scrollTop = 0;
   }
@@ -1248,8 +1253,8 @@ function createRecap(host) {
     $("home-heading").textContent = trail.length ? trail.at(-1) : t("프로젝트 지도", "Project map");
     if (direct) el("span", "", t("직접 기록", "Direct records"), crumbs);
     const dates = [...new Set(rows.map((r) => r.date).filter(Boolean))];
-    $("home-stats").textContent = number(rows.length) + t("건", " records") +
-      (dates.length ? "   ·   " + number(dates.length) + t("일", " days") + "   ·   " + dates.at(-1) + " – " + dates[0] : "");
+    $("home-stats").textContent = quantity(rows.length, false) +
+      (dates.length ? "   ·   " + quantity(dates.length, true) + "   ·   " + dates.at(-1) + " – " + dates[0] : "");
     const buckets = new Map();
     const depth = trail.length ? trail.length + 1 : 2;
     const hasChildren = rows.some((r) => r.category.length > trail.length);
@@ -1270,7 +1275,7 @@ function createRecap(host) {
     const label = trail.length ? t("하위 주제", "Subtopics") : t("프로젝트", "Projects");
     $("projects-label").textContent = label;
     $("count").textContent = groups.length;
-    $("directory-title").textContent = label + t("별 비중", " shares");
+    $("directory-title").textContent = trail.length ? t("하위 주제별 비중", "Subtopic shares") : t("프로젝트별 비중", "Project shares");
     $("panorama").hidden = $("area-choice").hidden = !groups.length;
     page.classList.toggle("leaf", !groups.length);
     $("no-entries").hidden = !!rows.length;
@@ -1315,7 +1320,7 @@ function createRecap(host) {
     $("period").value = p;
     renderHome();
   }
-  const dashboard = createDashboard({$, t, el, icon, number, fullLabel, localMonth, shift,
+  const dashboard = createDashboard({$, t, el, icon, number, label, fullLabel, quantity, localMonth, shift,
     open: y => load(y, "map", "", true), select: selectPeriod});
   $("nav-home").onclick = () => home(language);
   $("switch-section").onclick = () => {
@@ -1412,7 +1417,8 @@ function createRecap(host) {
   };
   $("recap-lang").onclick = () => {
     language = host.language();
-    if (homeMode) { dashboard.reset(); return renderHome(); }
+    dashboard.reset();
+    if (homeMode) return renderHome();
     translate();
     if (!data) return load(current, mode);
     fillProjects($("project").value);

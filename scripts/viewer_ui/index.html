@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="/recap.css">
   <link rel="stylesheet" href="/wrapped.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/letterbox.css">
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
-  <div class="app-shell" id="documents-page">
+  <div class="app-shell" id="documents-page" hidden>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="brand-row">
@@ -123,15 +124,18 @@
             <path d="M65 33q0-9 10-9h130q10 0 10 9L148 83q-8 6-16 0Z" fill="#fff6e2"/>
             <circle cx="140" cy="79" r="19" fill="#b94c32"/><circle cx="140" cy="76" r="19" fill="#ee704b"/>
             <circle cx="140" cy="76" r="15" fill="none" stroke="#ffac7e" stroke-width="1.6"/>
-            <g id="lockMark" fill="none" stroke="#fff5d9" stroke-width="2.4"><rect x="134" y="75" width="12" height="9" rx="2"/><path d="M136 75v-3a4 4 0 0 1 8 0v3"/></g>
             <path id="openMark" d="m133 76 5 5 10-11" fill="none" stroke="#fff5d9" stroke-width="3"/>
           </g>
           <path fill="#eb8e46" d="M44 36l4 11 11 4-11 4-4 11-4-11-11-4 11-4zM238 82l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM195 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
           <g stroke="#279388" stroke-width="3" stroke-linecap="round"><path d="m222 21 5-8m3 17 11-2M43 96l7 4m-6 12 10-2"/></g>
         </svg>
+        <div id="mail-drawer" hidden>
+          <div id="mail-fan"></div>
+          <div class="drawer-face"><span id="mail-count"></span></div>
+        </div>
         <h2 id="editionTitle"></h2><p id="editionNote"></p>
         <button type="button" id="annual-open" class="solid" hidden></button>
-        <div id="archive" hidden></div>
+        <div id="archive" role="group" hidden></div>
       </aside>
         </div>
         <section id="explore" hidden>

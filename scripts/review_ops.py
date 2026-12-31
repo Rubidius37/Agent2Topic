@@ -44,21 +44,31 @@ DASHBOARD_CLOSE_GRACE_SECONDS = 3.0
 TRAY_SETTINGS_PATH = os.path.join(SCRIPT_DIR, ".runtime", "tray_settings.json")
 
 
-def resolve_ui_language(settings_path=TRAY_SETTINGS_PATH):
-    requested = os.environ.get("LOG2TOPIC_LANGUAGE", "Auto")
-    try:
-        with open(settings_path, "r", encoding="utf-8") as file_obj:
-            value = json.load(file_obj)
-        if requested.casefold() == "auto" and isinstance(value, dict):
-            requested = str(value.get("ui_language", requested))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        pass
-    if requested.casefold() in {"ko", "ko-kr"}:
-        return "ko"
-    if requested.casefold() in {"en", "en-us"}:
-        return "en"
-    system_locale = locale.getlocale()[0] or ""
-    return "ko" if system_locale.casefold().startswith("ko") else "en"
+def _language_preference(settings_path):
+    requested = os.environ.get("AGENT2TOPIC_LANGUAGE", os.environ.get("LOG2TOPIC_LANGUAGE", "Auto"))
+    if requested.casefold() == "auto":
+        try:
+            with open(settings_path or TRAY_SETTINGS_PATH, "r", encoding="utf-8") as file_obj:
+                value = json.load(file_obj)
+            if isinstance(value, dict):
+                requested = str(value.get("ui_language", requested))
+        except (OSError, ValueError):
+            pass
+    return requested
+
+
+def ui_language_settings(settings_path=None):
+    """Return the configured UI language or a system fallback for non-browser clients."""
+    requested = _language_preference(settings_path).strip().casefold()
+    auto = requested in {"", "auto"}
+    if auto:
+        requested = (locale.getlocale()[0] or "").casefold()
+    primary = requested.replace("-", "_").split("_")[0].split(".")[0]
+    return {"language": "ko" if primary in {"ko", "korean"} else "en", "language_auto": auto}
+
+
+def resolve_ui_language(settings_path=None):
+    return ui_language_settings(settings_path)["language"]
 
 
 class ReviewError(Exception):

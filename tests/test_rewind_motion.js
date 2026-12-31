@@ -29,11 +29,65 @@ const edition = {
     {kind: "signature", topics: [], evidence: {activity: "feature", days: 3, total: 4}},
   ],
 };
-const html = `<!doctype html><html lang="en"><style>${read("rewind-player.css")}</style>
+const player = data => `<!doctype html><html lang="en"><style>${read("rewind-player.css")}</style>
   <body>${read("rewind-player.html")}<script>${read("dashboard-kit.js")}
   ${read("offline.js")}
-  playRewind(${JSON.stringify(edition)});
+  playRewind(${JSON.stringify(data)});
   </script></body></html>`;
+const html = player(edition);
+
+test("only a ready edition takes over the letterbox, preserving older replays", {
+  skip: !chromium && "Install Playwright to exercise the browser dashboard",
+}, async t => {
+  const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
+  t.after(() => browser.close());
+  const page = await browser.newPage({reducedMotion: "reduce"});
+  const panel = read("index.html").match(/<aside class="edition"[\s\S]*?<\/aside>/)[0];
+  await page.setContent(`<!doctype html><style>${read("letterbox.css")}</style>${panel}
+    <script>${read("dashboard-kit.js")}</script>`);
+  const draw = (status, years, days = 30) => page.evaluate(([status, years, days]) => {
+    presentEdition({status, year: "2026", opened_years: years, days_left: days},
+      false, year => window.lastOpened = year);
+  }, [status, years, days]);
+  const visible = id => page.locator("#" + id).isVisible();
+  await draw("locked", []);
+  assert.ok(await visible("mail-drawer"));
+  assert.equal(await visible("editionYear"), false);
+  assert.equal(await visible("annual-open"), false);
+  assert.equal(await page.locator("#mail-count").textContent(), "0 letters");
+  await draw("locked", ["2025"], 1);
+  assert.equal(await page.locator("#editionYear").textContent(), "Tomorrow");
+  assert.equal(await page.locator(".letter").isVisible(), false);
+  await draw("ready", ["2025"]);
+  assert.ok(await visible("annual-open"));
+  assert.equal(await visible("mail-drawer"), false);
+  await page.locator("#archive button").click();
+  assert.equal(await page.evaluate(() => window.lastOpened), "2025");
+  await page.locator(".letter").click();
+  assert.equal(await page.evaluate(() => window.lastOpened), "2026");
+  await draw("opened", ["2026", "2025", "2024", "2023", "2022", "2021"]);
+  assert.equal(await page.locator(".keepsake").count(), 5);
+  assert.equal(await page.locator("#archive button").count(), 6);
+  await page.locator("#archive button").last().click();
+  assert.equal(await page.evaluate(() => window.lastOpened), "2021");
+  await draw("unavailable", []);
+  assert.equal(await page.locator("#archive button, .keepsake").count(), 0);
+  assert.equal(await visible("annual-open"), false);
+});
+
+test("Rewind uses the primary browser language unless the saved edition has a fixed language", {
+  skip: !chromium && "Install Playwright to exercise the browser player",
+}, async t => {
+  const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
+  t.after(() => browser.close());
+  for (const [locale, auto, expected] of [["ko-KR", true, "ko"], ["fr-FR", true, "en"], ["ko-KR", false, "en"]]) {
+    const page = await browser.newPage({locale});
+    await page.setContent(player({...edition, auto_language: auto}));
+    assert.equal(await page.locator("html").getAttribute("lang"), expected);
+    assert.equal(await page.locator("#launch strong").textContent(), expected === "ko" ? "밀랍을 눌러 열기" : "Break the seal");
+    await page.close();
+  }
+});
 
 test("Rewind waits for the seal, finishes each gesture, and resets on replay", {
   skip: !chromium && "Install Playwright to exercise the browser player",

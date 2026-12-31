@@ -38,7 +38,7 @@ flowchart TD
     D["주제별 문서 & 사전 검색 인덱스<br/>Workspace/Subject/ + organizer_metadata.json"]
     E["계층별 요약/상세 리뷰<br/>Workspace/Topic_Reviews/"]
     F["관련도순 검색과 원문 발췌<br/>a2t search --compact / a2t source --around ..."]
-    G["대시보드와 문서 뷰어<br/>a2t view (127.0.0.1:8000)"]
+    G["대시보드와 문서 뷰어<br/>a2t dashboard"]
 
     A --> B
     B --> C
@@ -64,8 +64,9 @@ flowchart TD
 3. **필요한 근거만 읽기**
    - `a2t context --compact`로 주제별 최근 기록을 훑고 `a2t source --compact`로 특정 문구 주변을 읽습니다.
    - JSON 응답의 기본 한도는 경량 모드에서 1,200자이며 일반 `search`와 `context`에서는 12,000자입니다.
-4. **로컬 대시보드와 문서 뷰어 (`a2t view`)**:
-   - Obsidian/VS Code뿐 아니라 `a2t view` 명령 한 줄로 브라우저에서 폴더 트리, 문서 내 목차(TOC), 상대 링크 이동을 확인할 수 있으며, 브라우저 탭을 모두 닫으면 3초 후 서버가 자동 종료됩니다.
+4. **로컬 대시보드와 문서 뷰어**
+   - `a2t dashboard`로 기록 흐름과 프로젝트 지도를 확인하고 개별 기록의 원문까지 열어 볼 수 있음.
+   - Obsidian이나 VS Code에서도 작업공간의 Markdown 문서를 직접 열 수 있음.
 
 ---
 
@@ -277,8 +278,31 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
 
 ### 6. 로컬 대시보드와 문서 뷰어 열기
 
+```powershell
+a2t dashboard
+```
+
+![가상 기록으로 구성한 연간 대시보드의 기록 흐름, 연말 편지함, 프로젝트 지도](assets/dashboard-ko.png)
+
+- **대시보드**에서 전체·월간·분기·연간 기록 수, 활동일, 프로젝트 수, 최장 연속 기록을 확인함.
+  - 프로젝트 지도에서 타일을 누르면 하위 주제를 탐색하고 기록 원문을 열 수 있음.
+- **내 결산**에서 집계를 허용한 주제의 주요 성과를 히트맵·한눈에·칸반으로 확인함.
+  - **문서**를 누르면 폴더 검색과 문서 내 목차를 사용할 수 있음.
+- **연말 편지함**에 개봉한 결산이 해마다 한 통씩 쌓임.
+  - 연도를 누르면 현재 허용한 기록으로 해당 연도의 이야기를 다시 볼 수 있음.
+  - 12월에는 모서리에 도착 예고가 표시되고 개봉 가능한 결산이 있을 때만 큰 봉투로 바뀜.
+  - 12월 20~31일에 개봉하면 그해 편지가 편지함에 추가됨.
+  - 이야기에는 12월 20일까지, 연간 통계에는 12월 31일까지의 기록이 반영됨.
+
+![새 연말 결산 봉투와 이전에 개봉한 연도](assets/rewind-ready-ko.png)
+
+- 브라우저의 첫 번째 선호 언어가 한국어이면 대시보드와 Rewind가 한국어로 열리고 그 외에는 영어로 열림.
+  - 상단의 **EN** 또는 **한글** 버튼으로 전환하거나 주소에 `?lang=en` 또는 `?lang=ko`를 지정함.
+  - 기본 언어를 고정하려면 `AGENT2TOPIC_LANGUAGE` 환경 변수에 `ko` 또는 `en`을 지정함.
+  - 자동 모드에서 새로 저장한 개인용 Rewind HTML은 파일을 여는 브라우저의 언어를 따름.
+  - 직접 선택한 언어는 저장한 파일에 유지되며 프로젝트명과 기록 원문은 그대로 표시됨.
+
 - `a2t dashboard`는 비어 있는 로컬 포트를 선택하므로 Log2Topic과 함께 사용할 수 있음.
-  - 전체·월간·분기·연간 지표와 활동 그래프를 확인하고 히트맵에서 프로젝트별 원문으로 이동함.
   - `a2t view`는 기본 포트 8000을 유지함.
 - Windows 소스 배포본에서 `Dashboard.bat`를 더블클릭하면 대시보드가 열림.
   - 작업공간에서 `a2t shortcut`을 실행하면 해당 공간 전용 바로가기를 바탕 화면에 생성함.
@@ -291,10 +315,6 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
   - 아이콘을 더블클릭하거나 **대시보드 열기**를 선택함.
   - **트레이 종료**로 아이콘을 닫음.
   - 자동 시작, 자동 분류, 예약 작업을 등록하지 않음.
-
-```powershell
-a2t view
-```
 
 - 날짜별 일지는 기본적으로 **주제별** 보기로 열림.
   - 본문과 목차에서 H1~H5의 상위 경로가 같은 주제를 처음 등장한 위치에 한 번만 표시함.
@@ -663,6 +683,7 @@ a2t recap schedule disable
 | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | 월·분기·연도별 활동 수와 프로젝트별 성과 후보 조회 |
 | `a2t classify --source-id <ID> --path "..."` | 특정 `Source ID`에 수동 `Category:` 지정 또는 해제(`--clear-manual`) |
 | `a2t source --id SOURCE_ID [--compact] [--around "phrase" \| --offset N] [--max-chars N] [--json]` | 문자 위치 또는 첫 일치 문구 주변의 원문 조회. 한도를 지정한 JSON은 원문 위치를 포함하고 중복 색인 필드를 생략 |
+| `a2t dashboard` | 비어 있는 로컬 포트로 대시보드 열기 |
 | `a2t view [--port 8000] [--refresh]` | 로컬 대시보드와 문서 뷰어 실행 |
 | `a2t version [--check] [--json]` | 설치 정보 확인 및 설치 경로에 맞는 최신 버전 수동 조회 |
 | `a2t upgrade [--dry-run] [--version X.Y.Z] [--yes] [--json]` | 프로그램 업그레이드 미리 보기 및 설치 |

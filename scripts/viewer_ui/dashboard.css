@@ -59,8 +59,6 @@
   .edition p {word-break:keep-all;font-size:14px;color:#87583d;margin-bottom:auto;max-width:245px;line-height:1.55;text-wrap:balance}
   .edition #annual-open {background:#9d4627;margin-top:6px;font-size:14px;padding:10px 16px}
   .edition #annual-open:hover {background:#7e351c}
-  #archive {display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}
-  #archive button {text-decoration:underline;text-underline-offset:3px;font-weight:600}
   &:not(.home) .edition {
     display:flex;flex-direction:row;text-align:left;padding:12px 20px;gap:14px;flex-wrap:wrap;
     .letter {width:78px;margin:0;position:static;transform:none}
@@ -86,7 +84,7 @@
       grid-column:1;grid-row:3;position:relative;align-items:flex-start;text-align:left;min-height:157px;
       padding:18px 22px;gap:6px;flex-direction:column;
       .edition-label {align-self:auto;gap:12px;flex-direction:row;margin-bottom:6px}
-      p,h2,#archive {max-width:66%}
+      p,h2 {max-width:66%}
       .letter {position:absolute;right:1%;top:50%;transform:translateY(-50%);width:32%;margin:0}
       #annual-open {margin:4px 0 0}
     }

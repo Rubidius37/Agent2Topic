@@ -48,7 +48,7 @@
   };
 
   let state = {
-    lang: "ko",
+    lang: "en",
     sections: [],
     reviewEntries: [],
     reviewOnly: false,
@@ -88,13 +88,31 @@
   };
 
   function t(key) {
-    return (I18N[state.lang] || I18N.ko)[key] || key;
+    return (I18N[state.lang] || I18N.en)[key] || key;
+  }
+
+  function toggleLanguage() {
+    state.lang = state.lang === "ko" ? "en" : "ko";
+    const params = new URLSearchParams(window.location.search);
+    params.set("lang", state.lang);
+    window.history.replaceState(null, "", window.location.pathname + "?" + params);
+    applyLanguageUI();
+    return state.lang;
   }
 
   function applyLanguageUI() {
     document.documentElement.lang = state.lang;
     els.appTitle.textContent = t("title");
     const ko = state.lang === "ko";
+    document.title = t("title");
+    document.getElementById("my-home").href = localizedPath("/");
+    els.recaps.href = localizedPath("/recap");
+    els.langToggle.title = ko ? "영어로 보기" : "Switch to Korean";
+    els.refreshTree.title = ko ? "폴더 목록 새로고침" : "Refresh folders";
+    document.getElementById("history-back").title = ko ? "뒤로" : "Back";
+    document.getElementById("history-forward").title = ko ? "앞으로" : "Forward";
+    document.getElementById("folder-tree").setAttribute("aria-label", ko ? "작업 공간 파일" : "Workspace files");
+    document.getElementById("toc-panel").setAttribute("aria-label", t("tocTitle"));
     els.recapLabel.textContent = ko ? "내 결산" : "My recaps";
     document.getElementById("my-home").textContent = ko ? "대시보드" : "Dashboard";
     renderVersionNotice();
@@ -698,16 +716,12 @@
     refresh: () => loadTree(true),
     documents() {
       document.getElementById("documents-page").hidden = false;
-      if (window.history) window.history.replaceState(null, "", "/documents");
+      if (window.history) window.history.replaceState(null, "", localizedPath("/documents"));
       document.title = t("title");
       if (!state.currentPath && state.defaultFile) return openFile(state.defaultFile, true);
       els.recaps.focus();
     },
-    language() {
-      state.lang = state.lang === "ko" ? "en" : "ko";
-      applyLanguageUI();
-      return state.lang;
-    },
+    language: toggleLanguage,
     check(data) {
       if (disconnected || data.visibility !== visibilityRevision) {
         discardPrivateView();
@@ -723,7 +737,7 @@
     e.preventDefault();
     recaps.clear();
     document.getElementById("documents-page").hidden = false;
-    window.history.replaceState(null, "", "/documents");
+    window.history.replaceState(null, "", localizedPath("/documents"));
     openFile(path, true);
   });
 
@@ -815,9 +829,7 @@
         return;
       }
       visibilityRevision = data.visibility;
-      if (selectDefault && data.language) {
-        state.lang = data.language === "en" ? "en" : "ko";
-      }
+      if (selectDefault) state.lang = dashboardLanguage(data);
       state.sections = data.sections || [];
       homeRows = data.home || [];
       state.defaultFile = data.default_file;
@@ -828,8 +840,9 @@
         await recaps.open(state.lang, window.location.search);
       } else if (selectDefault && window.location.pathname !== "/documents" && (homeRows.length || !data.default_file)) {
         recaps.home(state.lang);
-      } else if (selectDefault && !state.currentPath && data.default_file) {
-        await openFile(data.default_file, true);
+      } else if (selectDefault) {
+        document.getElementById("documents-page").hidden = false;
+        if (!state.currentPath && data.default_file) await openFile(data.default_file, true);
       }
     }
   }
@@ -855,10 +868,7 @@
     });
   }
 
-  els.langToggle.addEventListener("click", () => {
-    state.lang = state.lang === "ko" ? "en" : "ko";
-    applyLanguageUI();
-  });
+  els.langToggle.addEventListener("click", toggleLanguage);
 
   els.refreshTree.addEventListener("click", () => loadTree(false));
 

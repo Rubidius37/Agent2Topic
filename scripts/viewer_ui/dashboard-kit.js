@@ -166,7 +166,31 @@ function createProjectMarks() {
   }
   return { svg, identity, tone, mark };
 }
+function browserLanguage(fallback = "en") {
+  const browser = window.navigator;
+  const primary = browser?.languages?.[0] || browser?.language || fallback;
+  return /^ko(?:[-_]|$)/i.test(primary) ? "ko" : "en";
+}
+
+function languageOverride() {
+  const lang = new URLSearchParams(window.location.search).get("lang");
+  return lang === "ko" || lang === "en" ? lang : null;
+}
+
 // End of shared project marks.
+
+let languageAutomatic = true;
+
+function dashboardLanguage(settings) {
+  languageAutomatic = settings.language_auto !== false;
+  return languageOverride() || (settings.language_auto === false
+    ? settings.language : browserLanguage(settings.language));
+}
+
+function localizedPath(path) {
+  const lang = languageOverride();
+  return lang ? path + (path.includes("?") ? "&" : "?") + "lang=" + lang : path;
+}
 
 // Split along the longer edge near half the weight. No area floors or hidden buckets.
 function layoutTopicMap(data, x, y, width, height, visit) {
@@ -202,49 +226,79 @@ function layoutTopicMap(data, x, y, width, height, visit) {
 function presentEdition(edition, ko, open) {
   const el = id => document.getElementById(id);
   const t = (a, b) => ko ? a : b;
-  const ready = edition.status === "ready", replay = edition.status === "opened";
-  const unavailable = edition.status === "unavailable";
-  const locked = !ready && !replay;
-  const year = edition.year;
-  el("edition").hidden = false;
-  el("editionYear").textContent = year;
-  el("editionTitle").textContent = unavailable ? t("개봉 이력 확인 필요", "History unavailable") :
-    replay ? t("개봉한 연말 결산", "Already opened") :
-    ready ? t("한 해의 이야기가 도착했어요", "Your year is ready") :
-    edition.days_left === 1 ? t("내일 개봉해요", "Opens tomorrow") :
-    t("개봉까지 " + edition.days_left + "일", "Opens in " + edition.days_left + " days");
-  el("editionNote").textContent = unavailable ? t("저장된 개봉일을 확인해 주세요.", "Check saved opening dates.") :
-    locked ? t(edition.available_on.slice(0, 4) + "년 12월 20일부터 31일까지 열 수 있어요.",
-      "Open December 20–31, " + edition.available_on.slice(0, 4) + ".") :
-    replay ? t("12월 20일까지의 기록을 현재 허용 범위로 다시 보여 드려요.",
-      "Through Dec 20, with your current permissions.") :
-    t("12월 20일까지의 기록을 담았어요. 31일까지 열면 언제든 다시 볼 수 있어요.",
+  const {status, year, days_left: left} = edition;
+  const ready = status === "ready";
+  const unavailable = status === "unavailable";
+  const years = unavailable ? [] : edition.opened_years;
+  const panel = el("edition");
+  panel.hidden = false;
+  panel.classList.toggle("mailbox", !ready);
+  panel.classList.toggle("empty-box", !years.length);
+  panel.classList.toggle("history-error", unavailable);
+  const marker = el("editionYear");
+  const soon = status === "locked" && left > 0 && left <= 19;
+  marker.hidden = !ready && !soon;
+  marker.textContent = ready ? year : !soon ? "" : left === 1
+    ? t("내일 도착", "Tomorrow") : t("도착까지 " + left + "일", "In " + left + " days");
+  marker.title = soon ? t("12월 20일부터 31일까지 개봉", "Open December 20–31") : "";
+
+  const title = el("editionTitle"), note = el("editionNote");
+  if (ready) {
+    title.textContent = t("한 해의 이야기가 도착했어요", "Your year is ready");
+    note.textContent = t("12월 20일까지의 기록을 담았어요. 31일까지 열면 언제든 다시 볼 수 있어요.",
       "Through Dec 20. Open by Dec 31 to replay anytime.");
-  el("lockMark").style.display = locked ? "" : "none";
-  el("openMark").style.display = locked ? "none" : "";
-  const button = el("annual-open");
-  button.hidden = locked;
-  button.textContent = replay ? t("다시 보기","Replay") : t("연말 결산 열기","Open Rewind");
-  button.onclick = locked ? null : () => open(year);
-  // The illustration shares the button's eligibility and in-flight guard.
-  const letter = el("edition").querySelector(".letter");
-  if (letter) {
-    letter.style.cursor = locked ? "" : "pointer";
-    letter.onclick = locked ? null : () => button.click();
+  } else {
+    title.textContent = t("연말 편지함", "Year-end letters");
+    note.textContent = unavailable
+      ? t("개봉 이력을 불러오지 못했어요. 저장된 개봉일을 확인해 주세요.", "Couldn’t load your letters. Check the saved opening dates.")
+      : years.length ? t("다시 펼쳐 볼 해를 선택하세요.", "Choose a year to read again.")
+      : t("연말에 첫 편지를 열면 여기에 담겨요.", "Your first letter will appear here when you open it in December.");
   }
+  const button = el("annual-open");
+  button.hidden = !ready;
+  button.textContent = t("연말 결산 열기", "Open Rewind");
+  button.onclick = ready ? () => open(year) : null;
+  const letter = panel.querySelector(".letter");
+  if (letter) {
+    letter.style.display = ready ? "" : "none";
+    letter.style.cursor = ready ? "pointer" : "";
+    letter.onclick = ready ? () => button.click() : null;
+  }
+
   const archive = el("archive");
-  const years = edition.opened_years.filter(y => y !== year);
   archive.replaceChildren();
   archive.hidden = !years.length;
-  if (years.length) {
-    const label = document.createElement("span");
-    label.textContent = t("개봉한 결산", "Opened editions");
-    archive.append(label);
-    for (const y of years) {
-      const link = document.createElement("button");
-      link.textContent = y;
-      link.onclick = () => open(y);
-      archive.append(link);
-    }
+  archive.setAttribute("aria-label", t("개봉한 연말 결산", "Opened editions"));
+  const fan = el("mail-fan");
+  fan.replaceChildren();
+  el("mail-drawer").hidden = ready;
+  el("mail-count").textContent = unavailable ? "–" : t(years.length + "통",
+    years.length + (years.length === 1 ? " letter" : " letters"));
+  const visible = Math.min(5, years.length);
+  for (const [i, y] of years.entries()) {
+    const link = document.createElement("button");
+    link.type = "button";
+    link.textContent = y;
+    link.setAttribute("aria-label", t(y + "년 결산 다시 보기", "Replay " + y));
+    link.style.setProperty("--tone", String(Number(y) % 7 * 49));
+    link.onclick = () => open(y);
+    archive.append(link);
+    if (ready || i >= visible) continue;
+
+    // Fan out the latest letters. Every edition is also a keyboard-accessible year button.
+    const offset = (i % 2 ? -1 : 1) * Math.ceil(i / 2) + (visible % 2 ? 0 : 0.5);
+    const paper = document.createElement("button");
+    paper.type = "button";
+    paper.className = "keepsake";
+    paper.tabIndex = -1;
+    paper.title = link.getAttribute("aria-label");
+    paper.setAttribute("aria-label", paper.title);
+    paper.style.setProperty("--tone", String(Number(y) % 7 * 49));
+    paper.style.setProperty("--x", (offset * (visible > 3 ? 26 : 41)) + "px");
+    paper.style.setProperty("--tilt", (offset * (visible > 3 ? 10 : 16) - 3) + "deg");
+    paper.style.setProperty("--drop", (Math.abs(offset) * 12) + "px");
+    paper.textContent = y;
+    paper.onclick = link.onclick;
+    fan.prepend(paper);
   }
 }

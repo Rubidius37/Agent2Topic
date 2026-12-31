@@ -30,7 +30,7 @@ from review_ops import (
     ReviewError,
     is_allowed_local_host,
     is_local_origin,
-    resolve_ui_language,
+    ui_language_settings,
     run_production_classifier,
 )
 from workspace_paths import resolve_workspace_dir, resolve_workspace_state_dir
@@ -312,7 +312,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
 
     return {
         "status": "ok",
-        "language": resolve_ui_language(),
+        **ui_language_settings(),
         "visibility": state.revision + state.choices_version + state.cases_version,
         "default_file": default_file,
         "stats": stats,
@@ -478,7 +478,7 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap", "/documents"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css"}:
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
             elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
@@ -623,16 +623,21 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             music = None
             track = ""
             if interactive:
+                settings = ui_language_settings()
+                language = payload.get("language", settings["language"])
+                auto = payload.get("auto_language", "language" not in payload and settings["language_auto"])
+                if language not in ("en", "ko") or type(auto) is not bool:
+                    raise ValueError()
                 if personal and payload.get("music") is True:
                     track, music = recap_activity.theme_music(stats)
                 if studio:
                     from rewind_player import render_player
                     movie = render_player(names, Path(SCRIPT_DIR) / "viewer_ui", product="Agent2Topic",
-                                          language=payload.get("language", "ko"), track=track,
+                                          language=language, auto_language=auto, track=track,
                                           music=music[1] if music else None)
                 else:
                     movie = recap_activity.interactive(stats, movie, names=names, music=music,
-                                                       layout=layout, track=track, english=payload.get("language") == "en")
+                                                       layout=layout, track=track, english=language == "en")
             if read() != (stats, names):
                 raise ValueError()
         except ReviewError as exc:

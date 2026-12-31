@@ -555,6 +555,7 @@ function createWrapped({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ period: data.period, visibility: data.visibility, interactive: true,
           language: t("ko","en"), personal: annual, music: annual, layout,
+          auto_language: languageAutomatic && !languageOverride(),
           presentation: annual ? "rewind" : undefined }),
       });
       if (!res.ok) throw Error();

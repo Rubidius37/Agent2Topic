@@ -74,6 +74,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
+  window.navigator = {languages: privacy.languages};
   window.innerWidth = privacy.width || 1280;
   window.innerHeight = 820;
   privacy.post = (source, data) => window.message({source,data});
@@ -82,6 +83,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   window.history = { replaceState(a, b, url) {
     privacy.url = url;
     window.location.pathname = url.split("?")[0];
+    window.location.search = url.includes("?") ? "?" + url.split("?")[1] : "";
   } };
   window.setInterval = (check) => { privacy.check = check; };
   if (privacy.playback) window.matchMedia = () => ({matches:!!privacy.reduce});
@@ -92,6 +94,21 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
   await nextFrame();
   return elements;
 }
+
+test("dashboard follows the first browser language and preserves a manual language in navigation", async () => {
+  for (const [languages, search, label] of [
+    [["ko-KR", "en"], "", "대시보드"], [["fr", "ko"], "", "Dashboard"],
+    [["ko"], "?lang=en", "Dashboard"], [["ja"], "?lang=ko", "대시보드"],
+    [["kok-IN"], "?lang=invalid", "Dashboard"],
+  ]) {
+    const privacy = {languages, search};
+    const ui = await viewer("", [], null, {}, privacy);
+    assert.equal(ui["my-home"].textContent, label);
+    ui["recap-lang"].onclick();
+    assert.equal(ui["my-home"].textContent, label === "Dashboard" ? "대시보드" : "Dashboard");
+    assert.equal(ui["my-recaps"].href, "/recap?lang=" + (label === "Dashboard" ? "ko" : "en"));
+  }
+});
 
 function boardData(period = "2024-02") {
   const months = period.length === 4
@@ -126,7 +143,8 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
       return {ok:true,blob:async()=>new Blob(["preview"])};
     } };
   const ui = await viewer("Example", [], undefined, {}, opt);
-  await ui["annual-open"].onclick();
+  assert.equal(ui["annual-open"].hidden, true);
+  await ui.archive.children[0].onclick();
   await nextFrame();
   assert.equal(ui.wrapped.open, true);
   assert.equal(requests[0].layout,"portrait");
@@ -144,7 +162,7 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
   assert.equal(requests.length,1);
   await ui.period.onchange();
   assert.equal(requests.length,1);
-  await ui["annual-open"].onclick();
+  await ui.archive.children[0].onclick();
   await nextFrame();
   ui["w-nav"].children[0].onclick();
   assert.equal(ui.wrapped.open, false);
@@ -222,7 +240,7 @@ test("monthly cards show project names and open text-only evidence in batches", 
   assert.equal(ui.headline.textContent, "2월의 하이라이트");
   assert.equal(ui.project.value, "Projects/B");
   await ui.documents.onclick();
-  assert.equal(privacy.url, "/documents");
+  assert.equal(privacy.url, "/documents?lang=ko");
   assert.equal(ui.recap.hidden, true);
   assert.equal(ui.board.children.length, 0);
   assert.equal(ui.entries.children.length, 0);

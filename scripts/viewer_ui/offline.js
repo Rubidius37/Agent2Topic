@@ -2,6 +2,11 @@
 
 // Standalone player. All personal strings go through textContent, never HTML.
 function playRewind(data) {
+  const embedded = window.parent !== window && location.hash === "#intro";
+  if (!embedded) {
+    const html = document.documentElement;
+    html.lang = languageOverride() || (data.auto_language ? browserLanguage(html.lang) : html.lang);
+  }
   const $ = (q) => document.querySelector(q),
     all = (q) => [...document.querySelectorAll(q)];
   const root = $("#root"),
@@ -18,7 +23,6 @@ function playRewind(data) {
   const dayAt = (date, i) => new Date(Date.parse(date) + i * 86400000).toISOString().slice(0, 10);
   const pad = (n) => String(n).padStart(2, "0");
   const range = (n, fn) => Array.from({ length: n }, (_, i) => fn(i)).join("");
-  const embedded = window.parent !== window && location.hash === "#intro";
   const product = a ? "a2t" : "l2t";
   const marks = new Map();
   for (const path of [...data.stories.flatMap((s) => s.topics), ...(data.leaders || []).map((x) => x.topic)]) {
@@ -62,7 +66,9 @@ function playRewind(data) {
   );
   $("#logo").setAttribute("fill", a ? "#315cf4" : "#00786b");
   $("#date").textContent = data.period + t(" · 12월 20일까지", " · Through Dec 20");
-  const topicCount = number(data.topic_count) + (a ? t("개 프로젝트", " projects") : t("개 주제", " topics"));
+  const topicCount = number(data.topic_count) + (a
+    ? t("개 프로젝트", data.topic_count === 1 ? " project" : " projects")
+    : t("개 주제", data.topic_count === 1 ? " topic" : " topics"));
   const pages = [];
   function register(page, title, help, action, auto = action, reset = null) {
     page.setAttribute("aria-label", title);
@@ -661,7 +667,7 @@ function playRewind(data) {
           : on
             ? t(
                 "상위 분류 " + e.root_count + "개 · 여러 주제를 기록한 날 " + days(e.shared_days),
-                e.root_count + " categories · " + days(e.shared_days) + " with multiple topics",
+                e.root_count + (e.root_count === 1 ? " category · " : " categories · ") + days(e.shared_days) + " with multiple topics",
               )
             : topicCount;
       });

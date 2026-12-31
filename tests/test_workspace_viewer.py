@@ -19,6 +19,7 @@ if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
 from review_ops import DashboardLifecycle, ReviewError  # noqa: E402
+from review_ops import ui_language_settings  # noqa: E402
 import workspace_viewer  # noqa: E402
 
 
@@ -30,6 +31,19 @@ PNG_1X1 = (
 
 
 class WorkspaceViewerTests(unittest.TestCase):
+    @patch.dict(os.environ, {"AGENT2TOPIC_LANGUAGE": "Auto", "LOG2TOPIC_LANGUAGE": "Auto"})
+    def test_dashboard_language_auto_and_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = os.path.join(directory, "settings.json")
+            for tag, expected in (("ko_KR", "ko"), ("Korean_Korea", "ko"), ("kok_IN", "en"),
+                                  ("de_DE", "en"), (None, "en")):
+                with self.subTest(tag=tag), patch("locale.getlocale", return_value=(tag, None)):
+                    self.assertEqual(ui_language_settings(settings), {"language": expected, "language_auto": True})
+            Path(settings).write_text('{"ui_language":"ko-KR"}', encoding="utf-8")
+            self.assertEqual(ui_language_settings(settings), {"language": "ko", "language_auto": False})
+            os.environ["AGENT2TOPIC_LANGUAGE"] = "en"
+            self.assertEqual(ui_language_settings(settings), {"language": "en", "language_auto": False})
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.vault = self.temp.name
