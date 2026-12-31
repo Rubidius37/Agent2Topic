@@ -6,7 +6,7 @@ import re
 import time
 
 import collection_policy as policy
-from collection_content import safe_reply, work_prompt
+from collection_content import collection_prompt, safe_reply
 from recording_queue import _database, transaction
 
 
@@ -52,6 +52,16 @@ _REMINDER = (
     "with --task-id {}. Do not search history or repeat work. If already submitted, "
     "read-only, opted out, or unsure, finish without recording."
 )
+_PERSONAL_REMINDER = (
+    "Personal mode is enabled for this workspace. If there is a useful outcome to keep, "
+    "run policy check --path <topic> and, only if allowed, append --stdin --compact "
+    "with --task-id {} once. Summarize in your own words. Omit identifiers, credentials, "
+    "verbatim messages and attachments. Do not record opt-outs, small talk or uncertain content."
+)
+
+
+def eligible_prompt(prompt, mode):
+    return collection_prompt(prompt, mode) and not _SKIP.search(prompt)
 
 
 def _active_turn(vault_dir):
@@ -118,18 +128,20 @@ def handle_event(vault_dir, event, recover=None):
         if not turn or not policy.permits(config, session, projects):
             db.execute("UPDATE codex_turns SET state='closed' WHERE session=? AND state!='closed'", (session,))
             return {}
+        mode = config["mode"]
+        reminder = _PERSONAL_REMINDER if mode == "personal" else _REMINDER
         db.execute("DELETE FROM codex_turns WHERE expires<=?", (now,))
         row = db.execute("SELECT * FROM codex_turns WHERE turn=?", (turn,)).fetchone()
         if name == "UserPromptSubmit":
             prompt = event.get("prompt")
-            skip = (plan or not work_prompt(prompt) or _SKIP.search(prompt)
+            skip = (plan or not eligible_prompt(prompt, mode)
                     or policy.blocked_message(vault_dir, config, prompt))
             # A Stop continuation can be delivered as a new user prompt. Only
             # transfer the key from a live reminder for this same session.
             prior = db.execute("""
                 SELECT * FROM codex_turns WHERE session=? AND state='reminded' AND project=?
             """, (session, project)).fetchone()
-            resumed = prior and not plan and prompt == _REMINDER.format(prior["task"])
+            resumed = prior and not plan and prompt == reminder.format(prior["task"])
             if row:
                 if row["state"] != "closed" and (row["project"] != project or (skip and not resumed)):
                     policy.revoke_turn(db, row)
@@ -151,7 +163,7 @@ def handle_event(vault_dir, event, recover=None):
             policy.revoke_turn(db, row)
             return {}
         skip = (plan or name == "Interrupt" or row["project"] != project
-                or (reply is not None and not safe_reply(reply)))
+                or (reply is not None and not safe_reply(reply, mode)))
         if not skip and row["state"] == "reminded" and not event.get("stop_hook_active"):
             return {}
         db.execute("UPDATE codex_turns SET state='closed' WHERE turn=?", (turn,))
@@ -172,7 +184,7 @@ def handle_event(vault_dir, event, recover=None):
                 and isinstance(reply, str) and _COMPLETED.search(_NO_RESULT.sub("", reply))):
             db.execute("UPDATE codex_turns SET state='reminded', expires=? WHERE turn=?",
                        (now + 900, turn))
-            return {"decision": "block", "reason": _REMINDER.format(turn)}
+            return {"decision": "block", "reason": reminder.format(turn)}
 
     if status in ("pending", "saved") and recover:
         recover(receipt)

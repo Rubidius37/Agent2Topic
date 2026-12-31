@@ -85,17 +85,34 @@ python -m pip install ".[rewind]"
 a2t rewind
 ```
 
-1. Pick the year and projects in the local browser window. Nothing is selected initially. The chart counts sessions by **local start date** through December 31. Multiple starts on one day count as one day. Resuming a session adds no days.
-2. Open your letter from December 20 to 31. The story covers starts through December 20 inclusive. You can reopen it later, including outside that window. The app remembers only the opening date for each year, separately from workspace Rewind. Each launch recomputes results from available files.
-3. Use the download icon to keep a self-contained, private HTML edition. Names are masked by default. Turning masking off includes eligible folder names. Even a masked file contains dates and counts. Review it before sharing.
+1. Choose **Work** (preselected) or **Personal** before scanning. Work looks for explicit work requests such as implementing or testing a change. Personal also includes everyday plans, hobbies and general questions. To choose at launch, run `a2t rewind --mode work` or `a2t rewind --mode personal`.
+2. Pick a year. All eligible projects are included automatically. Use **Edit** to leave projects out of this preview. The annual chart counts sessions by local start date through December 31. Multiple starts on one day count as one active day. Resuming a session adds no days.
+3. Open the letter from December 20 to 31. The story covers starts through December 20 inclusive. You can replay opened years anytime. Each mode keeps its own opening dates, separate from workspace Rewind. Each launch recomputes results from available files.
+4. The download icon saves a self-contained **private HTML** file. It includes project folder names where suitable, activity dates and counts. Keep this copy private.
 
 The preview listens on `127.0.0.1`. Close all preview tabs or press Ctrl+C to stop it. No AI service, account or journal import is required.
 If the opening date cannot be written, the player warns you that the opening will be forgotten when the preview closes. Save the HTML to replay it later.
 
 - A2T looks in `$CODEX_HOME/sessions` (default `~/.codex/sessions`). To try a copy, run `a2t rewind --codex-home ./codex-copy` where the copy contains `sessions/`. Add `--include-archived` to include `archived_sessions/`.
-- Only the first session metadata line of supported `rollout-*.jsonl` and `.jsonl.zst` files is parsed. Session IDs help detect duplicates and exclusions. The picker groups by working directory and shows folder names. Automated runs, subagents and forks are skipped. Chat messages, commands, absolute paths and session IDs are excluded from the HTML. The counts describe session starts. They cannot measure work hours or completed tasks.
+- A2T checks the first metadata line of each supported `rollout-*.jsonl` or `.jsonl.zst` file for duplicates, exclusions and session type. It skips automated runs, subagents and forks. It then looks for a qualifying user request in the first 1,024 events or 16 MiB after the header, whichever comes first. A session counts once even if several requests match.
+- Both modes skip requests with detected credentials, contact details, opt-outs or images. Another eligible request in the same session can still count. These local rules can miss or misclassify requests. Session counts describe activity, not hours worked or tasks completed. The output omits message text, commands, absolute paths and session IDs.
 - Python 3.10–3.13 needs the `rewind` extra for compressed sessions. Python 3.14+ has built-in support. The picker reports unreadable files and missing compression support.
-- To apply an existing workspace's blocks and exclusions, run `a2t --vault-dir ./Workspace rewind`. A configured or locally discovered workspace is also checked. Without one, only the local session filters and your selections apply. The preview does not write entries to your workspace.
+- Run `a2t --vault-dir ./Workspace rewind` to use an existing workspace. Configured and locally discovered workspaces are also checked. A protected workspace fixes the mode and limits the preview to allowed projects. Pausing collection or leaving its allow list empty prevents scanning. Session, project and topic exclusions still apply. The preview never imports messages into the journal.
+
+#### Keep Work and Personal journals separate
+
+For ongoing recording, initialize the scope you want in its own directory. For example, from a project directory, choose the matching pair of commands.
+
+```bash
+a2t --vault-dir ./Work init --mode work
+a2t --vault-dir ./Work policy allow --project . --path "Projects/Sample Project"
+
+a2t --vault-dir ./Personal init --mode personal
+a2t --vault-dir ./Personal policy allow --project . --path "Personal/Daily Life"
+```
+
+- A new Personal workspace requires a separate empty directory and adds `Personal/Daily Life` and `Personal/Interests` to the starter rules. Existing protected workspaces default to Work. A workspace's mode cannot be switched in place.
+- Plain `a2t init` keeps the existing manual workflow. Check protection and mode with `a2t --vault-dir ./Work policy status --json`. Use the same workspace for hooks and writes. Both modes enforce blocks and reject detected secrets in protected entries.
 
 ### 1. Install from PyPI
 
@@ -225,7 +242,7 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
 ```
 
 - Standalone workspaces keep the original manual CLI until a policy is set or the first prompt hook runs. The hook starts with an empty allow list. In protected mode, automatic recording requires an allowed project and topic, a matching live Codex turn and the same resolved working directory as the hook. Other agents without a trusted binding are skipped. Human entries respect pauses and blocks.
-- Check for `"allowed": true` before drafting. Send only a short work result through UTF-8 `--stdin` with relative file names. Protected entries use existing topics and dated Markdown logs. Session overrides, embedded classification directives and `--create-rule` are refused. Use the manual CLI to manage rules. A skipped write returns `status=skipped` with exit code zero. Do not retry it.
+- Check for `"allowed": true` before drafting. Send only a short summary within the chosen scope through UTF-8 `--stdin` with relative file names. Protected entries use existing topics and dated Markdown logs. Session overrides, embedded classification directives and `--create-rule` are refused. Use the manual CLI to manage rules. A skipped write returns `status=skipped` with exit code zero. Do not retry it.
 - Use `policy skip-turn`, `policy block-session`, `policy block-project --project .`, `policy block-topic --path PATH` or `policy pause`. Project and topic blocks cover descendants. Use the matching `unblock-*` action or `policy resume` for future turns. Blocks override allows, discard matching queued bodies and stop retries. A block preserves Markdown and hides matching history in A2T.
 - Before upgrading, finish old jobs with `recover`. Unknown pending jobs from older releases are held on activation (`policy status` shows `held`). A pause or block discards those unverified bodies. Protect the entire local `scripts/.runtime/recordings/` directory. It holds the policy and opaque source associations. Removing it loses the policy.
 - The local filters can miss sensitive data or skip genuine work. Never submit personal information, secrets or transcripts. The policy only governs A2T. It cannot control the host agent's transcript, shell history or direct file access.
@@ -451,8 +468,8 @@ a2t recap schedule disable
 
 | Subcommand | Example | Description |
 | :--- | :--- | :--- |
-| `rewind` | `a2t rewind [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | Open a local year in review from Codex session starts. |
-| `init` | `a2t init [--here] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. |
+| `rewind` | `a2t rewind [--mode MODE] [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | Open a local year in review from Codex session starts. MODE accepts `work` and `personal`. |
+| `init` | `a2t init [--here] [--mode MODE] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. Set MODE to `work` or `personal` for protected recording. |
 | `rules` | `a2t rules [--compact --query "Alpha"] [--json]` | List all rules or filter leaf paths in compact mode. |
 | `rule-add` | `a2t rule-add --path "Projects/Alpha/API" --keywords "rest, endpoint" [--json]` | Add a new topic path or keywords to the inherited table in `Classification_Rules.md`. |
 | `append` | `a2t append --path "Projects/Alpha/Auth" --title "Login" --kind bugfix --files "src/login.py" --content "Fixed timeout" --create-rule` | Write an entry and refresh the index. Use `--stdin` for a multiline body. |

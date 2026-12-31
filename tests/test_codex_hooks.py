@@ -56,6 +56,20 @@ class CodexHooksTests(unittest.TestCase):
         self.assertEqual(self.event("UserPromptSubmit"), {})
         self.assertEqual(self.event("Stop"), {})
 
+    def test_personal_reminder_is_scoped_and_filters_credentials(self):
+        prompt = "Create a hobby project"
+        self.event("UserPromptSubmit", prompt=prompt)
+        self.assertIsNone(active_task_id(self.vault))
+        with patch.object(self, "vault", self.vault / "personal"):
+            policy.initialize_mode(self.vault, "personal")
+            policy.configure(self.vault, "allow", project=os.getcwd(), path="Personal")
+            self.event("UserPromptSubmit", prompt=prompt)
+            reply = self.event("Stop", last_assistant_message="Created a hobby project.")
+            self.assertIn("Personal mode", reply["reason"])
+            self.assertNotIn("hobby", reply["reason"])
+            self.event("UserPromptSubmit", turn="other", prompt="가족 여행을 계획해줘")
+            self.assertEqual(self.event("Stop", turn="other", last_assistant_message="Created password=demo"), {})
+
     def test_only_matching_session_vault_and_current_turn_can_close(self):
         self.assertIsNone(active_task_id(self.vault))
         fresh = self.vault / "elsewhere"

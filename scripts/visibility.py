@@ -62,6 +62,7 @@ class Visibility:
     choices_version: int = 0
     cases_version: int = 0
     deleting: bool = False
+    pause_all: bool = False
     restricted_assets: list = field(default_factory=list)
 
     @property
@@ -125,7 +126,8 @@ def snapshot(db, *, details=True):
     state = Visibility(config=config, revision=get(db, "revision", 0),
                        choices_version=get(db, "choices_version", 0),
                        cases_version=get(db, "cases_version", 0),
-                       deleting=bool(get(db, "job")), restricted_assets=get(db, "assets", []))
+                       deleting=bool(get(db, "job")), pause_all=bool(get(db, "pause_all")),
+                       restricted_assets=get(db, "assets", []))
     if config and (details or state.restricted):
         for sid, raw in db.execute("SELECT source_id, data FROM collection_origins"):
             state.origins[sid] = policy.Origin.decode(raw)

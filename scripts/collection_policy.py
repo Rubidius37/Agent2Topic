@@ -9,7 +9,7 @@ import re
 import time
 from unicodedata import normalize
 
-from collection_content import sensitive, unsafe_structure, work_entry
+from collection_content import MODES, collection_entry, sensitive, unsafe_structure
 from hierarchical_classifier import CATEGORY_LEVELS, node_matches, normalize_name, parse_rules_from_markdown
 from recording_queue import _database, cancel, transaction
 
@@ -77,7 +77,8 @@ def read(db):
     try:
         config = json.loads(row[0]) if row else None
         if (not isinstance(config, dict)
-                or set(config) != {"paused", "allow", "sessions", "projects", "topics"}
+                or set(config) - {"mode"} != {"paused", "allow", "sessions", "projects", "topics"}
+                or config.get("mode", "work") not in MODES
                 or not isinstance(config["paused"], bool)
                 or not all(_ids(config[k]) for k in ("sessions", "projects", "topics"))
                 or not isinstance(config["allow"], list)
@@ -85,15 +86,19 @@ def read(db):
                            and _ids(pair[1]) and pair[1] for pair in config["allow"])
                 or not _table(db, "collection_origins") or not _table(db, "collection_suspended")):
             raise Denied()
+        # Existing protected vaults retain their original Work behavior.
+        config.setdefault("mode", "work")
         return config
     except (TypeError, ValueError, RecursionError):
         raise Denied() from None
 
 
-def enable(db):
+def enable(db, mode="work"):
+    if mode not in MODES:
+        raise Denied()
     config = read(db)
     if config is None:
-        config = dict(paused=False, allow=[], projects=[], topics=[], sessions=[])
+        config = dict(mode=mode, paused=False, allow=[], projects=[], topics=[], sessions=[])
         db.execute("CREATE TABLE collection_policy(id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
         db.execute("INSERT INTO collection_policy VALUES (1, ?)", (json.dumps(config),))
         db.execute("CREATE TABLE collection_origins(source_id TEXT PRIMARY KEY, data TEXT NOT NULL)")
@@ -102,6 +107,26 @@ def enable(db):
         db.execute("UPDATE recordings SET stage='held' WHERE stage='pending'")
         db.execute("UPDATE recordings SET stage='blocked', data='{}' WHERE stage='saved'")
     return config
+
+
+def initialize_mode(vault_dir, mode):
+    """Bind a protected workspace once. Never relabel a journal or its queued work."""
+    if mode not in MODES:
+        raise ValueError("Choose work or personal.")
+    path = Path(vault_dir)
+    if mode == "personal" and any((parent / "Classification_Rules.md").is_file()
+                                  for parent in path.resolve().parents):
+        raise ValueError("Keep Personal outside existing workspaces.")
+    if mode == "personal" and path.exists() and any(path.iterdir()):
+        with _database(vault_dir) as db:
+            if (read(db) or {}).get("mode") != mode:
+                raise ValueError("Use an empty, separate --vault-dir for Personal.")
+    with transaction(vault_dir) as db:
+        config = read(db)
+        if config and config["mode"] != mode:
+            raise ValueError("This workspace already has a mode. Use a separate --vault-dir.")
+        if not config:
+            enable(db, mode)
 
 
 def permits(config, session, projects, topics=()):
@@ -252,7 +277,7 @@ def preflight(vault_dir, path, *, automatic=False):
         raise Denied() from None
 
 
-def inspect_fields(origin, request, task_id):
+def inspect_fields(origin, request, task_id, mode="work"):
     if origin is None:
         return
     if (unsafe_structure(request) or request["auto_create_rule"] or not request["escape_headings"]
@@ -262,9 +287,11 @@ def inspect_fields(origin, request, task_id):
                 r"(?:\d{4}-\d\d[/\\])?\d{4}-\d\d-\d\d\.md", request["log_file"]))
             or (request["date_str"] and not re.fullmatch(r"\d{4}-\d\d-\d\d", request["date_str"]))):
         raise Denied()
+    if not collection_entry(request, mode, automatic=bool(origin.session)):
+        raise Denied()
     if origin.session:
         values = json.dumps([*request.values(), task_id], ensure_ascii=False)
-        if not work_entry(request) or any(
+        if any(
             raw and (raw in values if len(raw) >= 8 else
                      re.search(r"(?<![\w-])" + re.escape(raw) + r"(?![\w-])", values))
             for raw in (os.environ.get("CODEX_THREAD_ID"), os.environ.get("CODEX_SESSION_ID"))
@@ -345,12 +372,13 @@ def status(vault_dir):
     from visibility import get
     with _database(vault_dir) as db:
         config = read(db)
+        mode = config["mode"] if config else "work"
         if get(db, "pause_all"):
-            return dict(protected=bool(config), paused=True, pause_all=True)
+            return dict(mode=mode, protected=bool(config), paused=True, pause_all=True)
         if not config:
-            return dict(protected=False)
+            return dict(mode=mode, protected=False)
         held = db.execute("SELECT COUNT(*) FROM recordings WHERE stage='held'").fetchone()[0]
-        return dict(protected=True, paused=config["paused"], held=held,
+        return dict(mode=mode, protected=True, paused=config["paused"], held=held,
                     **{k: len(v) for k, v in config.items() if isinstance(v, list)})
 
 

@@ -12,9 +12,11 @@ import webbrowser
 
 from atomic_io import atomic_write_json, load_json_state
 import codex_rewind
+from collection_content import MODES
 import recap_activity
 import rewind_edition
 import rewind_player
+import visibility
 from review_ops import DashboardLifecycle, ReviewError, ui_language_settings
 from workspace_paths import (VAULT_ENV_VAR, LEGACY_VAULT_ENV_VAR, find_workspace_from_cwd,
                              resolve_active_workspace_dir)
@@ -41,18 +43,49 @@ def state_folder():
 
 
 class Preview:
-    def __init__(self, home, vault, year, archived=False, storage=None):
+    def __init__(self, home, vault, year, archived=False, storage=None, mode=None):
         self.home, self.vault, self.year = home, vault, checked_year(year)
         self.archived = archived
         self.storage = storage or state_folder()
         self.lock = threading.Lock()
+        protected = self.vault_mode()
+        if mode is not None and (mode not in MODES or protected not in (None, mode)):
+            raise ValueError("Collection mode must match the protected workspace.")
+        self.mode = mode or protected
+        self.profiles = {}
         self.sessions = None
+        self.screened = {}
+        self.had_exclusions = False
         self.keys = {}
         self.temporary = {}
 
+    def vault_mode(self):
+        if self.vault:
+            return visibility.current(self.vault).config.get("mode")
+        return None
+
+    def profile(self, mode):
+        if mode not in MODES or self.mode not in (None, mode):
+            raise ReviewError("Choose an available collection mode.", 409)
+        if self.mode:
+            return self
+        with self.lock:
+            if mode not in self.profiles:
+                self.profiles[mode] = Preview(self.home, self.vault, self.year, self.archived,
+                                              self.storage, mode)
+            return self.profiles[mode]
+
+    def options(self):
+        return dict(**ui_language_settings(), mode=self.mode, archived=self.archived)
+
+    def receipt(self, year):
+        # Keep the original Work receipt path for existing offline editions.
+        root = self.storage / "personal" if self.mode == "personal" else self.storage
+        return root / (checked_year(year) + ".json")
+
     def state(self, year):
-        path = self.storage / (checked_year(year) + ".json")
-        if path.is_symlink():
+        path = self.receipt(year)
+        if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("Invalid receipt.")
         dates = rewind_edition.opening_dates(load_json_state(path, {}))
         if year in self.temporary:
@@ -60,9 +93,31 @@ class Preview:
         return rewind_edition.calendar_state(year, date.today(), dates)
 
     def groups(self, year):
+        access = visibility.current(self.vault, details=True) if self.vault else None
+        if not self.mode or (access and access.config.get("mode", self.mode) != self.mode):
+            raise ReviewError("Mode unavailable", 409)
+        restriction = codex_rewind.restriction(access)
+        if restriction:
+            self.counts = {restriction: True}
+            self.screened.clear()
+            return [], {}
         if self.sessions is None:
-            self.sessions, self.counts = codex_rewind.scan(self.home, self.archived)
-        rows = codex_rewind.allowed(self.sessions, self.vault)
+            self.sessions, self.totals = codex_rewind.scan(self.home, self.archived)
+        permitted = codex_rewind.allowed(self.sessions, access)
+        excluded = set()
+        if access:
+            excluded.update(access.config.get("topics", ()))
+            excluded.update(ref for (kind, ref), choice in access.choices.items()
+                            if kind == "topic" and choice == "exclude")
+        if excluded or self.had_exclusions:
+            # Topic keywords may change while this preview is open.
+            self.screened.clear()
+        self.had_exclusions = bool(excluded)
+        pending = [s for s in permitted if s not in self.screened]
+        accepted = set(codex_rewind.screen(pending, self.vault, self.mode, excluded_topics=excluded))
+        self.screened.update((s, s in accepted) for s in pending)
+        rows = [s for s in permitted if self.screened[s]]
+        self.counts = dict(self.totals, screened_out=len(permitted) - len(rows))
         groups = {}
         for name, group in codex_rewind.projects(rows, year):
             identity = (year, group[0].folder, tuple(s.refs for s in group))
@@ -73,23 +128,28 @@ class Preview:
 
     def catalog(self, year):
         with self.lock:
+            checked_year(year)
+            if not self.mode:
+                raise ReviewError("Choose a collection mode first.", 409)
             state = self.state(year)
             rows, groups = self.groups(year)
             projects = [dict(key=key, name=name, dates=[s.day for s in group])
                         for key, (name, group) in groups.items()]
             years = sorted({s.day[:4] for s in rows} | {self.year, year}, reverse=True)
-            return dict(**ui_language_settings(), year=year, years=years, projects=projects,
-                        edition=state, counts=self.counts, archived=self.archived, temporary=year in self.temporary)
+            return dict(**self.options(), year=year, years=years, projects=projects,
+                        edition=state, counts=self.counts, temporary=year in self.temporary)
 
     def play(self, payload):
-        if set(payload) != {"year", "projects", "anonymous", "language", "auto_language"}:
+        if set(payload) != {"year", "projects", "mode", "language", "auto_language"}:
             raise ValueError
+        if not self.mode or self.mode != payload["mode"]:
+            raise ReviewError("Mode mismatch", 409)
         year = checked_year(payload["year"])
         language = payload["language"]
         keys = payload["projects"]
         if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys)
                 or len(keys) != len(set(keys)) or language not in ("ko", "en")
-                or any(type(payload[k]) is not bool for k in ("anonymous", "auto_language"))):
+                or type(payload["auto_language"]) is not bool):
             raise ValueError
         with self.lock:
             if self.state(year)["status"] == "locked":
@@ -104,7 +164,7 @@ class Preview:
             for i, (key, (name, group)) in enumerate(groups.items(), 1):
                 if key not in selection:
                     continue
-                if not name or payload["anonymous"]:
+                if not name:
                     name = f"{prefix} {i:02}"
                     while name in used:
                         name += "·"
@@ -123,8 +183,9 @@ class Preview:
                 raise ReviewError("locked", 403)
             if state["status"] == "ready":
                 try:
-                    self.storage.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    atomic_write_json(self.storage / (year + ".json"), {year: state["today"]})
+                    path = self.receipt(year)
+                    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    atomic_write_json(path, {year: state["today"]})
                 except OSError:
                     # The opening window was checked. A read-only device can still play and export.
                     self.temporary[year] = state["today"]
@@ -171,10 +232,15 @@ class PreviewHandler(WorkspaceViewerHandler):
                 raise ReviewError("Forbidden", 403)
             payload = self.read_json_payload()
             app = self.server.preview
-            if self.path == "/catalog" and set(payload) <= {"year"}:
-                return self.send_json(app.catalog(payload.get("year", app.year)))
-            if self.path != "/play":
+            if self.path == "/options" and not payload:
+                return self.send_json(app.options())
+            if self.path not in ("/play", "/catalog"):
                 raise ReviewError("Unknown request", 404)
+            app = app.profile(payload.get("mode"))
+            if self.path == "/catalog":
+                if set(payload) - {"year", "mode"}:
+                    raise ValueError
+                return self.send_json(app.catalog(payload.get("year", app.year)))
             movie = app.play(payload)
             self.send_response(200)
             if payload["year"] in app.temporary:
@@ -202,14 +268,14 @@ def main(args):
     else:
         vault = find_workspace_from_cwd(os.getcwd())
     home = Path(args.codex_home or os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
-    app = Preview(home.resolve(), vault, args.year or str(date.today().year), args.include_archived)
+    app = Preview(home.resolve(), vault, args.year or str(date.today().year), args.include_archived, mode=args.mode)
     with ThreadingHTTPServer(("127.0.0.1", args.port), PreviewHandler) as server:
         server.preview = app
         lifecycle = server.dashboard_lifecycle = DashboardLifecycle()
         lifecycle.attach(server)
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Agent2Topic · Codex Rewind {url}", flush=True)
-        print("Choose projects in your browser. Close all Rewind tabs or press Ctrl+C to stop.", flush=True)
+        print("Close all Rewind tabs or press Ctrl+C to stop.", flush=True)
         if not args.no_browser:
             try:
                 webbrowser.open(url)

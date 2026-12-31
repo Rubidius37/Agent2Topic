@@ -29,13 +29,14 @@ class CodexRewindTests(unittest.TestCase):
         self.vault = self.home / "vault"
         self.vault.mkdir()
         self.storage = self.home / "receipts"
-        self.app = preview.Preview(self.home, self.vault, "2024", storage=self.storage)
+        self.app = preview.Preview(self.home, self.vault, "2024", storage=self.storage, mode="work")
         clock = patch.object(preview, "date")
         self.today = clock.start().today
         self.today.return_value = date(2024, 12, 31)
         self.addCleanup(clock.stop)
 
-    def log(self, name="one", day="2024-01-01", folder="Azalea", archived=False, **meta):
+    def log(self, name="one", day="2024-01-01", folder="Azalea", archived=False,
+            prompt="Fix the parser", **meta):
         directory = self.home / ("archived_sessions" if archived else "sessions/2024/01/01")
         directory.mkdir(parents=True, exist_ok=True)
         stamp = datetime.fromisoformat(day + "T12:00:00").astimezone().isoformat()
@@ -43,13 +44,15 @@ class CodexRewindTests(unittest.TestCase):
                       timestamp=stamp, source="vscode", base_instructions="private-instructions")
         header.update(meta)
         path = directory / ("rollout-" + name + ".jsonl")
+        event = dict(type="event_msg", payload=dict(type="user_message", message=prompt))
         path.write_text(json.dumps(dict(type="session_meta", payload=header)) +
-                        '\n{"type":"response_item","payload":"never-import-this"}\n', encoding="utf8")
+                        '\n{"type":"response_item","payload":"never-import-this"}\n' +
+                        json.dumps(event) + "\n", encoding="utf8")
         return path
 
     def choose(self):
         return dict(projects=[p["key"] for p in self.app.catalog("2024")["projects"]],
-                    year="2024", anonymous=True, auto_language=False, language="en")
+                    year="2024", mode="work", auto_language=False, language="en")
 
     def movie(self, selection):
         raw = self.app.play(selection).decode()
@@ -141,11 +144,11 @@ class CodexRewindTests(unittest.TestCase):
         self.assertTrue(movie["codex"])
         self.assertEqual(movie["calendar_days"], ["2024-12-20"])
         self.assertEqual(movie["record_count"], 1)
-        self.assertNotIn("Azalea", str(movie))
-        self.assertEqual(movie["book_pages"]["Project 01"][0]["branch"], "2024-12")
+        self.assertNotIn("Fix the parser", str(movie))
+        self.assertEqual(movie["book_pages"]["Azalea"][0]["branch"], "2024-12")
         self.today.return_value = date(2025, 1, 1)
         self.assertEqual(self.app.state("2024")["status"], "opened")
-        self.assertEqual(self.movie(dict(payload, anonymous=False))["leaders"][0]["topic"], "Azalea")
+        self.assertEqual(self.movie(payload)["leaders"][0]["topic"], "Azalea")
         self.assertEqual(json.loads((self.storage / "2024.json").read_text()), {"2024": "2024-12-20"})
         self.assertEqual(before, original.read_bytes())
         self.assertFalse(any(self.vault.iterdir()))
@@ -171,6 +174,9 @@ class CodexRewindTests(unittest.TestCase):
         self.assertFalse(self.storage.exists())
 
     def test_recheck_selected_sessions_and_scopes(self):
+        folder = self.home / "private-parent" / "Azalea"
+        folder.mkdir(parents=True)
+        policy.configure(self.vault, "allow", project=folder, path="Projects/Azalea")
         self.log()
         self.log("two")
         payload = self.choose()
@@ -201,6 +207,89 @@ class CodexRewindTests(unittest.TestCase):
             policy.configure(self.vault, "block-project", project=folder.parent, db=db)
         self.assertEqual(self.app.catalog("2024")["projects"], [])
 
+    def test_no_scan_until_choice_and_separate_personal_receipt(self):
+        self.log()
+        self.log("two", folder="Orchid", prompt="가족 여행 일정을 추천해줘")
+        app = preview.Preview(self.home, None, "2024", storage=self.storage)
+        with patch.object(codex, "scan") as scan:
+            self.assertIsNone(app.options()["mode"])
+            with self.assertRaises(preview.ReviewError):
+                app.catalog("2024")
+            for invalid in ("private", None, 1, [], "Personal"):
+                with self.assertRaises(preview.ReviewError):
+                    app.profile(invalid)
+            scan.assert_not_called()
+        personal = app.profile("personal")
+        projects = personal.catalog("2024")["projects"]
+        self.assertEqual({p["name"] for p in projects}, {"Orchid", "Azalea"})
+        work = app.profile("work")
+        visible = work.catalog("2024")["projects"]
+        self.assertEqual([p["name"] for p in visible], ["Azalea"])
+        request = dict(self.choose(), projects=[p["key"] for p in projects], mode="personal")
+        with self.assertRaises(preview.ReviewError):
+            work.play(request)
+        with self.assertRaises(preview.ReviewError):
+            work.play(dict(request, mode="work"))
+        with patch.object(self, "app", personal):
+            self.assertNotIn("가족 여행", str(self.movie(request)))
+        self.assertEqual(personal.state("2024")["status"], "opened")
+        self.assertEqual(work.state("2024")["status"], "ready")
+        self.assertEqual(json.loads((self.storage / "personal/2024.json").read_text()), {"2024": "2024-12-31"})
+
+    def test_prompt_events_only_no_attachments_or_injected_context(self):
+        def append(path, *events):
+            with path.open("a", encoding="utf8") as f:
+                for event in events:
+                    print(json.dumps(event), file=f)
+
+        def message(text, *extra):
+            parts = [dict(type="text", text=text), *extra]
+            return dict(type="event_msg", payload=dict(type="item_completed",
+                        item=dict(type="UserMessage", content=parts)))
+
+        self.log("private", prompt="Build API for contact@example.invalid")
+        self.log("secret", prompt="Fix api_key=marker")
+        self.log("optout", prompt="Fix code but do not record this")
+        self.log("injected", prompt="# AGENTS.md\nFix the tests")
+        append(self.log("role", prompt=None), dict(type="response_item", payload=dict(
+            role="user", content=[dict(type="input_text", text="Fix tests")])))
+        append(self.log("image", prompt=None), message("Fix the code", dict(type="image", image_url="marker")))
+        append(self.log("mixed", prompt="Trip ideas?"), message("Fix the parser"))
+        for mode in ("work", "personal"):
+            app = preview.Preview(self.home, None, "2024", mode=mode, storage=self.storage)
+            data = app.catalog("2024")
+            self.assertEqual(sum(len(p["dates"]) for p in data["projects"]), 1)
+            self.assertNotIn("marker", json.dumps(data))
+
+    def test_protected_scope_cannot_be_overridden_and_pause_prevents_scan(self):
+        policy.initialize_mode(self.vault, "work")
+        with self.assertRaises(ValueError):
+            preview.Preview(self.home, self.vault, "2024", mode="personal")
+        app = preview.Preview(self.home, self.vault, "2024")
+        with self.assertRaises(preview.ReviewError):
+            app.profile("personal")
+        with patch.object(codex, "scan") as scan:
+            self.assertTrue(app.catalog("2024")["counts"]["no_projects"])
+            scan.assert_not_called()
+        policy.configure(self.vault, "pause")
+        with patch.object(codex, "scan") as scan:
+            self.assertTrue(app.catalog("2024")["counts"]["paused"])
+            scan.assert_not_called()
+
+    def test_global_pause_and_changed_headers_prevent_prompt_screening(self):
+        self.log()
+        starts, _ = codex.scan(self.home)
+        self.log(folder="Changed")
+        with patch.object(codex, "_requests") as read:
+            self.assertEqual(codex.screen(starts, None, "personal"), [])
+            read.assert_not_called()
+        with recording_queue.transaction(self.vault) as db:
+            visibility.initialize(db)
+            visibility.put(db, "pause_all", True)
+        with patch.object(codex, "scan") as scan:
+            self.assertTrue(self.app.catalog("2024")["counts"]["paused"])
+            scan.assert_not_called()
+
     def test_loopback_routes_are_isolated(self):
         self.log()
         with ThreadingHTTPServer(("127.0.0.1", 0), preview.PreviewHandler) as server:
@@ -208,13 +297,13 @@ class CodexRewindTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=.01))
             thread.start()
 
-            def request(path, status, headers=None):
+            def request(path, status, headers=None, body="{}"):
                 conn = HTTPConnection(*server.server_address, timeout=4)
                 try:
                     if headers is None:
                         conn.request("GET", path)
                     else:
-                        conn.request("POST", path, "{}", {"Content-Type": "application/json", **headers})
+                        conn.request("POST", path, body, {"Content-Type": "application/json", **headers})
                     response = conn.getresponse()
                     self.assertEqual(response.status, status)
                     self.assertNotIn(b"never-import-this", response.read())
@@ -232,9 +321,12 @@ class CodexRewindTests(unittest.TestCase):
                 request("/catalog", 403, {**safe, "Host": "example.com"})
                 request("/catalog", 403, {**safe, "Origin": "http://127.0.0.1:1"})
                 request("/catalog", 403, {**safe, "Sec-Fetch-Site": "cross-site"})
-                request("/catalog", 200, safe)
+                request("/options", 200, safe)
+                request("/catalog", 409, safe)
+                request("/catalog", 409, safe, '{"mode":"personal"}')
+                request("/catalog", 200, safe, '{"mode":"work"}')
                 request("/api/update", 404, safe)
-                request("/play", 400, safe)
+                request("/play", 400, safe, '{"mode":"work"}')
             finally:
                 server.shutdown()
                 thread.join()

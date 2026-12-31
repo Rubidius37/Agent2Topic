@@ -213,6 +213,88 @@ class CollectionPolicyTests(unittest.TestCase):
             self.append()
             self.assert_absent("Fixed the parser.")
 
+    def test_explicit_personal_only_in_separate_workspace(self):
+        self.assertEqual(self.call("policy", "status")["mode"], "work")
+        before = self.snapshot()
+        self.call("init", "--mode", "personal", expected="error")
+        self.assertEqual(before, self.snapshot())
+        with patch.object(self, "vault", self.vault / "nested"):
+            self.call("init", "--mode", "personal", expected="error")
+            self.assertFalse(self.vault.exists())
+        self.event("work", "가족 여행을 계획해줘")
+        self.assertFalse(self.check())
+        with patch.object(self, "vault", self.vault.with_name("personal")):
+            self.assertEqual(self.call("init", "--mode", "personal")["mode"], "personal")
+            self.assertEqual(self.call("init")["mode"], "personal")
+            rules = (self.vault / "Classification_Rules.md").read_text(encoding="utf8")
+            self.assertEqual(rules.count("| Personal | Interests |"), 1)
+            self.call("init", "--mode", "work", expected="error")
+            self.assertEqual(self.call("policy", "status")["mode"], "personal")
+            self.event("not-allowed", "가족 여행을 계획해줘")
+            self.assertFalse(self.check("Projects/Sample Project"))
+            self.call("policy", "allow", "--project", os.getcwd(), "--path", "Personal/Daily Life")
+            self.event("trip", "이번 휴가에 가족 여행을 어디로 가면 좋을까?")
+            self.assertTrue(self.check("Personal/Daily Life"))
+            res = self.append("--title", "여름 휴가", topic="Personal/Daily Life",
+                              body="가족 여행 후보지는 바다와 산.", expected="ok")
+            self.assertIn("가족 여행 후보지", (self.vault / res["log_path"]).read_text(encoding="utf8"))
+            self.assert_absent("이번 휴가에 가족 여행", self.session)
+            self.call("policy", "pause")
+            self.assertFalse(self.check("Personal/Daily Life"))
+        self.assert_absent("가족 여행 후보지")
+
+    def test_personal_does_not_allow_credentials_transcripts_or_opt_out(self):
+        with patch.object(self, "vault", self.vault.with_name("personal")):
+            self.call("init", "--mode", "personal")
+            topic = "Projects/Sample Project"
+            self.call("policy", "allow", "--project", os.getcwd(), "--path", topic)
+            for i, prompt in enumerate(("여행 계획은 기록하지 마", "My API_KEY=demo", "User: My diary",
+                                        "가족 이메일 nobody@example.invalid", "Please do not log my vacation")):
+                self.event(i, prompt)
+                self.assertFalse(self.check(topic))
+            for i, body in enumerate(("저녁 메뉴\n사용자: 추천", "가족 여행\n## 숨은 분류", "password=demo",
+                                      "계정 nobody@example.invalid", "내 이름은 가상", "연락처 010-0000-0000")):
+                self.event("write-" + str(i), "여행 계획을 정리해줘")
+                self.assertTrue(self.check(topic))
+                self.append(body=body, topic=topic)
+            self.event("title", "가족 여행")
+            self.append("--title", "token=demo", body="여행 경로를 정리함.", topic=topic)
+            self.call("policy", "block-topic", "--path", topic)
+            self.event("blocked", "가족 여행")
+            self.assertFalse(self.check(topic))
+            self.assertEqual(self.call("recover", "--dry-run")["pending"], 0)
+            self.assert_absent("nobody@example.invalid", "숨은 분류", "password=demo", "token=demo")
+        self.classifier.assert_not_called()
+
+    def test_legacy_and_invalid_collection_modes(self):
+        def change(value):
+            with agent_cli.recording_queue.transaction(self.vault) as db:
+                config = agent_cli.policy.read(db)
+                if value is None:
+                    config.pop("mode")
+                else:
+                    config["mode"] = value
+                db.execute("UPDATE collection_policy SET data=?", (json.dumps(config),))
+        change(None)
+        self.assertEqual(self.call("policy", "status")["mode"], "work")
+        self.event("legacy", "가족 여행 일정은 어떻게 하지?")
+        self.assertFalse(self.check())
+        change("invalid")
+        self.call("policy", "status", expected="error")
+        self.event("invalid", "Fix the parser")
+        self.assertFalse(self.check())
+
+    def test_explicit_init_work_preserves_legacy_manual_journals(self):
+        with patch.object(self, "vault", self.vault.with_name("work")):
+            self.assertFalse(self.call("init")["protected"])
+            self.call("init", "--mode", "personal", expected="error")
+            self.assertFalse(self.call("policy", "status")["protected"])
+            self.assertTrue(self.call("init", "--mode", "work")["protected"])
+            with patch.dict(os.environ, CODEX_THREAD_ID="", CODEX_SESSION_ID=""):
+                self.append(topic="Projects/Sample Project", body="여행을 계획함.")
+                self.append(topic="Projects/Sample Project", body="password=demo")
+            self.assert_absent("여행을 계획함.", "password=demo")
+
     def queue_one(self, body):
         result = self.append(body=body, expected="busy")
         self.assertTrue(result["queued"])

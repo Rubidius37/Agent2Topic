@@ -1,8 +1,8 @@
-"""A read-only projection of local Codex session headers, independent of the A2T journal."""
+"""Screen Codex session starts locally. No transcript or prompt text in the projection."""
 
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import io
 import json
@@ -12,7 +12,8 @@ import re
 import stat
 
 import collection_policy as policy
-from collection_content import sensitive
+from codex_hooks import eligible_prompt
+from collection_content import MODES, safe_reply, sensitive
 import rewind_edition
 import visibility
 import wrapped_stories
@@ -35,6 +36,7 @@ class Session:
     day: str
     folder: str
     refs: tuple[str, ...]
+    source: Path = field(repr=False)
 
 
 def _linked(path):
@@ -74,7 +76,11 @@ def _stream(path):
 def _header(path):
     # Never seek a later session_meta: a transcript may contain quoted or copied events.
     with _stream(path) as stream:
-        line = stream.readline(HEADER_LIMIT + 1)
+        return _read_header(stream, path)
+
+
+def _read_header(stream, path):
+    line = stream.readline(HEADER_LIMIT + 1)
     if not line or len(line) > HEADER_LIMIT or b'"session_meta"' not in line[:256]:
         raise ValueError
     header = json.loads(line)
@@ -108,7 +114,74 @@ def _header(path):
     elif not PurePosixPath(folder).is_absolute():
         raise ValueError
     refs = tuple(dict.fromkeys(policy.key(s) for s in (sid, meta.get("session_id")) if isinstance(s, str) and s))
-    return Session(day, folder, refs)
+    return Session(day, folder, refs, path)
+
+
+def _requests(stream):
+    """Bound the preview independently of the session length. Ignore injected role=user context."""
+    remaining = 16 * HEADER_LIMIT
+    for _ in range(1024):
+        line = stream.readline(min(HEADER_LIMIT, remaining) + 1)
+        remaining -= len(line)
+        if not line or remaining < 0:
+            return
+        if not line.endswith(b"\n") and len(line) > HEADER_LIMIT:
+            while remaining > 0 and not line.endswith(b"\n"):
+                line = stream.readline(min(HEADER_LIMIT, remaining))
+                if not line:
+                    return
+                remaining -= len(line)
+            continue
+        if b'"event_msg"' not in line or not (b'"UserMessage"' in line or b'"user_message"' in line):
+            continue
+        event = json.loads(line)
+        if not isinstance(event, dict) or event.get("type") != "event_msg":
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("type") == "user_message":
+            if not payload.get("images") and not payload.get("local_images"):
+                yield payload.get("message")
+            continue
+        item = payload.get("item")
+        if (payload.get("type") != "item_completed" or not isinstance(item, dict)
+                or item.get("type") != "UserMessage"):
+            continue
+        parts = item.get("content")
+        if not isinstance(parts, list) or not parts or not all(
+                isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
+                for p in parts):
+            continue
+        yield "\n".join(p["text"] for p in parts)
+
+
+def screen(sessions, vault, mode, *, excluded_topics=()):
+    """Apply workspace blocks before opening session bodies. Retain only eligible starts."""
+    if mode not in MODES:
+        raise ValueError("Unknown collection mode.")
+    config = {"topics": list(excluded_topics)}
+    selected = []
+    for session in sessions:
+        label = _label(session.folder)
+        if label and not safe_reply(label, mode):
+            continue
+        try:
+            if _linked(session.source) or not session.source.is_file():
+                continue
+            with _stream(session.source) as stream:
+                current = _read_header(stream, session.source)
+                if (not current or current.day != session.day or current.folder != session.folder
+                        or not set(current.refs).issubset(session.refs)):
+                    continue
+                for text in _requests(stream):
+                    if (eligible_prompt(text, mode)
+                            and not (vault and policy.blocked_message(vault, config, text))):
+                        selected.append(session)
+                        break
+        except READ_ERRORS:
+            continue
+    return selected
 
 
 def _label(folder):
@@ -121,14 +194,16 @@ def _label(folder):
     return label
 
 
+READ_ERRORS = (OSError, ValueError, TypeError, EOFError, OverflowError, RecursionError)
+if zstd is not None:
+    READ_ERRORS += (zstd.ZstdError,)
+
+
 def scan(home, archived=False):
     """Return only session dates, project keys and opaque policy references."""
     counts = Counter()
     sessions = {}
     by_ref = {}
-    errors = (OSError, ValueError, TypeError, EOFError, OverflowError, RecursionError)
-    if zstd is not None:
-        errors += (zstd.ZstdError,)
     for path in _files(home, archived):
         counts["files"] += 1
         try:
@@ -148,23 +223,31 @@ def scan(home, archived=False):
                 counts["duplicate"] += 1
                 other = sessions.pop(duplicate)
                 first = other if other.day <= session.day else session
-                session = Session(first.day, first.folder, tuple(dict.fromkeys(other.refs + session.refs)))
+                session = Session(first.day, first.folder, tuple(dict.fromkeys(other.refs + session.refs)), first.source)
             key = session.refs[0]
             sessions[key] = session
             for ref in session.refs:
                 by_ref[ref] = key
-        except errors:
+        except READ_ERRORS:
             counts["invalid"] += 1
     return list(sessions.values()), dict(counts)
 
 
-def allowed(sessions, vault):
+def restriction(state):
+    if state:
+        if state.pause_all or state.config.get("paused"):
+            return "paused"
+        if state.config and not state.config.get("allow"):
+            return "no_projects"
+    return None
+
+
+def allowed(sessions, state):
     """Recheck vault blocks and explicit recap exclusions, without writing or classifying."""
-    if not vault:
+    if not state:
         return sessions
-    state = visibility.current(vault, details=True)
     config = state.config
-    if config.get("paused"):
+    if restriction(state):
         return []
     denied = set(config.get("sessions", ()))
     excluded = {ref for (kind, ref), choice in state.choices.items() if kind == "topic" and choice == "exclude"}

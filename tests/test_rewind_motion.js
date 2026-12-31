@@ -36,20 +36,24 @@ const player = data => `<!doctype html><html lang="en"><style>${read("rewind-pla
   </script></body></html>`;
 const html = player(edition);
 
-test("Codex Rewind only plays selected projects and distinguishes the story cutoff", {
+test("Codex Rewind asks for scope before reading sessions and defaults to personal display names", {
   skip: !chromium && "Install Playwright to exercise the browser dashboard",
 }, async t => {
   const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
   t.after(() => browser.close());
   const page = await browser.newPage({locale: "ko-KR", reducedMotion: "reduce", viewport: {width: 375, height: 800}});
   const requests = [];
+  const scans = [];
   await page.route("http://127.0.0.1/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/watch") return route.fulfill({contentType: "text/event-stream", body: ": ok\n\n"});
+    if (url.pathname === "/options") return route.fulfill({json: {mode: null, language_auto: true}});
     if (url.pathname === "/catalog") {
+      const {mode} = route.request().postDataJSON();
+      scans.push(mode);
       const year = route.request().postDataJSON().year || "2024";
       return route.fulfill({json: {
-        year, years: ["2024", "2023"], counts: {compressed: 3}, language_auto: true,
+        mode, year, years: ["2024", "2023"], counts: {compressed: 3}, language_auto: true,
         edition: {status: year === "2024" ? "ready" : "locked", through: year + "-12-20", available_on: "2025-12-20"},
         projects: [
           {key: "first", name: "Alpha", dates: [year + "-12-20", year + "-12-31"]},
@@ -65,17 +69,27 @@ test("Codex Rewind only plays selected projects and distinguishes the story cuto
     return route.fulfill({path: path.join(assets, url.pathname === "/" ? "instant.html" : url.pathname)});
   });
   await page.goto("http://127.0.0.1/");
-  await page.locator("#all").waitFor();
+  await page.locator("#setup").waitFor();
+  assert.equal(await page.locator("#setup input:checked").inputValue(), "work");
+  assert.deepEqual(scans, []);
+  await page.click("#start");
+  await page.locator("#edit").waitFor();
+  assert.deepEqual(scans, ["work"]);
   assert.equal(await page.locator("html").getAttribute("lang"), "ko");
   assert.ok(await page.locator("#warning code").isVisible());
+  assert.ok(await page.locator("#open").isEnabled());
+  assert.deepEqual(await page.locator("#list span").allTextContents(), ["Alpha", "Beta"]);
+  assert.equal(await page.locator("#list input").count(), 0);
+  await page.click("#edit");
+  assert.equal(await page.locator("#list :checked").count(), 2);
+  await page.locator("#filter").fill("Alpha");
+  await page.locator("#all").click();
   assert.ok(await page.locator("#open").isDisabled());
-  assert.equal(await page.locator("#list :checked").count(), 0);
+  await page.locator("#all").click();
   await page.locator("#filter").fill("Beta");
   await page.locator("#all").click();
-  assert.ok(await page.locator("#open").isDisabled());
-  await page.locator("#all").click();
-  await page.locator("#filter").fill("alpha");
-  await page.locator("#all").click();
+  await page.click("#edit");
+  assert.deepEqual(await page.locator("#list span").allTextContents(), ["Alpha"]);
   await page.locator("#lang").click();
   assert.match(await page.locator("#through").textContent(), /1 session start/);
   assert.deepEqual(await page.locator("#numbers b").allTextContents(), ["1", "2", "2"]);
@@ -86,15 +100,20 @@ test("Codex Rewind only plays selected projects and distinguishes the story cuto
   assert.match(await page.locator("dialog aside").textContent(), /Could not save/);
   await page.locator("dialog aside button").click();
   assert.equal(await page.locator("dialog aside").count(), 0);
-  assert.deepEqual(requests, [{year: "2024", projects: ["first"], anonymous: true, language: "en", auto_language: false}]);
+  assert.deepEqual(requests, [{year: "2024", projects: ["first"], mode: "work", language: "en", auto_language: false}]);
   assert.equal(await frame.locator("#cards").isVisible(), false);
   await frame.locator("#close").click();
   await page.locator("iframe").waitFor({state: "detached"});
   await page.selectOption("#year", "2023");
   await page.getByText("SEALED", {exact: true}).waitFor();
-  assert.equal(await page.locator("#list :checked").count(), 0);
-  await page.locator("#all").click();
   assert.ok(await page.locator("#open").isDisabled());
+  await page.click("#scope");
+  assert.equal(await page.locator("#list .project").count(), 0);
+  await page.check('[value="personal"]');
+  await page.click("#start");
+  await page.locator("#edit").waitFor();
+  assert.deepEqual(scans, ["work", "work", "personal"]);
+  assert.match(await page.locator("#scope").textContent(), /Personal/);
 });
 
 test("only a ready edition takes over the letterbox, preserving older replays", {

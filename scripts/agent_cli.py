@@ -91,6 +91,11 @@ The table below defines the 5-level hierarchical topic tree. **Keep the 6 column
 | | Debugging | | | | bugfix, root cause |
 """
 
+PERSONAL_RULES = """\
+| Personal | Interests | | | | hobby, hobbies, 취미 |
+| | Daily Life | | | | family, vacation, 가족, 여행 |
+"""
+
 
 def split_category_path(raw_path):
     if isinstance(raw_path, (list, tuple)):
@@ -183,7 +188,7 @@ def _truncate_text(text, limit, source_id=None):
     return raw[:keep].rstrip() + suffix, True
 
 
-def ensure_workspace_initialized(vault_dir):
+def ensure_workspace_initialized(vault_dir, *, mode="work"):
     vault_real = os.path.realpath(vault_dir)
     daily_dir = os.path.join(vault_real, "Daily_Logs")
     attachments_dir = os.path.join(vault_real, "attachments")
@@ -197,7 +202,8 @@ def ensure_workspace_initialized(vault_dir):
             created.append(rel if rel != "." else WORKSPACE_DIRECTORY_NAME)
 
     if not os.path.isfile(filesystem_path(rules_path)):
-        atomic_write_text(rules_path, DEFAULT_RULES_TEMPLATE)
+        rules = DEFAULT_RULES_TEMPLATE + (PERSONAL_RULES if mode == "personal" else "")
+        atomic_write_text(rules_path, rules)
         created.append("Classification_Rules.md")
 
     return {
@@ -435,7 +441,7 @@ def _screen_topics(origin, config, rules_path, request, task_id):
             raise policy.Denied()
         return
     origin.check(config)
-    policy.inspect_fields(origin, request, task_id)
+    policy.inspect_fields(origin, request, task_id, config["mode"])
     try:
         tree = parse_rules_from_markdown(rules_path)
     except (OSError, ValueError):
@@ -929,6 +935,8 @@ def build_parser():
 
     p_init = sub.add_parser("init", help="Initialize Workspace folders and Classification_Rules.md.")
     p_init.add_argument("--here", action="store_true", help="Initialize ./Workspace in the current working directory.")
+    p_init.add_argument("--mode", choices=policy.MODES,
+                        help="Enable protected collection. Use a separate empty workspace for personal.")
     p_init.add_argument("--json", action="store_true")
 
     p_update = sub.add_parser("update", help="Compile Daily_Logs into Subject/ and Topic_Reviews/ via Python classifier.")
@@ -952,7 +960,7 @@ def build_parser():
     p_rule_add.add_argument("--json", action="store_true")
 
     topic_controls.parser(sub)
-    p_policy = sub.add_parser("policy", help="Control local work recording for this vault.")
+    p_policy = sub.add_parser("policy", help="Control local recording for this vault.")
     p_policy.add_argument("action", choices=(
         "status", "check", "allow", "pause", "resume", "skip-turn", "block-session", "unblock-session",
         "block-project", "unblock-project", "block-topic", "unblock-topic",
@@ -1066,6 +1074,7 @@ def build_parser():
     window.add_argument("--around", help="Show a window around the first literal match.")
 
     instant = sub.add_parser("rewind", help="Explore local Codex session starts without importing chats or creating a vault.")
+    instant.add_argument("--mode", choices=policy.MODES, help="Choose a collection scope before scanning.")
     instant.add_argument("--codex-home", help="Codex home or a copy containing sessions/ (default: CODEX_HOME or ~/.codex).")
     instant.add_argument("--include-archived", action="store_true", help="Also scan archived_sessions/.")
     instant.add_argument("--year", help="Year to show initially (default: current year).")
@@ -1340,13 +1349,17 @@ def main(argv=None):
             return 0
 
         if args.subcommand == "init":
-            info = ensure_workspace_initialized(vault_dir)
-            payload = {"status": "ok", **info}
+            if args.mode:
+                policy.initialize_mode(vault_dir, args.mode)
+            policy_info = policy.status(vault_dir)
+            info = ensure_workspace_initialized(vault_dir, mode=policy_info["mode"])
+            payload = {"status": "ok", **info, "mode": policy_info["mode"], "protected": policy_info["protected"]}
             _emit(
                 payload,
                 args.json,
                 [
                     f"Workspace ready: {info['workspace_dir']}",
+                    f"Collection mode: {policy_info['mode']}" if policy_info["protected"] else "Manual journal",
                     f"Created: {', '.join(info['created']) if info['created'] else '(already initialized)'}",
                 ],
             )
@@ -1453,7 +1466,7 @@ def main(argv=None):
                     allowed = not tree.errors and bool(tree.resolve_manual_path(split_category_path(args.path)))
                 except (policy.Denied, OSError, ValueError):
                     allowed = False
-                info = dict(allowed=allowed)
+                info = dict(allowed=allowed, mode=policy.status(vault_dir)["mode"]) if allowed else dict(allowed=False)
             else:
                 if args.action != "status":
                     policy.configure(vault_dir, args.action, args.project, args.path)
@@ -1796,7 +1809,7 @@ def main(argv=None):
             policy.close_turn(vault_dir)
             _emit(dict(status="skipped", reason="collection_policy"), args.json, ["Recording skipped."])
             return 0
-        _emit(dict(status="error", message="Collection policy unavailable."), args.json,
+        _emit(dict(status="error", message="Collection policy unavailable."), getattr(args, "json", False),
               ["Collection policy unavailable."])
         return 1
     except ProcessLockUnavailable as exc:

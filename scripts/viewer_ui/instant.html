@@ -14,10 +14,31 @@
     <img src="/a2t.svg" width="32" height="32" alt="">
     <strong>Agent2Topic</strong>
     <span class="local"></span>
-    <select id="year" disabled aria-label="Year"></select>
+    <button id="scope" hidden></button>
+    <select id="year" hidden disabled aria-label="Year"></select>
     <button id="lang" disabled>한국어</button>
   </header>
   <p id="status" role="status">Codex Rewind …</p>
+  <form id="setup" hidden>
+    <small>CODEX REWIND</small>
+    <h1 id="question"></h1>
+    <p id="intro"></p>
+    <fieldset aria-labelledby="question">
+      <label>
+        <input type="radio" name="mode" value="work" autocomplete="off" checked>
+        <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="12" width="30" height="22" rx="5"/>
+          <path d="M14 12V9q0-3 3-3h6q3 0 3 3v3M5 21q15 6 30 0m-15 0v5"/></svg>
+        <strong>Work</strong><span></span>
+      </label>
+      <label>
+        <input type="radio" name="mode" value="personal" autocomplete="off">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 34C-10 14 12 0 20 13C28 0 50 14 20 34Z"/></svg>
+        <strong>Personal</strong><span></span>
+      </label>
+    </fieldset>
+    <p id="notice"></p>
+    <button id="start" type="submit"></button>
+  </form>
   <main hidden>
     <aside id="warning" hidden><span></span> <code hidden>python -m pip install "agent2topic[rewind]"</code></aside>
     <section class="story">
@@ -49,11 +70,13 @@
       </div>
     </section>
     <section class="picker">
-      <div class="row"><h2></h2><button id="all"></button></div>
+      <div class="row"><h2></h2><button id="edit" aria-pressed="false"></button></div>
       <p id="privacy"></p>
-      <input type="search" id="filter" autocomplete="off">
+      <div id="filters" hidden>
+        <input type="search" id="filter" autocomplete="off">
+        <button id="all"></button>
+      </div>
       <div id="list"></div>
-      <label class="option"><input id="anonymous" type="checkbox" checked><span></span></label>
       <p id="about"></p>
     </section>
   </main>

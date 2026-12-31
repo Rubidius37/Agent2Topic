@@ -1,9 +1,12 @@
-"""Conservative local screening for work summaries. Never log rejected text."""
+"""Local screening for Work and opt-in Personal summaries. Never log rejected text."""
 
 from html import unescape
 import re
 from unicodedata import normalize
 from urllib.parse import unquote
+
+
+MODES = ("work", "personal")
 
 
 def _plain(text):
@@ -23,6 +26,9 @@ _PRIVATE = re.compile(
     r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{8,}|"
     r"api[-_ ]?key|access[-_ ]?key|password|passwd|비밀번호|비번|인증번호|"
     r"(?:secret|token|pwd|authorization|암호|토큰)[\s\"']{0,6}[:=]\s*\S|"
+    r"\b(?:my name is|my address is|social security number|recovery phrase|seed phrase|"
+    r"one[- ]time (?:code|password)|security code|client[_ -]?secret)\b|"
+    r"내\s*(?:실명|이름|주소)(?:은|는|이|가|\s*[:=])|신용카드\s*번호|주민\s*등록\s*번호|"
     r"주민등록번호|주민번호|계좌번호|여권번호|집\s*주소|전화번호|휴대폰\s*번호|"
     r"(?:이름|생년월일|거주지|연락처|home address|full name|date of birth)\s*[:=]\s*\S|"
     r"(?<!\d)\d{6}-[1-8]\d{6}(?!\d)|(?<!\d)(?:\d{4}[- ]){3}\d{4}(?!\d)|"
@@ -33,14 +39,14 @@ _PRIVATE = re.compile(
 _PERSONAL = re.compile(
     r"\b(?:personal|private matter|private question|family|salary|paycheck|spouse|dating|divorce|"
     r"therapy|diagnosis|politics|religion|rent|mortgage|wedding|marriage|relationship|"
-    r"medical|doctor|birthday|vacation|diary|lunch|dinner|chat transcript|private chat)\b|"
+    r"medical|doctor|birthday|vacation|diary|hobby|hobbies|lunch|dinner|chat transcript|private chat)\b|"
     r"\b(?:hello|how are you|why|what|joke|my phone|my address|girlfriend|boyfriend|"
     r"my name is|my email|my private|my husband|my wife|my son|my daughter)\b|"
     r"^(?:how|when|where|who|can I|could I|is this|should I)\b|"
     r"안녕|어떻게|궁금|뭐야|알려줘|사적\s*(?:인|대화)|개인\s*(?:적|사|정보|용무|상담|일정|질문|대화)|"
     r"결혼|이혼|종교|대출|부동산|내\s*이름|아이디|주민번호|여권|실명|카드\s*번호|"
     r"연애|연봉|급여|월급|가족|친구|배우자|남친|여친|부모님|남편|아내|병원|진료|건강|상담|고민|"
-    r"생일|휴가|일기장|잡담|점심|저녁|맛집|여행|날씨",
+    r"생일|휴가|일기장|취미|잡담|점심|저녁|맛집|여행|날씨",
     re.I,
 )
 _RAW = re.compile(
@@ -96,12 +102,26 @@ def work_prompt(text):
     return _work_text(plain) and not _DIRECTIVE.search(plain) and bool(_ACTION.search(plain))
 
 
-def safe_reply(text):
+def _permitted_text(text, mode):
+    if mode == "personal":
+        return not (_RAW.search(text) or _PRIVATE.search(text))
+    return mode == "work" and _work_text(text)
+
+
+def safe_reply(text, mode="work"):
     """Filter a hook reply in memory before issuing a reminder or retry."""
     if not isinstance(text, str) or len(text) > 4096:
         return False
     plain = _plain(text)
-    return _work_text(plain) and not _DIRECTIVE.search(plain)
+    return _permitted_text(plain, mode) and not _DIRECTIVE.search(plain)
+
+
+def collection_prompt(text, mode):
+    """Shared content gate. The caller also applies opt-outs and workspace blocks."""
+    if mode == "work":
+        return work_prompt(text)
+    return (mode == "personal" and safe_reply(text, mode)
+            and bool(_plain(text).strip()) and not re.match(r"^#?\s*AGENTS\.md\b", text, re.I))
 
 
 def unsafe_structure(request):
@@ -127,8 +147,8 @@ _FIELDS = {
 }
 
 
-def work_entry(request):
-    """Allow only short, affirmative work summaries and known append fields."""
+def collection_entry(request, mode, *, automatic=True):
+    """Screen all fields. Personal allows personal topics, never pasted conversations."""
     if not isinstance(request, dict) or request.keys() - _FIELDS:
         return False
     body = request.get("content")
@@ -144,10 +164,15 @@ def work_entry(request):
         multiple = key in ("files", "raw_category_path") and isinstance(value, (tuple, list))
         items = value if multiple else (value,)
         for item in items:
-            if not isinstance(item, str) or len(item) > 4096 or not _work_text(_plain(item)):
+            if not isinstance(item, str) or len(item) > 4096 or not _permitted_text(_plain(item), mode):
                 return False
             if key in ("files", "log_file") and re.search(
                 r"(?:^|,)\s*(?:[/\\]|[a-zA-Z]:)|(?:^|[/\\])\.\.[/\\]", _plain(item)
             ):
                 return False
-    return not unsafe_structure(request) and bool(_RESULT.search(_plain(body)))
+    return not unsafe_structure(request) and (
+        not automatic or mode == "personal" or bool(_RESULT.search(_plain(body))))
+
+
+def work_entry(request):
+    return collection_entry(request, "work")
