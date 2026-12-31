@@ -214,7 +214,9 @@ class ViewerStoryTests(MonthlyVault):
         tree = workspace_viewer.build_workspace_tree(self.root)
         rows = {r["source_id"]:r for r in tree["home"]}
         self.assertIn(other, rows)
-        self.assertEqual(set(rows[other]), {"title", "date", "category", "source_id"})
+        self.assertEqual(set(rows[other]), {"title", "date", "category", "source_id", "eligible", "can_include"})
+        self.assertTrue(rows[self.sid]["eligible"])
+        self.assertFalse(rows[other]["eligible"])
         single = workspace_viewer.read_workspace_source(self.root, self.sid)
         self.assertEqual(single["visibility"], tree["visibility"])
         self.assertNotIn("Another heading", single["content"])

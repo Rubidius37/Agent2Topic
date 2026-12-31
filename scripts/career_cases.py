@@ -155,6 +155,11 @@ class Monthly:
         self.through = self.now.date().isoformat()
         self.index = Path(metadata_path)
         self.rules = self.vault / "Classification_Rules.md"
+        if not self.index.is_file():
+            daily = self.vault / "Daily_Logs"
+            if not daily.is_dir() or not hc.count_daily_markdown_files(str(daily)):
+                raise ValueError("No journal entries yet. Open 'a2t dashboard' to connect agents or write a first entry.")
+            raise ValueError("No workspace index yet. Run 'a2t update' in this workspace, then retry the recap.")
         self.inputs = {p: _stamp(p) for p in (self.index, self.rules)}
         data = hc.load_metadata(metadata_path)
         self.access.check(data)
@@ -316,8 +321,8 @@ class Monthly:
         result["review_fields"] = list(FIELDS)
         return result, by_id, cases
 
-    def draft(self, label, *, save=False, zone="local", selected=None):
-        result, _, cases = self.prepare(label)
+    def draft(self, label, *, save=False, zone="local"):
+        result, _, _ = self.prepare(label)
         path = _private(self.vault, "monthly", label + ".json", create=save)
         payload = _read_draft(path)
         changed = payload.get("input_digest") != result["input_digest"]
@@ -333,14 +338,17 @@ class Monthly:
             self.known = sorted([*self.known, label])
             vis.put(self.db, "monthly_periods", self.known)
         result.update(saved=save or not changed, changed=changed, written=save and changed)
-        if selected:
-            row = next((r for r in result["entries"] if r["source_id"] == selected), None)
-            if row is None:
-                case = cases.get(selected)
-                if case and case["review_state"] == "excluded":
-                    row = dict(source_id=selected, review_state="excluded", revision=case["revision"])
-            result["entries"] = [row] if row else []
         return result
+
+    def excluded_in(self, sid, period):
+        # Only an explicit review exclusion is recoverable here. The catalog has
+        # already discarded cases with blocked, suppressed or out-of-scope sources.
+        case = self.catalog()[0].get(sid)
+        if not case or case["review_state"] != "excluded":
+            return False
+        if len(period.months) == 1:
+            return period.contains(self.eligible[sid]["date"])
+        return portfolio.in_period(self, case, period)
 
     def quarter(self, label, *, save=False, zone="local"):
         period = recap.Period.parse(label)
@@ -537,31 +545,48 @@ def show(vault, metadata_path, label, *, project=None, sid=None, all_rows=False,
         if db is not None:
             db.execute("BEGIN")
         monthly = Monthly(vault, metadata_path, db)
-        result = (monthly.draft(label, selected=sid) if len(period.months) == 1
+        result = (monthly.draft(label) if len(period.months) == 1
                   else monthly.quarter(label) if len(period.months) == 3 else monthly.annual(label))
         result["periods"] = [p for p in monthly.known + monthly.quarters + monthly.years
                              if p != label or result["saved"]]
         rows = result["entries"]
         if not viewer and len(period.months) > 1:
             rows = result["portfolio"].pop("cases")
-            if sid:
-                rows = [r for r in rows if r["case_id"] == sid]
-            if focus:
-                for item in rows:
-                    item["document"] = portfolio.document(item, focus)
+        if sid:
+            rows = [r for r in rows if r["source_id"] == sid]
         if project:
             rows = [r for r in rows if r.get("topic") == project]
+        if focus and not viewer:
+            for item in rows:
+                item["document"] = portfolio.document(item, focus)
         if viewer and len(period.months) == 12:
             edition = rewind_edition.edition(db, label, date.today())
+            if edition["status"] == "ready" and not rewind_edition.eligible_rows(result, rows)[0]:
+                edition["status"] = "empty"
             result["edition"] = edition
             if edition["status"] == "opened" or (opening and edition["status"] == "ready"):
                 rewind_edition.attach(result, rows, monthly.entries)
         if not viewer and "annual" in result:
             # Global counts describe the year. Filter private text and case links separately.
             annual_recap.select_details(result["annual"], rows, project, sid, all_rows)
+        if not viewer and sid and not rows and monthly.excluded_in(sid, period):
+            if not project or project == "/".join(monthly.eligible[sid]["primary_category"][:2]):
+                # Never put the excluded title, sources or text into a draft or portfolio.
+                rows = [dict(source_id=sid, review_state="excluded", revision=monthly.catalog()[0][sid]["revision"])]
         result["entries"] = rows if all_rows else rows[:3]
         if viewer:
             access = monthly.access
+            # Count only attributed, in-scope journal rows. Old unlabelled
+            # records are still part of the total, with no guessed provider.
+            agents = {}
+            for key, entry, _ in monthly.rows:
+                if key[-1] not in monthly.scoped or not period.contains(key[0]):
+                    continue
+                origin = access.origins.get(key[-1])
+                if origin and origin.turn:
+                    agent = origin.turn.rsplit("-", 1)[0]
+                    agents[agent] = agents.get(agent, 0) + 1
+            result["agent_counts"] = agents
             result["visibility"] = access.revision + access.choices_version + access.cases_version
             result["through"] = monthly.through
             if len(period.months) == 1 and result["candidate_count"]:
@@ -609,7 +634,7 @@ def execute(vault, metadata_path, args):
                     raise ValueError("Choose an eligible case.")
                 label = entry["date"][:7]
                 review = batch.annual if len(period.months) == 12 else batch.quarter
-                if label not in period.months and not any(
+                if label not in period.months and not batch.excluded_in(args.id, period) and not any(
                         item["case_id"] == args.id for item in review(period.label)["portfolio"]["cases"]):
                     raise ValueError("Choose a case in this period.")
             return batch.review(label, args.id, args.revision, args.state, changes,

@@ -1,28 +1,16 @@
-"""Opt-in local Codex hooks. Persist only opaque keys, lifecycle and expiry."""
+"""Opt-in local agent hooks. Persist only opaque keys, lifecycle and expiry."""
 
 import json
 import os
 import re
+import secrets
 import time
 
 import collection_policy as policy
-from collection_content import collection_prompt, safe_reply
+from collection_content import eligible_prompt, safe_reply
 from recording_queue import _database, transaction
 
 
-_SKIP = re.compile(
-    r"\b(?:no need to|do not want (?:this|it)|don['’]t want (?:this|it))\s+(?:be\s+)?"
-    r"(?:record|log|sav)(?:e|ed|ged)?\b|"
-    r"\bread[- ]?only\b|\b(?:plan|review|analysis|explanation) only\b|"
-    r"\b(?:no|without|skip|do not|don['’]t|never|stop)\s+(?:use\s+|any\s+|keep a\s+|work\s+)?"
-    r"(?:a2t|agent2topic|logs?|logging|record(?:s|ing)?|edit(?:s|ing)?|save|append|"
-    r"chang(?:e|es|ing)|writ(?:e|ing)|modif(?:y|ying|ications?))\b|"
-    r"읽기\s*전용|(?:검토|분석|확인|설명|계획|리뷰|답변)만|"
-    r"(?:기록|일지|로그|a2t|저장|수정|변경|작성).{0,16}?"
-    r"(?:생략|금지|없이|하지\s*마|하지\s*말|하지\s*않|지\s*마|지\s*말|안\s*해|쓰지)|"
-    r"^(?:thanks?|ok|status|고마워|감사|ㅇㅋ|진행\s*상황)[!?. ]*$",
-    re.I,
-)
 _STOP_OPTOUT = re.compile(
     r"\b(?:skip|do not|don['’]t|never|stop|no)\s+(?:a2t\s+)?"
     r"(?:logs?|logging|record(?:s|ing)?|append)\b|"
@@ -60,10 +48,6 @@ _PERSONAL_REMINDER = (
 )
 
 
-def eligible_prompt(prompt, mode):
-    return collection_prompt(prompt, mode) and not _SKIP.search(prompt)
-
-
 def _active_turn(vault_dir):
     """Resolve the CLI process to a live turn without creating hook state."""
     with _database(vault_dir) as db:
@@ -86,20 +70,40 @@ def associate_task(vault_dir, task_id, *, expected_turn=None):
             """, (task_id, row["turn"], row["receipt"], time.time()))
 
 
-def handle_event(vault_dir, event, recover=None):
+def _guide(vault_dir, task):
+    from agent_connections import cli_prefix
+    cli = cli_prefix(vault_dir)
+    return (f" In the same directory use {cli} as the prefix and --binding {task} on both commands. "
+            'Run policy check --path "<existing topic>" --json first. Only if allowed, run '
+            'append --path "<same topic>" --stdin --compact once with a brief original result. '
+            "No chat, secrets or session IDs. Skip opt-outs and read-only tasks. Stop on skipped.")
+
+
+def handle_event(vault_dir, event, recover=None, *, agent="codex", guide=False):
     """Return synchronous hook output. Neither prompts nor replies leave this call."""
-    name = event.get("hook_event_name")
+    original = event.get("hook_event_name")
+    if not isinstance(original, str):
+        return {}
+    name = {"BeforeAgent": "UserPromptSubmit", "AfterAgent": "Stop"}.get(original) if agent == "gemini" else original
+    if original == "SessionEnd":
+        name = "Interrupt"
+    if not isinstance(name, str):
+        return {}
     sid, tid = event.get("session_id"), event.get("turn_id")
     if (name not in ("UserPromptSubmit", "Stop", "Interrupt")
             or event.get("agent_id") or event.get("agent_type")):
         return {}
-    session = policy.key(sid) if isinstance(sid, str) and sid.strip() else None
-    turn = ("codex-" + policy.key(session + ":" + tid)
+    session = policy.session_key(agent, sid) if isinstance(sid, str) and sid.strip() else None
+    # Claude and Gemini provide a session boundary, but no stable turn ID.
+    managed = agent in ("claude", "gemini")
+    if managed:
+        tid = secrets.token_hex(16) if name == "UserPromptSubmit" else None
+    turn = (agent + "-" + policy.key(session + ":" + tid)
             if session and isinstance(tid, str) and tid.strip() else None)
     projects = policy.roots(event.get("cwd"))
     project = json.dumps(projects)
     now = int(time.time())
-    plan = event.get("permission_mode") == "plan"
+    plan = event.get("permission_mode") == "plan" or event.get("approval_mode") == "plan"
     # Serialize the match and transition so duplicate Stops cannot both continue.
     with transaction(vault_dir) as db:
         from visibility import get
@@ -123,13 +127,22 @@ def handle_event(vault_dir, event, recover=None):
             db.execute("DELETE FROM codex_turns")
         if not session:
             if name == "UserPromptSubmit":
-                policy.revoke_current(db)
+                policy.revoke_current(db, agent)
             return {}
+        if managed and name != "UserPromptSubmit":
+            active = policy._turn(db, [session])
+            turn = active["turn"] if active else None
         if not turn or not policy.permits(config, session, projects):
             db.execute("UPDATE codex_turns SET state='closed' WHERE session=? AND state!='closed'", (session,))
             return {}
         mode = config["mode"]
         reminder = _PERSONAL_REMINDER if mode == "personal" else _REMINDER
+
+        def reason(task):
+            if guide or agent != "codex":
+                return "If you have not recorded this work yet, follow the local policy." + _guide(vault_dir, task)
+            return reminder.format(task)
+
         db.execute("DELETE FROM codex_turns WHERE expires<=?", (now,))
         row = db.execute("SELECT * FROM codex_turns WHERE turn=?", (turn,)).fetchone()
         if name == "UserPromptSubmit":
@@ -141,7 +154,7 @@ def handle_event(vault_dir, event, recover=None):
             prior = db.execute("""
                 SELECT * FROM codex_turns WHERE session=? AND state='reminded' AND project=?
             """, (session, project)).fetchone()
-            resumed = prior and not plan and prompt == reminder.format(prior["task"])
+            resumed = prior and not plan and prompt == reason(prior["task"])
             if row:
                 if row["state"] != "closed" and (row["project"] != project or (skip and not resumed)):
                     policy.revoke_turn(db, row)
@@ -153,11 +166,15 @@ def handle_event(vault_dir, event, recover=None):
             values = ((prior["task"], prior["receipt"], "reminded", prior["expires"]) if resumed
                       else (turn, turn, "active", now + 86400))
             db.execute("INSERT INTO codex_turns VALUES (?, ?, ?, ?, ?, ?, ?)", (turn, session, *values, project))
+            if agent != "codex" and not resumed:
+                return {"hookSpecificOutput": {"hookEventName": original,
+                        "additionalContext": "When material work is complete, record the result in A2T." +
+                                             _guide(vault_dir, turn)}}
             return {}
 
         if not row or row["state"] == "closed":
             return {}
-        reply = event.get("last_assistant_message")
+        reply = event.get("prompt_response" if agent == "gemini" else "last_assistant_message")
         if isinstance(reply, str) and (_STOP_OPTOUT.search(reply)
                                        or policy.blocked_message(vault_dir, config, reply)):
             policy.revoke_turn(db, row)
@@ -184,7 +201,7 @@ def handle_event(vault_dir, event, recover=None):
                 and isinstance(reply, str) and _COMPLETED.search(_NO_RESULT.sub("", reply))):
             db.execute("UPDATE codex_turns SET state='reminded', expires=? WHERE turn=?",
                        (now + 900, turn))
-            return {"decision": "block", "reason": reminder.format(turn)}
+            return {"decision": "deny" if agent == "gemini" else "block", "reason": reason(turn)}
 
     if status in ("pending", "saved") and recover:
         recover(receipt)

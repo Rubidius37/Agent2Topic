@@ -167,6 +167,7 @@ function createRecap(host) {
     groups = [],
     request = 0;
   const t = (ko, en) => (language === "ko" ? ko : en);
+  const setup = createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectPeriod });
   const number = (n) => n.toLocaleString(t("ko-KR", "en-US"));
   const date = (iso) => t(Number(iso.slice(5, 7)) + "월 " + Number(iso.slice(8)) + "일", iso);
   const quarter = (p) => p.includes("-Q");
@@ -429,7 +430,7 @@ function createRecap(host) {
     notice.replaceChildren();
     if (data.pending_in_scope)
       el("span", "", t("기록 대기 ", "Pending recordings ") + number(data.pending_in_scope), notice);
-    if (data.changed) el("code", "", "a2t recap refresh --period " + data.period, notice);
+    if (data.changed && data.record_count) el("code", "", (host.cli?.() || "a2t") + " recap refresh --period " + data.period, notice);
     notice.hidden = !notice.children.length;
     const portfolio = $("portfolio");
     const review = data.portfolio;
@@ -657,6 +658,50 @@ function createRecap(host) {
     set_credit: ["실적 귀속 월을 확인하세요.", "Review the credit month."],
     review_case: ["내 역할과 실제 결과를 확인하세요.", "Check your role and observed outcome."],
   };
+  function reviewGuide(item, parent) {
+    const id = item.case_id || item.source_id;
+    const day = item.source_dates?.[id] || item.date;
+    // Use the origin month so even a non-featured record opens in the CLI.
+    if (!/^[a-f0-9]{8,64}$/i.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    const period = day.slice(0, 7);
+    const confirmed = item.review_state === "confirmed";
+    const credit = item.credit_period || item.fields?.credit_period;
+    const guide = el("details", "review-guide", null, parent);
+    const heading = confirmed ? t("확정 내역 확인", "Review confirmed case") :
+      item.review_state === "needs_review" ? t("근거 다시 확인하기", "Recheck evidence") :
+      t("성과로 검토하기", "Review as an achievement");
+    el("summary", "", heading, guide);
+    const panel = el("div", "review-steps", null, guide);
+    if (item.review_state === "needs_review")
+      el("p", "", t("근거가 바뀌었습니다. 원문과 이전 결과를 대조한 뒤 다시 검토하세요.",
+        "The evidence changed. Compare the original sources with the previous outcome before reviewing again."), panel);
+    el("p", "", t("이 작업공간의 터미널에서 아래 명령으로 원문이 속한 달의 사례와 현재 버전을 확인하세요.",
+      "Run this read-only command in this workspace to check the case and its current revision in the original month."), panel);
+    const command = (host.cli?.() || "a2t") + " recap show --period " + period + " --id " + id;
+    const bar = el("div", "review-command", null, panel);
+    const text = el("code", "", command, bar);
+    const copy = el("button", "", t("명령 복사", "Copy command"), bar);
+    copy.type = "button";
+    copy.setAttribute("aria-live", "polite");
+    copy.onclick = async () => {
+      try {
+        await window.navigator.clipboard.writeText(command);
+        copy.textContent = t("복사됨", "Copied");
+      } catch {
+        window.getSelection?.()?.selectAllChildren(text);
+        copy.textContent = t("직접 복사하세요", "Copy manually");
+      }
+    };
+    if (!confirmed)
+      el("p", "", t("본인 역할(my_role)과 확인한 결과(outcome)를 JSON으로 작성하세요. 현재 버전으로 recap review --stdin을 실행하고, 확인이 끝나면 --state confirmed를 사용하세요.",
+        "Write your role (my_role) and verified outcome (outcome) as JSON. Use the current revision with recap review --stdin. Add --state confirmed only after review."), panel);
+    if (!credit)
+      el("p", "", t("분기·연간 실적으로 집계하려면 귀속 월(credit_period)을 YYYY-MM 형식으로 지정하세요.",
+        "Set credit_period to YYYY-MM to count the case in quarterly and annual results."), panel);
+    else if (confirmed)
+      el("p", "", t("이 사례는 비공개로 확정됐습니다. 제출용 문장은 recap approve에서 따로 검토하세요.",
+        "This case is confirmed privately. Review any public wording separately with recap approve."), panel);
+  }
   function caseArticle(item, parent) {
     const section = el("article", "case", null, parent);
     tone(section, topics.artwork(item.group_topic || item.topic));
@@ -713,6 +758,7 @@ function createRecap(host) {
       el("code", "", tag + " · " + item.source_dates[id] + " · " + id, info);
     }
     el("code", "", t("사례 버전 ", "Revision ") + item.revision, info);
+    reviewGuide(item, section);
   }
   function annualDetails(year, parent) {
     function block(title) {
@@ -934,6 +980,7 @@ function createRecap(host) {
               row.revision,
             info,
           );
+          reviewGuide(row, item);
         });
         count += 20;
         moreBtn.hidden = count >= rows.length;
@@ -1115,6 +1162,7 @@ function createRecap(host) {
       "결산 대상인 후보가 없습니다. 기간과 결산 포함 설정을 확인하세요.",
       "No candidates. Check the selected period and recap permissions.",
     );
+    if (setup.summary(current, data)) $("no-entries").hidden = true;
     $("caption").textContent = isMap
       ? (dayMode()
           ? t(
@@ -1142,6 +1190,7 @@ function createRecap(host) {
         selection + (isMap && dayMode() ? t(" 각 항목에서 같은 날은 한 번만 셉니다.", " Days count once within each item.") : "");
     }
     board.scrollLeft = 0;
+    $("caption").hidden = !groups.length;
     updateArrows();
     updateUrl();
   }
@@ -1212,6 +1261,8 @@ function createRecap(host) {
   }
 
   let homeMode = false;
+  // Search terms stay in memory. Only calendar periods belong in URLs.
+  let homeFilter = null;
   let trail = [];
   function setHome(on) {
     homeMode = on;
@@ -1247,8 +1298,11 @@ function createRecap(host) {
     }
     el("option", "", "", $("period")).value = "";
     for (const p of [...periods].sort().reverse()) el("option", "", fullLabel(p), $("period")).value = p;
-    $("period").value = "";
-    window.history.replaceState(null, "", localizedPath("/"));
+    const fromUrl = new URLSearchParams(window.location.search).get("period");
+    const previous = homeFilter?.period ?? (window.location.pathname === "/" && valid(fromUrl) ? fromUrl : "");
+    if (previous && !periods.has(previous)) el("option", "", fullLabel(previous), $("period")).value = previous;
+    $("period").value = previous;
+    $("find-record").value = homeFilter?.query || "";
     renderHome();
     page.scrollTop = 0;
   }
@@ -1278,6 +1332,13 @@ function createRecap(host) {
     input.setAttribute("aria-label", input.placeholder);
     const terms = input.value.trim().toLowerCase().split(/\s+/);
     const period = $("period").value;
+    const changedPeriod = homeFilter?.period !== period;
+    homeFilter = {period, query: input.value};
+    if (changedPeriod || window.location.pathname !== "/")
+      window.history.replaceState(null, "", localizedPath(period ? "/?period=" + period : "/"));
+    if (setup.start(true)) return;
+    $("caption").hidden = false;
+    setup.summary(period, null);
     const recent = Array.from($("period").children).find(o=>o.value?.length===7 && !o.value.includes("-Q"))?.value;
     dashboard.controls(period,true,recent);
     const rows = host.rows().filter((r) =>
@@ -1370,6 +1431,7 @@ function createRecap(host) {
     if (homeMode) return open(language, $("period").value ? "?period=" + $("period").value : "");
   };
   function clearResults() {
+    setup.reset();
     dashboard.reset();
     grouping.reset();
     if ($("group-editor").open) $("group-editor").close();
@@ -1417,6 +1479,7 @@ function createRecap(host) {
     translate();
     updateUrl();
     page.scrollTop = 0;
+    if (setup.start(false)) return;
     $("waiting").hidden = false;
     $("waiting").textContent = t("결산 기록을 확인하고 있습니다.", "Loading recap…");
     try {
@@ -1471,7 +1534,7 @@ function createRecap(host) {
     summary();
     render();
   };
-  $("recap-refresh").onclick = () => homeMode ? host.refresh() : load(current, mode, $("project").value, false);
+  $("recap-refresh").onclick = () => homeMode || !$("welcome").hidden ? host.refresh() : load(current, mode, $("project").value, false);
   $("prev").onclick = () => selectPeriod(shift(homeMode ? $("period").value : current, -1));
   $("next").onclick = () => selectPeriod(shift(homeMode ? $("period").value : current, 1));
   $("period").onchange = () => homeMode ? renderHome() : load($("period").value);

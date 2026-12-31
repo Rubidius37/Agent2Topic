@@ -68,7 +68,7 @@ from workspace_paths import (
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_VAULT_DIR = resolve_workspace_dir(SCRIPT_DIR)
-PAGENT_VERSION = "1.3.0"
+PAGENT_VERSION = "2.0.0"
 
 DEFAULT_CONTEXT_MAX_CHARS = 12000
 DEFAULT_REVIEW_ENTRY_CHARS = 1200
@@ -84,9 +84,9 @@ The table below defines the 5-level hierarchical topic tree. **Keep the 6 column
 
 | Level 1 | Level 2 | Level 3 | Level 4 | Level 5 | Keywords |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Projects | Sample Project | Planning | Requirements | | requirement, plan |
-| | | Testing | Functional Test | | functional test |
-| | | | Regression Test | | regression test |
+| Projects | Sample Project | Planning | Requirements | | |
+| | | Testing | Functional Test | | |
+| | | | Regression Test | | |
 | Knowledge | Architecture | | | | architecture, design |
 | | Debugging | | | | bugfix, root cause |
 """
@@ -847,6 +847,10 @@ def recap_workspace(vault_dir, metadata_path, args):
         access = visibility.snapshot(db)
         metadata = load_metadata(metadata_path)
         access.check(metadata)
+        if not metadata:
+            daily = os.path.join(vault_dir, "Daily_Logs")
+            if not os.path.isdir(daily) or not count_daily_markdown_files(daily):
+                raise ValueError("No journal entries yet. Open 'a2t dashboard' to connect agents or write a first entry.")
         entries = recap.validate_index(metadata)
         pending = recap.pending_count(recording_queue.pending_scopes(db), period, topic, access, entries)
         rows = _candidates(entries, topic)
@@ -898,7 +902,7 @@ def _version(args):
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse normally interpolates the rejected argument into stderr.
-        if (self.prog.endswith((" append", " policy", " rule-add", " classify", " codex-hook"))
+        if (self.prog.endswith((" append", " policy", " rule-add", " classify", "-hook"))
                 or message.startswith("unrecognized arguments:")):
             message = "Invalid arguments. See --help."
         super().error(message)
@@ -929,7 +933,7 @@ def build_parser():
 
     p_upgrade = sub.add_parser("upgrade", help="Upgrade Agent2Topic with its original installer.")
     p_upgrade.add_argument("--dry-run", action="store_true", help="Show commands without installing.")
-    p_upgrade.add_argument("--version", help="Select an exact stable version, e.g. 1.3.0.")
+    p_upgrade.add_argument("--version", help="Select an exact stable version, e.g. 2.0.0.")
     p_upgrade.add_argument("--yes", "-y", action="store_true", help="Approve installation without prompting.")
     p_upgrade.add_argument("--json", action="store_true")
 
@@ -967,6 +971,7 @@ def build_parser():
     ))
     p_policy.add_argument("--project", help="Working directory for a project rule.")
     p_policy.add_argument("--path", help="Topic prefix for an allow rule, block or check.")
+    p_policy.add_argument("--binding", help="Opaque current turn key provided by an agent hook.")
     p_policy.add_argument("--json", action="store_true")
 
     p_append = sub.add_parser("append", help="Append a structured work event Entry to Daily_Logs and compile.")
@@ -983,6 +988,7 @@ def build_parser():
     p_append.add_argument("--agent", default=None, help="Agent identifier (or set PAGENT_AGENT_ID).")
     p_append.add_argument("--session", default=None, help="Session identifier (or set PAGENT_SESSION_ID).")
     p_append.add_argument("--task-id", help="Opaque idempotency key for a single work event.")
+    p_append.add_argument("--binding", help="Opaque current turn key provided by an agent hook.")
     p_append.add_argument("--date", default=None, help="Log date (YYYY-MM-DD). Defaults to today.")
     p_append.add_argument("--log-file", default=None, help="Specific filename under Daily_Logs/.")
     p_append.add_argument("--create-rule", action="store_true", help="Automatically add the path to Classification_Rules.md if missing.")
@@ -999,7 +1005,12 @@ def build_parser():
     p_recover.add_argument("--dry-run", action="store_true", help="Show keys and stages without writing.")
     p_recover.add_argument("--json", action="store_true")
 
-    sub.add_parser("codex-hook", help="Handle a Codex hook event from stdin and emit JSON.")
+    connect = sub.add_parser("connect", help="Print local agent setup for one shared journal. No settings are modified.")
+    connect.add_argument("--json", action="store_true")
+    for agent, product in (("codex", "Codex"), ("claude", "Claude Code"), ("gemini", "Gemini CLI")):
+        sub.add_parser(agent + "-hook", help=f"Handle a {product} event from stdin and emit JSON.")
+    hook = sub.add_parser("agent-hook", help="Handle a normalized UserPromptSubmit, Stop or Interrupt event on stdin.")
+    hook.add_argument("--agent", required=True, help="Stable lowercase adapter ID, e.g. cursor or my-editor.")
 
     p_context = sub.add_parser("context", help="Retrieve bounded compiled review and recent entries for a topic.")
     p_context.add_argument("--topic", "-t", required=True, help="Topic path prefix (e.g. 'Projects/Alpha').")
@@ -1073,10 +1084,16 @@ def build_parser():
     window.add_argument("--offset", type=int, help="Start character of a bounded source window.")
     window.add_argument("--around", help="Show a window around the first literal match.")
 
-    instant = sub.add_parser("rewind", help="Explore local Codex session starts without importing chats or creating a vault.")
+    instant = sub.add_parser("rewind", help="Open Agent Rewind for the shared A2T journal.",
+                             description="Open the yearly journal recap. Use --sessions to preview local session starts separately. "
+                             "With any explicit home path, only the supplied folders are scanned.")
+    instant.add_argument("--sessions", action="store_true", help="Preview local session starts without importing chats.")
+    instant.add_argument("--no-update-check", action="store_true", help="Skip the dashboard version check.")
     instant.add_argument("--mode", choices=policy.MODES, help="Choose a collection scope before scanning.")
     instant.add_argument("--codex-home", help="Codex home or a copy containing sessions/ (default: CODEX_HOME or ~/.codex).")
-    instant.add_argument("--include-archived", action="store_true", help="Also scan archived_sessions/.")
+    instant.add_argument("--claude-home", help="Claude Code config or copy containing projects/ (default: CLAUDE_CONFIG_DIR or ~/.claude).")
+    instant.add_argument("--gemini-home", help="Gemini CLI config or copy containing tmp/ (default: ~/.gemini).")
+    instant.add_argument("--include-archived", action="store_true", help="Also scan Codex archived_sessions/.")
     instant.add_argument("--year", help="Year to show initially (default: current year).")
     instant.add_argument("--port", type=int, default=0, help="Loopback port (default: automatically selected).")
     instant.add_argument("--no-browser", action="store_true", help="Print the private link instead of opening it.")
@@ -1239,6 +1256,11 @@ def _record(vault_dir, rules_path, metadata_path, task_id, request=None, *, no_u
         raise policy.Denied()
     if no_update or result.get("duplicate"):
         return result, None
+    return _index_saved(vault_dir, metadata_path, task_id, result)
+
+
+def _index_saved(vault_dir, metadata_path, task_id, result):
+    """Rebuild and verify a saved journal entry while still holding the vault lock."""
     if task_id and recording_queue.task_status(vault_dir, task_id) != "saved":
         raise policy.Denied()
     rebuild = run_production_classifier(vault_dir, lock_held_by_parent=True, extra_args=("--incremental",))
@@ -1291,6 +1313,14 @@ def main(argv=None):
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    token = policy.binding.set(getattr(args, "binding", None))
+    try:
+        return _run(parser, args)
+    finally:
+        policy.binding.reset(token)
+
+
+def _run(parser, args):
     if args.subcommand == "recap":
         if not args.recap_action and args.period is None:
             parser.error("recap requires --period or an action")
@@ -1314,7 +1344,8 @@ def main(argv=None):
         if args.subcommand in ("search", "recap") and args.limit is None:
             args.limit = 5 if args.compact else 10
     try:
-        if args.subcommand == "rewind":
+        if args.subcommand == "rewind" and (args.sessions or args.mode or args.include_archived
+                                             or args.codex_home or args.claude_home or args.gemini_home):
             import rewind_preview
             return rewind_preview.main(args)
         if args.subcommand == "version":
@@ -1337,11 +1368,23 @@ def main(argv=None):
         if args.subcommand == "init" and args.here and explicit_vault is None:
             explicit_vault = os.path.join(os.getcwd(), WORKSPACE_DIRECTORY_NAME)
         vault_dir = resolve_active_workspace_dir(
-            SCRIPT_DIR, explicit_vault_dir=explicit_vault, for_init=args.subcommand == "init"
+            SCRIPT_DIR, explicit_vault_dir=explicit_vault, for_init=args.subcommand in {"init", "dashboard", "rewind", "connect"}
         )
         rules_path = os.path.join(vault_dir, "Classification_Rules.md")
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
+
+        if args.subcommand == "connect":
+            import agent_connections
+            hooks = agent_connections.build(vault_dir)
+            adapter = agent_connections.cli_prefix(vault_dir) + " agent-hook --agent <id>"
+            lines = ["Shared journal: " + vault_dir,
+                     "Merge each hooks section into its settings. Keep existing hooks and avoid duplicates.",
+                     "Other hosts can forward normalized JSON events on stdin to " + adapter]
+            for item in hooks.values():
+                lines.extend(["", item["file"], json.dumps(item["config"], ensure_ascii=False, indent=2)])
+            _emit(dict(status="ok", workspace=vault_dir, adapter=adapter, agents=hooks), args.json, lines)
+            return 0
 
         if args.subcommand == "privacy":
             result = topic_controls.execute(vault_dir, args)
@@ -1361,6 +1404,7 @@ def main(argv=None):
                     f"Workspace ready: {info['workspace_dir']}",
                     f"Collection mode: {policy_info['mode']}" if policy_info["protected"] else "Manual journal",
                     f"Created: {', '.join(info['created']) if info['created'] else '(already initialized)'}",
+                    "Open 'a2t dashboard' to get started. Use 'a2t connect' to link agents to this journal.",
                 ],
             )
             return 0
@@ -1376,6 +1420,9 @@ def main(argv=None):
                 extra.extend(("--dry-run", "--stats-json"))
             else:
                 ensure_workspace_initialized(vault_dir)
+            daily = os.path.join(vault_dir, "Daily_Logs")
+            if not os.path.isfile(metadata_path) and (not os.path.isdir(daily) or not count_daily_markdown_files(daily)):
+                raise ValueError("No journal entries to index yet. Open 'a2t dashboard' to add your first entry.")
             if args.rebuild_ids:
                 extra.append("--rebuild-source-ids")
             if args.incremental:
@@ -1461,9 +1508,16 @@ def main(argv=None):
         if args.subcommand == "policy":
             if args.action == "check":
                 try:
-                    policy.preflight(vault_dir, args.path, automatic=True)
+                    checked, _ = policy.preflight(vault_dir, args.path, automatic=True)
                     tree = parse_rules_from_markdown(rules_path)
-                    allowed = not tree.errors and bool(tree.resolve_manual_path(split_category_path(args.path)))
+                    resolved = tree.resolve_manual_path(split_category_path(args.path)) if not tree.errors else None
+                    allowed = bool(resolved)
+                    if resolved:
+                        # A heading alone can match a keyword outside the allowlist.
+                        # Detect that before asking an agent to draft any content.
+                        path = tuple(resolved)
+                        with recording_queue._database(vault_dir) as db:
+                            _screen_unit(checked, policy.read(db), tree, SourceUnit("", [], path, path, 1))
                 except (policy.Denied, OSError, ValueError):
                     allowed = False
                 info = dict(allowed=allowed, mode=policy.status(vault_dir)["mode"]) if allowed else dict(allowed=False)
@@ -1474,26 +1528,29 @@ def main(argv=None):
             _emit(dict(status="ok", **info), args.json, [f"{k}: {v}" for k, v in info.items()])
             return 0
 
-        if args.subcommand == "codex-hook":
+        if args.subcommand.endswith("-hook"):
             from codex_hooks import handle_event
+            agent = args.agent if args.subcommand == "agent-hook" else args.subcommand[:-5]
+            if not re.fullmatch(policy.AGENT_ID, agent):
+                raise ValueError("Invalid adapter identifier.")
 
             # Hook payloads are UTF-8 even when the Windows console is not.
             raw = getattr(sys.stdin, "buffer", sys.stdin).read()
             try:
                 event = json.loads(raw)
             except (ValueError, RecursionError):
-                policy.close_turn(vault_dir)
-                raise ValueError("Expected a Codex event.") from None
+                policy.close_turn(vault_dir, agent=agent)
+                raise ValueError("Expected an agent event.") from None
             if not isinstance(event, dict):
-                policy.close_turn(vault_dir)
-                raise ValueError("Expected a Codex event.")
+                policy.close_turn(vault_dir, agent=agent)
+                raise ValueError("Expected an agent event.")
 
             def retry_current(key):
                 recovered = _recover(vault_dir, rules_path, metadata_path, key)
                 if recovered["status"] != "ok":
                     print("Agent2Topic recording pending. Check a2t recover --dry-run.", file=sys.stderr)
 
-            response = handle_event(vault_dir, event, recover=retry_current)
+            response = handle_event(vault_dir, event, recover=retry_current, agent=agent, guide=True)
             print(json.dumps(response))
             return 0
 
@@ -1510,7 +1567,8 @@ def main(argv=None):
             origin, active = policy.preflight(vault_dir, args.path)
             task_id = args.task_id if args.task_id is not None else active
             if origin and (args.session or args.create_rule or args.no_escape_headings
-                           or (args.agent and not origin.session)
+                           or (args.binding and task_id != active)
+                           or (args.agent and (not origin.session or args.agent != origin.turn.rsplit("-", 1)[0]))
                            or (task_id is not None and policy.sensitive(task_id))):
                 raise policy.Denied()
             if task_id is not None:
@@ -1530,7 +1588,8 @@ def main(argv=None):
                 auto_create_rule=args.create_rule, escape_headings=not args.no_escape_headings,
                 files=args.files, kind=args.kind, merge_same_topic=not args.no_merge,
                 commit=args.commit or (detect_git_head_commit() if args.git else None),
-                agent=(args.agent or os.environ.get("AGENT2TOPIC_AGENT_ID", "").strip()
+                agent=(args.agent or (origin.turn.rsplit("-", 1)[0] if origin and origin.turn else None)
+                       or os.environ.get("AGENT2TOPIC_AGENT_ID", "").strip()
                        or os.environ.get("PAGENT_AGENT_ID", "").strip() or None),
                 session=(args.session or os.environ.get("AGENT2TOPIC_SESSION_ID", "").strip()
                          or os.environ.get("PAGENT_SESSION_ID", "").strip() or None),
@@ -1784,21 +1843,26 @@ def main(argv=None):
         if args.subcommand in {"tray", "shortcut"}:
             import dashboard_launcher
             return dashboard_launcher.launch(vault_dir, args)
-        if args.subcommand in {"view", "dashboard"}:
+        if args.subcommand in {"view", "dashboard", "rewind"}:
             import workspace_viewer
 
-            port = args.port if args.port is not None else (0 if args.subcommand == "dashboard" else 8000)
+            port = args.port if args.port is not None else (8000 if args.subcommand == "view" else 0)
             view_argv = ["--port", str(port), "--vault-dir", vault_dir]
+            if args.subcommand != "view":
+                view_argv.append("--dashboard")
+            if args.subcommand == "rewind":
+                from rewind_preview import checked_year
+                view_argv.extend(["--year", checked_year(args.year or str(date.today().year))])
             if args.no_browser:
                 view_argv.append("--no-browser")
             if args.no_update_check:
                 view_argv.append("--no-update-check")
-            if args.refresh and not args.no_refresh:
+            if getattr(args, "refresh", False) and not args.no_refresh:
                 view_argv.append("--refresh")
             return workspace_viewer.main(view_argv, version=PAGENT_VERSION)
 
     except policy.Denied:
-        if args.subcommand == "codex-hook":
+        if args.subcommand.endswith("-hook"):
             print("{}")
             return 0
         if args.subcommand == "recap":
@@ -1807,13 +1871,15 @@ def main(argv=None):
             return 1
         if args.subcommand in ("append", "rule-add", "classify"):
             policy.close_turn(vault_dir)
-            _emit(dict(status="skipped", reason="collection_policy"), args.json, ["Recording skipped."])
+            _emit(dict(status="skipped", reason="collection_policy"), args.json, [
+                "Recording skipped by collection policy. Check 'a2t policy status', the project and topic, "
+                "and the active hook session for automatic recording."])
             return 0
         _emit(dict(status="error", message="Collection policy unavailable."), getattr(args, "json", False),
               ["Collection policy unavailable."])
         return 1
     except ProcessLockUnavailable as exc:
-        if args.subcommand == "codex-hook":
+        if args.subcommand.endswith("-hook"):
             print("{}")
             print("Agent2Topic recording queued while the workspace is busy.", file=sys.stderr)
             return 0
@@ -1831,7 +1897,7 @@ def main(argv=None):
     except (ValueError, ReviewError, StateFileError, RuntimeError, OSError) as exc:
         if origin or args.subcommand == "policy":
             exc = ValueError("Recording or collection settings unavailable.")
-        if args.subcommand == "codex-hook":
+        if args.subcommand.endswith("-hook"):
             # Never leak the prompt or technical diagnostics into model context.
             print("{}")
             print("Agent2Topic hook unavailable. Check the event, workspace and recording queue.", file=sys.stderr)

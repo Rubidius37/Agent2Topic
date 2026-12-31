@@ -4,6 +4,7 @@ from datetime import date, datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import agent_cli
-import codex_rewind as codex
+import agent_rewind as codex
 import collection_policy as policy
 import recording_queue
 import rewind_preview as preview
@@ -26,6 +27,13 @@ class CodexRewindTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name).resolve()
+        env = patch.dict(os.environ, CODEX_HOME=str(self.home), CLAUDE_CONFIG_DIR=str(self.home / ".claude"),
+                         AGENT2TOPIC_LANGUAGE="en")
+        env.start()
+        self.addCleanup(env.stop)
+        home = patch.object(Path, "home", return_value=self.home)
+        home.start()
+        self.addCleanup(home.stop)
         self.vault = self.home / "vault"
         self.vault.mkdir()
         self.storage = self.home / "receipts"
@@ -141,7 +149,8 @@ class CodexRewindTests(unittest.TestCase):
         self.assertFalse(self.storage.exists())
         self.today.return_value = date(2024, 12, 20)
         movie = self.movie(payload)
-        self.assertTrue(movie["codex"])
+        self.assertTrue(movie["sessions"])
+        self.assertNotIn("agent", movie)
         self.assertEqual(movie["calendar_days"], ["2024-12-20"])
         self.assertEqual(movie["record_count"], 1)
         self.assertNotIn("Fix the parser", str(movie))
@@ -264,8 +273,8 @@ class CodexRewindTests(unittest.TestCase):
     def test_protected_scope_cannot_be_overridden_and_pause_prevents_scan(self):
         policy.initialize_mode(self.vault, "work")
         with self.assertRaises(ValueError):
-            preview.Preview(self.home, self.vault, "2024", mode="personal")
-        app = preview.Preview(self.home, self.vault, "2024")
+            preview.Preview(self.home, self.vault, "2024", mode="personal", storage=self.storage)
+        app = preview.Preview(self.home, self.vault, "2024", storage=self.storage)
         with self.assertRaises(preview.ReviewError):
             app.profile("personal")
         with patch.object(codex, "scan") as scan:
@@ -313,11 +322,12 @@ class CodexRewindTests(unittest.TestCase):
                     conn.close()
 
             try:
-                safe = {"X-A2T-Rewind": "codex"}
+                safe = {"X-A2T-Rewind": "agent"}
                 request("/", 200)
                 request("/api/file", 404)
                 request("/catalog", 404)
                 request("/catalog", 403, {})
+                request("/catalog", 403, {"X-A2T-Rewind": "codex"}, '{"mode":"work"}')
                 request("/catalog", 403, {**safe, "Host": "example.com"})
                 request("/catalog", 403, {**safe, "Origin": "http://127.0.0.1:1"})
                 request("/catalog", 403, {**safe, "Sec-Fetch-Site": "cross-site"})

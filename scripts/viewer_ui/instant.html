@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Codex Rewind · Agent2Topic</title>
+  <title>Agent Rewind · Session preview</title>
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/instant.css">
   <script defer src="/dashboard-kit.js"></script>
@@ -13,16 +13,18 @@
   <header>
     <img src="/a2t.svg" width="32" height="32" alt="">
     <strong>Agent2Topic</strong>
+    <a id="dashboard-link" hidden href="/"></a>
     <span class="local"></span>
     <button id="scope" hidden></button>
     <select id="year" hidden disabled aria-label="Year"></select>
     <button id="lang" disabled>한국어</button>
   </header>
-  <p id="status" role="status">Codex Rewind …</p>
+  <p id="status" role="status">Agent Rewind …</p>
   <form id="setup" hidden>
-    <small>CODEX REWIND</small>
+    <small id="preview-title">Agent Rewind · Session preview</small>
     <h1 id="question"></h1>
     <p id="intro"></p>
+    <ul id="sources"></ul>
     <fieldset aria-labelledby="question">
       <label>
         <input type="radio" name="mode" value="work" autocomplete="off" checked>
@@ -59,14 +61,16 @@
           <path fill="#eb8e46" d="M44 36l4 11 11 4-11 4-4 11-4-11-11-4 11-4zM238 82l3 8 8 3-8 3-3 8-3-8-8-3 8-3zM195 1l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
           <g stroke="#279388" stroke-width="3" stroke-linecap="round"><path d="m222 21 5-8m3 17 11-2M43 96l7 4m-6 12 10-2"/></g>
         </svg>
-        <h1>Codex Rewind <b></b></h1>
+        <h1>Agent Rewind <b></b><span id="preview-kind"></span></h1>
         <p id="through"></p>
         <button id="open" disabled></button>
       </div>
       <div class="totals">
         <h2></h2>
+        <ul id="agent-counts" aria-live="polite"></ul>
         <div id="numbers"></div>
         <div id="months"></div>
+        <p id="unit"></p>
       </div>
     </section>
     <section class="picker">
@@ -80,6 +84,11 @@
       <p id="about"></p>
     </section>
   </main>
-  <dialog aria-label="Codex Rewind"></dialog>
+  <dialog id="player" aria-label="Agent Rewind"></dialog>
+  <dialog id="download" aria-labelledby="download-title">
+    <h2 id="download-title"></h2><p id="download-info"></p>
+    <ul id="download-projects"></ul>
+    <div class="row"><button id="cancel-save" autofocus></button><button id="save-html"></button></div>
+  </dialog>
 </body>
 </html>

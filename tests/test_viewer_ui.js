@@ -73,7 +73,7 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "groups.js", "recap.js", "viewer.js"].map(
+  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "groups.js", "welcome.js", "recap.js", "viewer.js"].map(
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
@@ -376,6 +376,24 @@ test("home filters and drills down without opening the entire daily file", async
   ui["find-record"].oninput();
   assert.equal(ui.feed.children.length, 0);
   assert.equal(ui["no-entries"].hidden, false);
+});
+
+test("review instructions offer a read-only lookup, never interpolate untrusted journal text", async () => {
+  const data = boardData();
+  Object.assign(data.entries[0], {source_id:"0123456789abcdef", title:"unsafe; other-command", revision:2});
+  const ui = await recapPage({search:"?period=2024-02&view=grid", recap:data});
+  ui.board.children[0].onclick();
+  const article = ui.entries.querySelector(".results").children[0].children[0];
+  const guide = article.querySelector(".review-guide");
+  assert.match(childrenText(guide), /Review as an achievement.*my_role.*outcome.*credit_period/);
+  const command = guide.querySelector(".review-steps").querySelector(".review-command");
+  assert.match(command.children[0].textContent, /recap show --period 2024-02 --id 0123456789abcdef$/);
+  assert.doesNotMatch(command.children[0].textContent, /unsafe|other-command|--state|--stdin/);
+  await command.children[1].onclick();
+  assert.equal(command.children[1].textContent, "Copy manually");
+  data.entries[0].source_id = "0123456789abcdef; other-command";
+  ui.board.children[0].onclick();
+  assert.doesNotMatch(childrenText(ui.entries), /recap show/);
 });
 
 test("monthly cards show project names and open text-only evidence in batches", async () => {

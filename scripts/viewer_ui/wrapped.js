@@ -140,7 +140,7 @@ function createWrapped({
       tab.title = fullLabel(p);
       tab.setAttribute("aria-pressed", String(p === data.period));
     }
-    const title = filmFirst || data.wrapped_stories?.length ? "Rewind" : t("회고 카드", "Recap cards");
+    const title = filmFirst || data.wrapped_stories?.length ? "Agent Rewind" : t("회고 카드", "Recap cards");
     $("card-title").textContent = title;
     dialog.setAttribute("aria-label", title);
     $("w-close").setAttribute("aria-label", t("회고 닫기", "Close recap"));
@@ -533,7 +533,7 @@ function createWrapped({
     if (!dialog.open || !introFrame?.contentWindow || event.source !== introFrame.contentWindow) return;
     if (event.data === "a2t:wrapped-ended") finish();
     if (event.data === "rewind:cards") draw();
-    if (event.data === "rewind:save") nav.querySelector("a[download]")?.click();
+    if (event.data === "rewind:save" && check(report())) nav.querySelector("a[download]")?.click();
   });
   async function activity(filmFirst = false) {
     pause();
@@ -557,7 +557,7 @@ function createWrapped({
     const host = el("div", "w-film", null, body);
     if (annual) {
       const cover = el("div", "w-render", null, host);
-      el("strong", "", data.period + " Rewind", cover);
+      el("strong", "", "Agent Rewind " + data.period, cover);
       el("span", "", t("한 해의 이야기를 준비하고 있어요", "Preparing your year in stories"), cover);
     }
     const info = el(

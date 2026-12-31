@@ -1,6 +1,20 @@
 * {
   box-sizing: border-box;
 }
+#save-details {
+  background:white;color:#1b324b; width:min(460px,92vw);max-height:86dvh;
+  border:none;border-radius:21px;padding:24px;line-height:1.5;overflow-wrap:anywhere;
+  font-size:15px;font-weight:500;
+}
+#save-details::backdrop { background:#08162eb3 }
+#save-details h2 { margin:0;font-size:21px;letter-spacing:-.03em }
+#save-details ul { margin:0 0 18px;padding:14px 12px 14px 32px;background:#f2f6fb;
+  font-weight:700;border-radius:12px;max-height:40dvh;overflow:auto }
+#save-details small { display:block;line-height:1.55;font-family:inherit;
+  font-size:13px;font-weight:400;letter-spacing:0;color:#526381 }
+#save-details div { display:flex;gap:10px;justify-content:flex-end }
+#save-details button { padding:9px 13px;border-radius:10px;border:1px solid #d8e3fd;font-weight:700 }
+#save-confirm { background:#275bd1;color:white }
 body {
   margin: 0;
   background: #003c39;
@@ -1040,6 +1054,7 @@ h2:lang(en) { letter-spacing: -.035em; -webkit-text-stroke: 0; }
 
 header b {
   font-weight: 900;
+  white-space: nowrap;
   letter-spacing: -0.065em;
   -webkit-text-stroke: 0;
 }
@@ -2404,6 +2419,12 @@ main:is([data-skin=polaroid],[data-skin=badge],[data-skin=keys]) {
   }
 }
 @media (max-width: 480px) {
+  header b {
+    font-size: clamp(13px, 4.1vw, 18px);
+  }
+  header sup {
+    display: none;
+  }
   #help {
     white-space: normal;
     max-width: calc(100vw - 140px);
@@ -2423,11 +2444,8 @@ main:is([data-skin=polaroid],[data-skin=badge],[data-skin=keys]) {
   #actions button {
     width: 29px;
   }
-  header sup {
-    display: none;
-  }
   header b {
-    font-size: 1.15em;
+    font-size: 4vw;
   }
   header #actions {
     gap: 2px;

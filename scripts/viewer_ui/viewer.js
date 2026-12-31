@@ -873,6 +873,9 @@
   let homeRows = [];
   const recaps = createRecap({
     rows: () => homeRows,
+    onboarding: () => state.onboarding,
+    cli: () => state.onboarding?.cli,
+    revision: () => visibilityRevision,
     grouping: () => state.grouping,
     saveGroups: async (draft) => {
       const response = await fetch("/api/groups", {
@@ -1029,6 +1032,7 @@
       if (selectDefault) state.lang = dashboardLanguage(data);
       state.sections = data.sections || [];
       homeRows = data.home || [];
+      state.onboarding = data.onboarding;
       state.grouping = data.grouping;
       if (state.defaultFile === undefined) {
         for (const section of state.sections) {
@@ -1043,7 +1047,7 @@
       applyLanguageUI();
       if (selectDefault && window.location.pathname === "/recap") {
         await recaps.open(state.lang, window.location.search);
-      } else if (selectDefault && window.location.pathname !== "/documents" && (homeRows.length || !data.default_file)) {
+      } else if (selectDefault && window.location.pathname !== "/documents" && (data.onboarding || homeRows.length || !data.default_file)) {
         recaps.home(state.lang);
       } else if (selectDefault) {
         document.getElementById("documents-page").hidden = false;
@@ -1053,24 +1057,11 @@
   }
 
   function setupSessionLifecycle() {
-    fetch("/api/session/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ session_id: SESSION_ID }),
-    }).catch(() => {});
-
-    try {
-      const es = new EventSource("/api/session/watch?session_id=" + encodeURIComponent(SESSION_ID));
-      window.addEventListener("beforeunload", () => es.close());
-    } catch (_e) {}
-
-    window.addEventListener("pagehide", () => {
-      const payload = JSON.stringify({ session_id: SESSION_ID });
-      if (navigator.sendBeacon) {
-        const blob = new Blob([payload], { type: "application/json" });
-        navigator.sendBeacon("/api/session/close", blob);
-      }
-    });
+    // The stream is the session. A separate open flag can outlive the browser
+    // when it exits before pagehide or sendBeacon has a chance to run.
+    if (typeof EventSource === "undefined") return;
+    const stream = new EventSource("/api/session/watch?session_id=" + encodeURIComponent(SESSION_ID));
+    window.addEventListener("pagehide", () => stream.close());
   }
 
   els.langToggle.addEventListener("click", toggleLanguage);

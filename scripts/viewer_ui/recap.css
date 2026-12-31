@@ -850,6 +850,45 @@
   details p {
     margin: 6px 0;
   }
+  .review-guide summary {
+    color: var(--blue);
+  }
+  .review-steps {
+    margin-top: 8px;
+    padding: 8px 13px;
+    background: #f5f8ff;
+    border-radius: 12px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .review-command {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 9px 0;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    background: white;
+    border-radius: 9px;
+  }
+  .review-command code {
+    flex: 1 1 200px;
+    min-width: 0;
+    margin: 0;
+    white-space: pre-wrap;
+    color: var(--text);
+    user-select: all;
+  }
+  .review-command button {
+    margin-left: auto;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: #edf2ff;
+    color: var(--blue);
+    font-size: 12px;
+    font-weight: 650;
+  }
   code {
     font-size: 12px;
     display: block;

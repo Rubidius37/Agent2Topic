@@ -115,6 +115,24 @@ class ExportTests(MonthlyVault):
         self.append("Correction", "2024-03-01", "--supersedes", self.sid)
         self.monthly("export", code=1)
 
+    def test_approval_errors_name_the_field_without_echoing_values(self):
+        for rev, (field, value, hint) in enumerate([
+            ("public_copy", "", "160"),
+            ("public_role", "Confidential" * 10, "100"),
+            ("public_title", "Do not expose/my project", "paths"),
+            ("before", "private number", "decimal"),
+        ], 1):
+            with self.subTest(field=field):
+                self.review(self.sid, rev, "confirmed", fields={**FIELDS, field: value})
+                error = self.monthly("approve", "--id", self.sid, "--revision", str(rev + 1),
+                                     "--include-metric", code=1)["message"]
+                self.assertIn(field, error)
+                self.assertIn(hint, error)
+                if value:
+                    self.assertNotIn(value, error)
+                self.assertNotIn(self.sid, error)
+        self.assertFalse((self.private / "approvals").exists())
+
     def test_unconfirmed_bad_text_path_and_partial_write(self):
         self.review(self.sid, 1, "draft", fields={})
         self.monthly("approve", "--id", self.sid, "--revision", "2", code=1)

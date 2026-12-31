@@ -17,8 +17,8 @@ function playRewind(data) {
   const t = (kr, en) => (ko ? kr : en);
   const number = (n) => n.toLocaleString(ko ? "ko" : "en");
   const days = (n) => number(n) + t("일", n === 1 ? " day" : " days");
-  const codex = data.codex === true;
-  const records = (n) => number(n) + (codex
+  const sessions = !!data.sessions;
+  const records = (n) => number(n) + (sessions
     ? t("개 세션", n === 1 ? " session" : " sessions")
     : t("건", n === 1 ? " record" : " records"));
   const month = (n) => (ko ? n + "월" : new Date(2000, n - 1, 1).toLocaleString("en", { month: "short" }));
@@ -62,7 +62,8 @@ function playRewind(data) {
     }
   }
   root.dataset.product = product;
-  $("#app").textContent = codex ? "Codex · A2T" : data.product;
+  $("header b").textContent = a ? "Agent Rewind" : "Rewind";
+  $("#app").textContent = sessions ? t("세션 미리보기", "Session preview") : data.product;
   $("header sup").textContent = data.period.slice(-2);
   $("#logo").setAttribute(
     "d",
@@ -85,7 +86,7 @@ function playRewind(data) {
   const first = Date.parse(data.period + "-01-01");
   const length = 1 + (Date.parse(data.period + "-12-20") - first) / 86400000;
   const filled = new Set((data.calendar_days || []).map((d) => (Date.parse(d) - first) / 86400000));
-  const yearPrompt = codex ? t("Codex 세션을 시작한 날", "Days you started a Codex session")
+  const yearPrompt = sessions ? t("에이전트와 대화를 시작한 날", "Days you started an agent session")
     : t("올해, 기록을 남긴 날", "Days you left a mark");
   const showMonths = t("숫자를 눌러 월별로 보기", "Tap the number for months");
   $(".hit strong").textContent = yearPrompt;
@@ -98,10 +99,10 @@ function playRewind(data) {
     $("#digits").setAttribute("transform", "translate(" + shift + " 0)");
     $(".hit svg > g:last-child").setAttribute("transform", "translate(" + (586 - shift) + " 198) rotate(14)");
   }
-  $(".calendar b").textContent = codex ? t("세션을 시작한 날이 가장 많은 달은?", "Most days with new sessions?")
+  $(".calendar b").textContent = sessions ? t("세션을 시작한 날이 가장 많은 달은?", "Most days with new sessions?")
     : t("기록이 가장 잦았던 달은?", "Your busiest month");
   label($(".hit"), days(data.active_days) + " · " + showMonths);
-  label($(".calendar"), codex ? t("월별 세션을 시작한 날", "Days with session starts by month")
+  label($(".calendar"), sessions ? t("월별 세션을 시작한 날", "Days with session starts by month")
     : t("월별 기록일 수", "Active days by month"));
   const showCalendar = () => {
     $("#year").classList.add("show");
@@ -381,7 +382,7 @@ function playRewind(data) {
       add(liner, "span", "", records(item.record_count));
       right.replaceChildren();
       const head = add(right, "div", "chapter-title");
-      add(head, "b", "", codex ? t("월별 세션", "Monthly sessions")
+      add(head, "b", "", sessions ? t("월별 세션", "Monthly sessions")
         : a ? t("세부 기록", "Chapters") : t("기록한 날", "Journal dates"));
       add(head, "small", "", data.period + "  ✳  " + pad(index + 1));
       const list = add(right, "ol", "lines");
@@ -394,7 +395,7 @@ function playRewind(data) {
         if (a) {
           const path = part.branch.split(" / ");
           const leaf = path.pop();
-          add(row, "b", "", codex ? month(Number(leaf.slice(-2))) : leaf || t("프로젝트 공통", "General"));
+          add(row, "b", "", sessions ? month(Number(leaf.slice(-2))) : leaf || t("프로젝트 공통", "General"));
           add(row, "small", "", [...path, dates + "  ·  " + days(part.days)].join("  /  "));
         } else {
           add(row, "b", "", dates + "   " + weekdays[new Date(part.start).getUTCDay()]);
@@ -405,7 +406,7 @@ function playRewind(data) {
       }
       if (!parts.length) add(list, "li", "", fullName(item.topic) + " · " + records(item.record_count));
       const foot = add(right, "div", "chapter-foot");
-      add(foot, "span", "", a && !codex ? t("기록 수 순", "By record count") : t("날짜순", "By date"));
+      add(foot, "span", "", a && !sessions ? t("기록 수 순", "By record count") : t("날짜순", "By date"));
       const pagination = add(foot, "div", "pagination");
       const earlier = add(pagination, "button", "reading-control", "‹");
       const counter = add(pagination, "span", "");
@@ -496,7 +497,7 @@ function playRewind(data) {
       path = story.topics[0],
       b = $(".pass");
     const title = data.grouped ? t("한 그룹의 최장 기록", "Longest group streak")
-      : codex ? t("한 프로젝트의 연속 세션 시작일", "Longest run of new sessions") : a
+      : sessions ? t("한 프로젝트의 연속 세션 시작일", "Longest run of new sessions") : a
       ? t("한 프로젝트의 최장 기록", "Longest project streak")
       : t("가장 길게 이어진 기록", "Your longest streak");
     const flip = t("패스 뒤집기", "Flip the pass");
@@ -625,7 +626,7 @@ function playRewind(data) {
       const imprint = add(b, "span", "photo-stamp");
       add(imprint, "small", "", opening ? "NO. 01" : "DEBUT");
       add(imprint, "strong", "", short(when));
-      const hint = codex ? t("사진을 눌러 프로젝트 보기", "Tap to reveal the project")
+      const hint = sessions ? t("사진을 눌러 프로젝트 보기", "Tap to reveal the project")
         : t("사진을 눌러 기록 보기", "Tap the print to reveal");
       label(b, hint);
       const action = flip(b, 540, (on) => {
@@ -635,7 +636,7 @@ function playRewind(data) {
           ? opening
             ? t("첫날 기록한 대표 주제 " + e.primary_topics + "개 중 하나", "One of " + e.primary_topics + " primary topics on day one")
             : t(short(when) + " 첫 등장", "First seen " + short(when)) + (e.count ? " · " + records(e.count) : "")
-          : codex ? t("이날 처음 등장한 프로젝트는?", "Which project first appeared that day?")
+          : sessions ? t("이날 처음 등장한 프로젝트는?", "Which project first appeared that day?")
           : t("이 날짜에 어떤 기록이 있었을까요?", "What did you record that day?");
       });
       finish(
@@ -703,7 +704,7 @@ function playRewind(data) {
             revealAt(page, 550, () => {
               total.textContent = days(shared);
               const base = e.days ?? Math.min(...e.active_days || [0]);
-              detail.textContent = codex ? t("두 프로젝트에서 모두 세션을 시작한 날", "Days with starts in both projects")
+              detail.textContent = sessions ? t("두 프로젝트에서 모두 세션을 시작한 날", "Days with starts in both projects")
                 : base
                 ? t("더 적게 기록한 쪽의 " + days(base) + " 중 " + days(shared) + "을 함께했어요.",
                     days(shared) + " together out of " + days(base) + " for the less frequent topic.")
@@ -728,7 +729,7 @@ function playRewind(data) {
       };
       const connect = () => buttons.filter(b => b.getAttribute("aria-pressed") !== "true").forEach(b => b.click());
       finish("duet", t("올해의 단짝", "Better together"),
-        codex ? t("두 프로젝트 연결하기", "Connect both projects") : t("두 기록 연결하기", "Connect the pair"), connect);
+        sessions ? t("두 프로젝트 연결하기", "Connect both projects") : t("두 기록 연결하기", "Connect the pair"), connect);
     } else if (kind === "overtake" || kind === "reversal") {
       const to = e.month || Number(e.end.slice(-2));
       const racers = topics.map((path, i) => {
@@ -806,7 +807,7 @@ function playRewind(data) {
       const action = flip(b, 750, (on) => {
         detail.textContent = !on ? fullName(subject) : fullName(subject) + " · " + (memory
           ? t("첫 기록부터 마지막까지 " + days(gap), days(gap) + " from first to last")
-          : codex ? t(days(gap) + " 동안 새 세션이 없었어요", days(gap) + " without a new session")
+          : sessions ? t(days(gap) + " 동안 새 세션이 없었어요", days(gap) + " without a new session")
           : t(days(gap) + " 동안 기록이 없다가 다시 등장했어요", days(gap) + " without a note"));
         middle.textContent = on ? days(gap) : "?";
       });
@@ -911,7 +912,7 @@ function playRewind(data) {
         detail.textContent = on
           ? result
           : agenda
-            ? codex ? t("이날 세션을 시작한 프로젝트 수", "Projects with new sessions that day")
+            ? sessions ? t("이날 세션을 시작한 프로젝트 수", "Projects with new sessions that day")
               : t("이날 기록한 " + kindName + " 수", "How many on this day?")
             : fullName(subject);
       });
@@ -936,7 +937,7 @@ function playRewind(data) {
   }
   const receipt = add(end, "div", "receipt");
   add(receipt, "small", "", data.product + "    /    " + data.period);
-  add(receipt, "h2", "", codex ? t("Codex와 보낸 한 해", "Your year with Codex") : t("기록으로 남은 한 해", "A year on the record"));
+  add(receipt, "h2", "", sessions ? t("에이전트와 보낸 한 해", "Your year with AI agents") : t("기록으로 남은 한 해", "A year on the record"));
   add(receipt, "b", "total", records(data.record_count));
   add(receipt, "p", "", days(data.active_days) + " · " + topicCount);
   const logos = add(receipt, "div", "logos");
@@ -1052,11 +1053,37 @@ function playRewind(data) {
     if (fx) resume();
   };
   $("#save").hidden = $("#close").hidden = !embedded;
-  $("#cards").hidden = !(embedded && a && !codex);
+  $("#cards").hidden = !(embedded && a && !sessions);
   label($("#cards"), t("근거 카드와 공개본 보기", "Evidence and public preview"));
   $("#cards").onclick = () => parentMessage("rewind:cards");
-  label($("#save"), codex ? t("개인용 HTML 저장", "Save private HTML") : t("개인용 HTML 저장 · 이름 포함", "Save private HTML with names"));
-  $("#save").onclick = () => parentMessage("rewind:save");
+  label($("#save"), t("개인용 HTML 저장 · 이름 포함", "Save private HTML with names"));
+  $("#save").onclick = () => {
+    if (automatic) setAuto(false);
+    const names = new Set([...data.leaders.map(row => row.topic), ...data.stories.flatMap(row => row.topics)]);
+    if (sessions) return parentMessage({type: "rewind:save", projects: [...names]});
+    const details = $("#save-details");
+    const items = $("#included-names");
+    items.replaceChildren();
+    for (const path of names) {
+      const title = name(path);
+      const label = path.startsWith("Projects/") && path.slice(9) === title ? title :
+        (title === path ? path : title + " (" + path + ")");
+      const li = add(items, "li", "", label);
+      const branches = (data.book_pages?.[path] || []).map(row => row.branch).filter(Boolean);
+      if (branches.length) add(li, "small", "", branches.join(" · "));
+    }
+    $("#save-heading").textContent = t("개인용 HTML 저장", "Save private HTML");
+    $("#save-note").textContent = t("활동 날짜와 아래 이름이 포함돼요. 이후의 제외 설정은 저장한 파일에 반영되지 않아요.",
+      "This file contains activity dates and the names below. Later exclusions won't change it.");
+    $("#save-cancel").textContent = t("취소", "Cancel");
+    $("#save-cancel").onclick = () => details.close();
+    $("#save-confirm").textContent = t("이대로 저장", "Save HTML");
+    $("#save-confirm").onclick = () => {
+      details.close();
+      parentMessage("rewind:save");
+    };
+    details.showModal();
+  };
   label($("#close"), t("연간 통계로 이동", "Exit to yearly stats"));
   $("#close").onclick = close;
 
@@ -1233,7 +1260,9 @@ function playRewind(data) {
     tap();
     cover.classList.add("opening");
     launch.inert = true;
-    if (!embedded || !codex) skip.focus({ preventScroll: true });
+    // The host focuses embedded players. A sandboxed frame cannot focus a
+    // control on load before it has received user input.
+    if (!embedded) skip.focus({ preventScroll: true });
     // CSS is the clock, including when animations are disabled mid-flight.
     const iris = cover.getAnimations?.().find((animation) => animation.animationName === "iris");
     if (!iris) return land();
@@ -1253,6 +1282,7 @@ function playRewind(data) {
   });
   const advance = () => $(root.dataset.phase === "choose" ? "#help" : "#next").click();
   document.addEventListener("keydown", (e) => {
+    if ($("#save-details").open) return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
     if (e.key === "Escape" && embedded) close();
     if (!started) return;
@@ -1286,7 +1316,7 @@ function playRewind(data) {
   controls.forEach((node) => (node.inert = true));
   $("#launch .postmark").textContent = data.product + "   /   " + data.period;
   $(".stamp-year").textContent = data.period;
-  $(".south .face").textContent = codex ? t("세션을 시작한 날은?", "Days with new sessions?")
+  $(".south .face").textContent = sessions ? t("세션을 시작한 날은?", "Days with new sessions?")
     : t("기록을 남긴 날은?", "How many days did you record?");
   $("#launch strong").textContent = t("밀랍을 눌러 열기", "Break the seal");
   skip.textContent = t("건너뛰기", "Skip intro");

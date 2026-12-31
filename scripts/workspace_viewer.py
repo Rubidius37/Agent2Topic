@@ -1,6 +1,7 @@
 """Read-only local web viewer for browsing Workspace folder trees and rendered Markdown."""
 
 import argparse
+from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -10,12 +11,15 @@ import posixpath
 import re
 from pathlib import Path
 import sys
+import threading
 import time
 import urllib.parse
 import webbrowser
 import visibility
 import dashboard_groups
+import dashboard_scope
 import career_cases
+import recap
 import rewind_edition
 import hierarchical_classifier as hc
 
@@ -198,22 +202,16 @@ def _review_entries(metadata, sections):
     return sorted(rows, key=lambda row: row["date"], reverse=True)
 
 
-def _access(vault_dir, metadata=None):
+def _access(vault_dir, metadata=None, *, details=False):
     try:
-        return visibility.current(vault_dir, metadata)
+        return visibility.current(vault_dir, metadata, details=details)
     except RuntimeError as exc:
         raise ReviewError("Privacy settings require a refresh.", HTTPStatus.FORBIDDEN) from exc
 
 
 def _home_row(state, sid, entry):
     # Reading a document and including it in a career recap are separate choices.
-    if not re.fullmatch(r"[0-9a-f]{8,64}", sid) or not entry.get("source_fingerprint"):
-        return None
-    paths = visibility.paths(entry)
-    heading = entry.get("source_heading_path") or []
-    primary = entry.get("primary_category") or (paths[0] if paths else heading[:-1])
-    if (sid in state.retired or entry.get("state") == "superseded"
-            or state.hidden(sid, [primary, heading, *paths], entry.get("session"))):
+    if not dashboard_scope.visible(state, sid, entry):
         return None
     title = entry.get("source_heading") or ""
     category = dashboard_groups.category(entry)
@@ -247,14 +245,31 @@ def read_workspace_source(vault_dir, sid):
         raise ReviewError("Source unavailable. Check the index.", HTTPStatus.NOT_FOUND) from None
 
 
-def build_workspace_tree(vault_dir, metadata_path=None):
+def _local_cli(vault):
+    """Quote the active directory for the local shell. Never interpolate it in JS."""
+    if not vault.isprintable() or any(c in vault for c in "‘’‚‛"):
+        return {}
+    windows = os.name == "nt"
+    quoted = vault.replace("'", "''" if windows else "'\"'\"'")
+    return dict(cli=f"a2t --vault-dir '{quoted}'", shell="powershell" if windows else "sh")
+
+
+def _indexed(metadata, rules):
+    try:
+        recap.validate_index(metadata)
+        return metadata.get("rules_digest") == sha256(Path(rules).read_bytes()).hexdigest()
+    except (OSError, ValueError):
+        return False
+
+
+def build_workspace_tree(vault_dir, metadata_path=None, *, local=False):
     vault_real = os.path.realpath(vault_dir)
     if metadata_path is None:
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_real)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
 
     metadata = load_metadata(metadata_path) if os.path.isfile(metadata_path) else {}
-    state = _access(vault_real, metadata)
+    state = _access(vault_real, metadata, details=True)
     allowed = visibility.allowed_files(metadata) if state.restricted or metadata.get("preserved") else None
     sections = []
     section_specs = (
@@ -308,8 +323,28 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         )
 
     stats = metadata.get("stats", {}) if isinstance(metadata, dict) else {}
-    rows = [row for sid, entry in metadata.get("entries", {}).items()
-            if (row := _home_row(state, sid, entry))]
+    entries = metadata.get("entries", {})
+    indexed = has_rules and _indexed(metadata, rules_file)
+    try:
+        replaced = recap.replacements_for(entries) if indexed else {}
+    except ValueError:
+        indexed, replaced = False, {}
+    rows = []
+    for sid, entry in entries.items():
+        row = _home_row(state, sid, entry)
+        if row:
+            row["eligible"], row["can_include"] = (
+                dashboard_scope.flags(state, sid, entry) if indexed and sid not in replaced else (False, False))
+            rows.append(row)
+
+    onboarding = dict(initialized=has_rules, protected=bool(state.config), local=local,
+                      has_logs=any(s["count"] for s in sections if s["id"] == "Daily_Logs"),
+                      indexed=indexed,
+                      in_scope=any(row["eligible"] for row in rows))
+    if local:
+        onboarding.update(_local_cli(vault_real))
+        if indexed:
+            onboarding["scope_revision"] = dashboard_scope.revision(entries)
 
     return {
         "status": "ok",
@@ -317,6 +352,7 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         "visibility": state.revision + state.choices_version + state.cases_version,
         "default_file": default_file,
         "stats": stats,
+        "onboarding": onboarding,
         "review_entries": _review_entries(metadata, sections),
         "home": rows,
         "grouping": dashboard_groups.preferences(vault_real, rows),
@@ -368,6 +404,43 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     vault_dir = DEFAULT_VAULT_DIR
     static_dir = STATIC_DIR
+
+    def end_headers(self):
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def dashboard_enabled(self):
+        return getattr(self.server, "dashboard_actions", False) and self.is_local_dashboard()
+
+    def dashboard_post(self, path):
+        """Local, explicit actions only. Never accept command lines or user-supplied vault paths."""
+        try:
+            if (not self.dashboard_enabled() or self.headers.get("Origin") != "http://" + self.headers.get("Host", "")
+                    or self.headers.get("X-A2T-Dashboard") != "onboarding"):
+                raise ReviewError("Local dashboard required.", HTTPStatus.FORBIDDEN)
+            if path.startswith("/agent-rewind/"):
+                import rewind_preview
+                from datetime import date
+
+                with self.server.preview_lock:
+                    if self.server.preview is None:
+                        self.server.preview = rewind_preview.Preview(None, self.vault_dir, str(date.today().year))
+                return rewind_preview.respond_preview(self, self.server.preview, path.removeprefix("/agent-rewind"))
+            index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir), "organizer_metadata.json")
+            if path == "/api/first-record":
+                from dashboard_start import first_record
+                result = first_record(self.vault_dir, index, self.read_json_payload(32 * 1024))
+            else:
+                result = dashboard_scope.update(self.vault_dir, index, self.read_json_payload(160 * 1024))
+            self.send_json(result)
+        except ReviewError as exc:
+            self.close_connection = True
+            self.send_error_json(ReviewError("Request declined.", exc.status))
+        except (ValueError, RuntimeError, OSError, RecursionError):
+            self.close_connection = True
+            self.send_error_json(ReviewError("Check your selection and reload.", HTTPStatus.CONFLICT))
 
     def log_message(self, format_string, *args):
         print(f"[Viewer] {format_string % args}")
@@ -453,6 +526,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "keep-alive")
             self.end_headers()
+            # Reconnect a transiently disconnected tab before the shutdown grace expires.
+            self.wfile.write(b"retry: 750\n\n")
             while True:
                 self.wfile.write(b": viewer-connected\n\n")
                 self.wfile.flush()
@@ -472,6 +547,20 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         if sec_fetch_site == "cross-site":
             raise ReviewError("Cross-site requests are forbidden.", HTTPStatus.FORBIDDEN)
 
+    def is_local_dashboard(self):
+        """Local actions and CLI hints require a direct request to the bound viewer."""
+        loopback = {"127.0.0.1", "::1"}
+        if self.client_address[0] not in loopback or self.server.server_address[0] not in loopback:
+            return False
+        if any(h.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip", "via"))
+               for h in self.headers):
+            return False
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
+        return (host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+                and self.headers.get("Origin", "http://" + host) == "http://" + host
+                and self.headers.get("Sec-Fetch-Site", "none") in {"none", "same-origin"})
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -479,16 +568,22 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap", "/documents"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css", "/groups.css"}:
+            elif path == "/agent-rewind" and self.dashboard_enabled():
+                self.send_static("instant.html", "text/html; charset=utf-8")
+            elif path in {"/instant.css", "/instant.js"} and self.dashboard_enabled():
+                self.send_static(path[1:], "text/css" if path.endswith(".css") else "text/javascript")
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css", "/groups.css", "/welcome.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
-            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js", "/groups.js"}:
+            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js", "/groups.js", "/welcome.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
             elif path == "/a2t.svg":
                 self.send_static("a2t.svg", "image/svg+xml")
             elif path == "/api/tree":
                 state_dir = resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir)
                 meta_path = os.path.join(state_dir, "organizer_metadata.json")
-                self.send_json(build_workspace_tree(self.vault_dir, meta_path))
+                tree = build_workspace_tree(self.vault_dir, meta_path, local=self.is_local_dashboard())
+                tree["onboarding"]["actions"] = self.dashboard_enabled()
+                self.send_json(tree)
             elif path == "/api/version":
                 # Never accept a repository URL, command or installation request via HTTP.
                 version = getattr(self.server, "app_version", None)
@@ -506,9 +601,19 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                 if query.keys() != {"year"} or len(query["year"]) != 1:
                     raise ReviewError("Select a year.", HTTPStatus.BAD_REQUEST)
                 try:
-                    self.send_json(rewind_edition.state(self.vault_dir, query["year"][0]))
+                    state = rewind_edition.state(self.vault_dir, query["year"][0])
                 except ValueError:
                     raise ReviewError("Invalid year.", HTTPStatus.BAD_REQUEST) from None
+                if state["status"] == "ready":
+                    # A calendar window alone is not an invitation. Use the same private
+                    # snapshot as the annual view and return only the public calendar.
+                    index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir),
+                                         "organizer_metadata.json")
+                    try:
+                        state = career_cases.show(self.vault_dir, index, state["year"], viewer=True)["edition"]
+                    except (OSError, RuntimeError, ValueError):
+                        state["status"] = "empty"
+                self.send_json(state)
             elif path == "/api/recap":
                 query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 periods = query.get("period", [])
@@ -707,6 +812,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except ReviewError as exc:
             self.send_error_json(exc)
             return
+        if path in {"/api/first-record", "/api/recap/scope", "/agent-rewind/options",
+                    "/agent-rewind/catalog", "/agent-rewind/play"}:
+            return self.dashboard_post(path)
         if path == "/api/groups":
             return self.save_groups()
         if path == "/api/rewind/open":
@@ -739,6 +847,8 @@ def parse_args(argv=None):
     parser.add_argument("--vault-dir", default=None)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--no-update-check", action="store_true")
+    parser.add_argument("--dashboard", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--year", type=int, choices=range(1, 10000), help=argparse.SUPPRESS)
     parser.add_argument("--refresh", action="store_true", help="Run classifier update before starting viewer.")
     parser.add_argument("--no-refresh", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
@@ -779,10 +889,15 @@ def main(argv=None, *, version=None):
     lifecycle = DashboardLifecycle(close_delay=DASHBOARD_CLOSE_GRACE_SECONDS)
     lifecycle.attach(server)
     server.dashboard_lifecycle = lifecycle
+    server.dashboard_actions = args.dashboard
+    server.preview = None
+    server.preview_lock = threading.Lock()
     server.app_version = None if args.no_update_check else version
 
     url = f"http://127.0.0.1:{server.server_port}"
-    print(f"Workspace read-only viewer: {url}")
+    if args.year:
+        url += f"/recap?period={args.year:04d}"
+    print(f"Workspace {'dashboard' if args.dashboard else 'read-only viewer'}: {url}", flush=True)
     print("Close all viewer browser tabs to stop automatically.")
     print("Press Ctrl+C to stop manually.")
     if not args.no_browser:

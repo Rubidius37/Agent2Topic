@@ -44,7 +44,7 @@ def edition(db, year, today):
 
 
 def calendar_state(year, today, dates):
-    """Shared opening window for independent journal and local Codex editions."""
+    """Shared opening window for independent journal and local agent editions."""
     start = date(max(int(year), today.year), 12, 20)
     opened = sorted((y for y, stamp in dates.items() if stamp <= today.isoformat()), reverse=True)
     return dict(year=year, today=today.isoformat(), through=year + "-12-20", opened_years=opened,
@@ -95,8 +95,8 @@ def _leaders(days, counts):
     return sorted(days, key=lambda topic: (-days[topic], -counts[topic], topic.casefold(), topic))[:4]
 
 
-def attach(report, rows, entries):
-    """Separate the film, theme and highlights from the full calendar portfolio."""
+def eligible_rows(report, rows):
+    """Use the same cutoff and review exclusions for the invitation and playback."""
     year = report["period"]
     unavailable = {ref for case in report["portfolio"]["cases"] if case["review_state"] == "needs_review"
                    for ref in case["sources"]}
@@ -107,6 +107,13 @@ def attach(report, rows, entries):
     eligible = [r for r in rows if year + "-01-01" <= r["date"] <= year + "-12-20"
                 and r["source_id"] not in unavailable and r.get("kind") != "recap"
                 and r.get("state") not in ("superseded", "rejected", "deferred")]
+    return eligible, unavailable
+
+
+def attach(report, rows, entries):
+    """Separate the film, theme and highlights from the full calendar portfolio."""
+    year = report["period"]
+    eligible, unavailable = eligible_rows(report, rows)
     report["wrapped_stories"] = wrapped_stories.select(year, eligible, unavailable=unavailable)
     months = Counter(row["date"][:7] for row in eligible)
     # A late-December entry must not displace a highlight from the edition.

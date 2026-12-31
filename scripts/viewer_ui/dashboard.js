@@ -21,6 +21,7 @@ function createDashboard({$, t, el, icon, number, label, fullLabel, quantity, lo
       if (data.status === "opened" && data.year === y) return await open(y);
       message.textContent = t("12월 20일까지 결산에 포함된 기록이 없습니다.", "No eligible records through December 20.");
       message.hidden = false;
+      refresh();
     } catch {
       if (ticket !== serial) return;
       message.textContent = t("개봉 기간과 결산 설정을 확인하세요.", "Check the opening window and recap permissions.");

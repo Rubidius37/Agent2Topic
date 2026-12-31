@@ -53,7 +53,7 @@ def inspect(version, wheel, source):
                          "wrapped.css", "wrapped.js", "story_player.css", "story_player.js", "story_art.js",
                          "rewind-player.css", "rewind-player.html", "offline.js",
                          "letterbox.css", "instant.html", "instant.css", "instant.js",
-                         "groups.js", "groups.css",
+                         "groups.js", "groups.css", "welcome.js", "welcome.css",
                          "pulse.mp3", "prism.mp3", "orbit.mp3",
                          "dashboard.css", "dashboard-kit.js", "dashboard.js", "a2t.svg", "a2t.ico", "launcher.ps1", "__init__.py"))
         require(packaged_skill in payload and archive.read(packaged_skill) == Path(skill).read_bytes(),

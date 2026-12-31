@@ -20,13 +20,14 @@ header strong { flex-shrink: 0 }
 #scope, #scope[hidden] ~ #lang { margin-left: auto }
 #scope { color: #255bcf; background: #e7f0ff; border: 0 }
 #scope:disabled { opacity: 1 }
-#setup { margin: 6vh auto 0; max-width: 670px; padding: 40px; text-align: center;
+#setup { margin: 1vh auto 0; max-width: 670px; padding: 32px 38px; text-align: center;
   background: #fff; border: 1px solid #e1e8f2; border-radius: 26px; box-shadow: 0 20px 60px #2449770b }
-#setup small { color: #2563db; letter-spacing: .19em }
-#setup h1 { margin: 12px 0 }
+#setup small { color: #2563db; letter-spacing: .06em }
+#preview-kind { display:block; margin-top:4px; font-size:16px; font-weight:600; letter-spacing:0 }
+#setup h1 { margin: 12px 0; text-wrap: balance }
 #setup p { line-height: 1.7 }
 #setup fieldset { display: grid; grid-template-columns: 1fr 1fr; border: 0; padding: 0; margin: 24px 0 16px; gap: 14px }
-#setup label { display: grid; align-content: start; justify-items: start; text-align: left;
+#setup fieldset label { display: grid; align-content: start; justify-items: start; text-align: left;
   gap: 10px; padding: 20px; border: 2px solid #e3e9f2; border-radius: 18px; position: relative }
 #setup label:hover { border-color: #a3bcf6 }
 #setup label:has(:checked) { border-color: #3169ed; background: #f2f7ff }
@@ -83,20 +84,45 @@ dialog aside { display: flex; align-items: center; gap: 12px; border-radius: 0; 
 dialog aside button { margin-left: auto; padding: 4px 10px }
 dialog iframe { flex: 1; min-height: 0 }
 body:has(dialog[open]) { overflow: hidden }
+#dashboard-link { text-decoration: none; font-size: 13px; color: #275bd1 }
+#sources, #agent-counts { display:flex; gap:6px; flex-wrap:wrap; list-style:none; padding:0; margin:12px 0 }
+#sources { justify-content:center }
+#sources li, #agent-counts li { background:#edf3ff; color:#2455bd; padding:5px 10px; border-radius:9px;
+  font-size:13px; font-weight:600; white-space:nowrap }
+#sources li:nth-child(2), #agent-counts li:nth-child(2) { background:#e0f6ef; color:#056754 }
+#sources li:nth-child(3), #agent-counts li:nth-child(3) { background:#f2eafd; color:#6a3db4 }
+#agent-counts b { font-variant-numeric:tabular-nums; margin-left:3px }
+#unit { margin:14px 0 0; font-size:13px }
+#setup label:has(:disabled) { opacity:.5;cursor:not-allowed }
+#download { background:white;color:#1b324b;width:min(420px,92vw);height:fit-content;margin:auto;
+  padding:24px;border-radius:21px;max-height:86dvh;text-align:left }
+#download::backdrop { background:#08162eb3 }
+#download ul { margin:0 0 18px;padding:14px 12px 14px 32px;border-radius:12px;
+  background:#f2f6fb;overflow:auto;overflow-wrap:anywhere;font-weight:600 }
+#download .row { justify-content:flex-end; flex-wrap:wrap }
+#save-html {background:#275bd1;color:white}
 @media (prefers-reduced-motion: no-preference) {
   .letter { animation: drift 4s ease-in-out infinite alternate }
   @keyframes drift { to { transform: translateY(-5px) rotate(3deg) } }
 }
 @media (max-width: 780px) {
   #setup { margin: 0; padding: 22px 16px }
-  #setup fieldset { grid-template-columns: 1fr }
-  #setup label { padding: 14px 18px; grid-template-columns: 46px 1fr; align-items: center }
+  #setup fieldset { grid-template-columns: 1fr; min-width:0; margin:16px 0; gap:10px }
+  #setup fieldset label { padding: 12px 15px; grid-template-columns: 38px 1fr; align-items: center; gap:6px 10px }
+  #setup svg { width:38px }
+  #setup strong { font-size:19px }
+  #setup #notice { margin:14px 0 18px }
+  #sources li, #agent-counts li { padding:4px 7px; font-size:12px }
+  #scope,#lang,#year,#dashboard-link {flex-shrink:0;white-space:nowrap}
+  header:has(#dashboard-link:not([hidden])) strong {display:none}
+  #year { min-width:0 }
+  #list .project { gap:6px }
   #setup span { grid-column: 1/-1 }
   #scope:not([hidden]) ~ #year { max-width: 84px }
   header:has(#scope:not([hidden])) strong { display: none }
   #filter { min-width: 0 }
   body { width: min(100% - 24px, 560px) }
-  header { height: 72px; gap: 7px }
+  header { min-height: 64px; height:auto; gap: 7px; flex-wrap: wrap; padding:12px 0 }
   header strong { font-size: 16px }
   header button, select { padding: 6px 9px }
   .local { display: none }
@@ -108,4 +134,17 @@ body:has(dialog[open]) { overflow: hidden }
   #list { min-height: 230px; max-height: 45vh; flex: auto }
   #months { gap: 1px }
   #months div { font-size: 10px }
+  #download { padding:18px }
+}
+@media (max-width: 445px) {
+  header:has(#dashboard-link:not([hidden])):has(#scope:not([hidden])) {
+    display:grid; grid-template-columns:auto 1fr auto; row-gap:12px;
+  }
+  header:has(#dashboard-link:not([hidden])):has(#scope:not([hidden])) #lang {grid-area:1/3}
+  header:has(#dashboard-link:not([hidden])) #scope {grid-area:2/1/3/3; margin:0}
+  header:has(#dashboard-link:not([hidden])) #year {grid-area:2/3; max-width:none}
+  #months div { min-width:0; font-size:clamp(8px,2.65vw,10px) }
+  #months span { font-size:clamp(8px,2.45vw,10px) }
+  header button, header select { font-size:13px }
+  #numbers > div { font-size:11px }
 }

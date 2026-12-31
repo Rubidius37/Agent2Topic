@@ -91,6 +91,49 @@ class WorkspaceViewerTests(unittest.TestCase):
         self.assertIn("# Alpha 리뷰", doc["content"])
         self.assertEqual(tree["review_entries"], [])
 
+    def test_onboarding_distinguishes_uninitialized_empty_and_unindexed_vault(self):
+        root = Path(self.vault) / "User's notes"
+        root.mkdir()
+        info = workspace_viewer.build_workspace_tree(root)["onboarding"]
+        self.assertFalse(any(info.values()))
+        (root / "Classification_Rules.md").write_text("# Rules", encoding="utf-8")
+        info = workspace_viewer.build_workspace_tree(root, local=True)["onboarding"]
+        self.assertTrue(info["initialized"])
+        self.assertFalse(info["has_logs"])
+        self.assertFalse(info["indexed"])
+        self.assertIn("User''s" if os.name == "nt" else "User'\"'\"'s", info["cli"])
+        self.assertNotIn("cli", workspace_viewer._local_cli("unsafe\npath"))
+        info = workspace_viewer.build_workspace_tree(self.vault)["onboarding"]
+        self.assertTrue(info["has_logs"])
+        self.assertFalse(info["indexed"])
+        self.assertNotIn("cli", info)
+
+    def test_watch_socket_owns_tab_even_without_unload_event(self):
+        class Handler(workspace_viewer.WorkspaceViewerHandler):
+            vault_dir = self.vault
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        lifecycle = server.dashboard_lifecycle = DashboardLifecycle(close_delay=0.1)
+        lifecycle.attach(server)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(lifecycle.stop)
+        url = f"http://127.0.0.1:{server.server_port}/api/session/watch?session_id="
+        with urllib.request.urlopen(url + "firsttab", timeout=5) as first:
+            self.assertIn(b"retry:", first.readline())
+            with urllib.request.urlopen(url + "othertab", timeout=5) as other:
+                self.assertIn(b"retry:", other.readline())
+                first.close()
+                deadline = time.monotonic() + 4
+                while len(lifecycle.sessions) > 1 and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(len(lifecycle.sessions), 1)
+                self.assertTrue(thread.is_alive())
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive(), "A disconnected tab must not need a close beacon.")
+
     def test_review_filter_uses_active_files_and_counts_entries_not_paths(self):
         source = "Daily_Logs/2026-10-18.md"
         subject = "Subject/Projects/Alpha/Alpha.md"
@@ -172,6 +215,14 @@ class WorkspaceViewerTests(unittest.TestCase):
             with urllib.request.urlopen(f"{base_url}/api/tree", timeout=5) as resp:
                 tree_data = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(tree_data["status"], "ok")
+                self.assertTrue(tree_data["onboarding"]["local"])
+                self.assertIn("cli", tree_data["onboarding"])
+            for headers in ({"X-Forwarded-For": "192.0.2.1"}, {"Origin": "http://localhost:1"}):
+                request = urllib.request.Request(base_url + "/api/tree", headers=headers)
+                with urllib.request.urlopen(request, timeout=5) as resp:
+                    info = json.load(resp)["onboarding"]
+                    self.assertFalse(info["local"])
+                    self.assertNotIn("cli", info)
 
             prefs = dict(tree_data["grouping"], visibility=tree_data["visibility"])
             prefs["groups"].append(dict(id="ga", name="Writing", shape=1, color=3))

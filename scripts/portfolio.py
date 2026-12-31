@@ -34,11 +34,22 @@ def _prior(case):
                  if v["review_state"] == "confirmed"), None)
 
 
+def in_period(batch, case, period):
+    """Use the same dates for regular cases and explicit requests to restore exclusions."""
+    credit = case["fields"].get("credit_period")
+    verified = case["fields"].get("verified_on")
+    return (any(period.contains(batch.eligible[ref]["date"]) for ref in case["sources"])
+            or bool(credit and credit <= batch.through[:7] and period.contains(credit))
+            or bool(verified and verified <= batch.through and period.contains(verified)))
+
+
 def _case(batch, case, period):
+    if not in_period(batch, case, period):
+        return None
     label = period.label
     annual = len(period.months) == 12
 
-    def in_period(q):
+    def covers(q):
         return q is not None and (q[:4] == label if annual else q == label)
 
     sid, fields = case["case_id"], case["fields"]
@@ -52,15 +63,13 @@ def _case(batch, case, period):
     verified_in = quarter(verified) if verified and verified <= batch.through else None
     prior = _prior(case)
     verification_changed = bool(prior and fields.get("verification") != prior["fields"].get("verification"))
-    if not any(map(in_period, (origin, credited, verified_in))) and not additions:
-        return None
     changed = batch.inspect_case(case)
     status = "needs_review" if changed else case["review_state"]
     if changed:
         change = "needs_review"
-    elif verification_changed and in_period(verified_in or quarter(max(dates.values()))):
+    elif verification_changed and covers(verified_in or quarter(max(dates.values()))):
         change = "verification_changed"
-    elif in_period(origin) and (not credited or in_period(credited)) and not prior:
+    elif covers(origin) and (not credited or covers(credited)) and not prior:
         change = "new"
     else:
         change = "updated"
@@ -73,7 +82,7 @@ def _case(batch, case, period):
     item = dict(case_id=sid, source_id=sid, topic="/".join(entry["primary_category"][:2]),
                 title=entry["source_heading"], revision=case["revision"], review_state=status,
                 origin_period=origin, credit_period=credit, credit_quarter=credited,
-                credited_here=status == "confirmed" and in_period(credited),
+                credited_here=status == "confirmed" and covers(credited),
                 verification_period=verified_in, verification_changed=verification_changed,
                 change=change, sources=list(dates), source_dates=dates, added_sources=additions,
                 changed_sources=changed, fields=visible, previous_outcome=previous.get("outcome"),

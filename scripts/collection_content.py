@@ -124,6 +124,25 @@ def collection_prompt(text, mode):
             and bool(_plain(text).strip()) and not re.match(r"^#?\s*AGENTS\.md\b", text, re.I))
 
 
+_SKIP = re.compile(
+    r"\b(?:no need to|do not want (?:this|it)|don['’]t want (?:this|it))\s+(?:be\s+)?"
+    r"(?:record|log|sav)(?:e|ed|ged)?\b|"
+    r"\bread[- ]?only\b|\b(?:plan|review|analysis|explanation) only\b|"
+    r"\b(?:no|without|skip|do not|don['’]t|never|stop)\s+(?:use\s+|any\s+|keep a\s+|work\s+)?"
+    r"(?:a2t|agent2topic|logs?|logging|record(?:s|ing)?|edit(?:s|ing)?|save|append|"
+    r"chang(?:e|es|ing)|writ(?:e|ing)|modif(?:y|ying|ications?))\b|"
+    r"읽기\s*전용|(?:검토|분석|확인|설명|계획|리뷰|답변)만|"
+    r"(?:기록|일지|로그|a2t|저장|수정|변경|작성).{0,16}?"
+    r"(?:생략|금지|없이|하지\s*마|하지\s*말|하지\s*않|지\s*마|지\s*말|안\s*해|쓰지)|"
+    r"^(?:thanks?|ok|status|고마워|감사|ㅇㅋ|진행\s*상황)[!?. ]*$",
+    re.I,
+)
+
+
+def eligible_prompt(prompt, mode):
+    return collection_prompt(prompt, mode) and not _SKIP.search(prompt)
+
+
 def unsafe_structure(request):
     """Reject metadata or Markdown that can bypass the caller's chosen topic."""
     for key, value in request.items():

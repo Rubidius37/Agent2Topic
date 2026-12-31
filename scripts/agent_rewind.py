@@ -1,10 +1,12 @@
-"""Screen Codex session starts locally. No transcript or prompt text in the projection."""
+"""Screen local agent session starts. No transcript or prompt text in the projection."""
 
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 import io
+from itertools import chain
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -12,14 +14,14 @@ import re
 import stat
 
 import collection_policy as policy
-from codex_hooks import eligible_prompt
-from collection_content import MODES, safe_reply, sensitive
+from collection_content import MODES, eligible_prompt, safe_reply, sensitive
 import rewind_edition
 import visibility
 import wrapped_stories
 
 
 HEADER_LIMIT = 1024 * 1024
+SOURCES = ("codex", "claude", "gemini")
 INTERACTIVE = {"cli", "vscode", "appServer", "app_server", "desktop", "app"}
 SUFFIXES = (".jsonl", ".jsonl.zst")
 try:
@@ -37,6 +39,12 @@ class Session:
     folder: str
     refs: tuple[str, ...]
     source: Path = field(repr=False)
+    agent: str = "codex"
+
+
+def agent_counts(sessions):
+    counts = Counter(s.agent for s in sessions)
+    return {agent: counts[agent] for agent in SOURCES}
 
 
 def _linked(path):
@@ -60,6 +68,37 @@ def _files(home, archived):
                     yield root / filename
 
 
+def _project_files(home, agent):
+    # Only main transcripts in fixed project directories. No history, backups,
+    # credentials, nested subagents, or arbitrary paths from project metadata.
+    root = home / ("projects" if agent == "claude" else "tmp")
+    if _linked(root) or not root.is_dir():
+        return
+    try:
+        projects = sorted(root.iterdir())
+    except OSError:
+        return
+    for project in projects:
+        if _linked(project) or not project.is_dir():
+            continue
+        chats = project if agent == "claude" else project / "chats"
+        if _linked(chats) or not chats.is_dir():
+            continue
+        try:
+            entries = set(chats.iterdir())
+            for path in sorted(entries):
+                if agent == "claude":
+                    if path.suffix == ".jsonl" and not path.name.startswith("agent-"):
+                        yield path
+                elif path.name.startswith("session-") and path.suffix in (".jsonl", ".json"):
+                    # Gemini resumes an old .json by creating the same name
+                    # with an added "l". Do not count the old copy again.
+                    if path.suffix == ".jsonl" or path.with_suffix(".jsonl") not in entries:
+                        yield path
+        except OSError:
+            continue
+
+
 @contextmanager
 def _stream(path):
     with path.open("rb") as raw:
@@ -73,9 +112,13 @@ def _stream(path):
                 yield decoded
 
 
-def _header(path):
+def _header(path, agent):
     # Never seek a later session_meta: a transcript may contain quoted or copied events.
     with _stream(path) as stream:
+        if agent == "claude":
+            return _claude_start(_events(stream), path)[0]
+        if agent == "gemini":
+            return _gemini_start(stream, path)
         return _read_header(stream, path)
 
 
@@ -93,9 +136,11 @@ def _read_header(stream, path):
     if (not isinstance(source, str) or source not in INTERACTIVE or meta.get("parent_thread_id")
             or meta.get("agent_path") or meta.get("forked_from_id")):
         return None
-    sid = meta.get("id") or meta.get("session_id")
-    stamp = meta.get("timestamp") or header.get("timestamp")
-    folder = meta.get("cwd")
+    return _session(path, "codex", meta.get("id") or meta.get("session_id"),
+                    meta.get("timestamp") or header.get("timestamp"), meta.get("cwd"), meta.get("session_id"))
+
+
+def _session(path, agent, sid, stamp, folder, alias=None):
     if not all(isinstance(s, str) and s.strip() for s in (sid, stamp, folder)):
         raise ValueError
     instant = datetime.fromisoformat(stamp.removesuffix("Z") + ("+00:00" if stamp.endswith("Z") else ""))
@@ -113,25 +158,39 @@ def _read_header(stream, path):
         folder = str(PureWindowsPath(folder))
     elif not PurePosixPath(folder).is_absolute():
         raise ValueError
-    refs = tuple(dict.fromkeys(policy.key(s) for s in (sid, meta.get("session_id")) if isinstance(s, str) and s))
-    return Session(day, folder, refs, path)
+    else:
+        folder = str(PurePosixPath(folder))
+    # Respect both historical raw IDs and the hooks' source-qualified IDs.
+    identifiers = (sid, alias) if agent == "codex" else (sid, agent + ":" + sid)
+    refs = tuple(dict.fromkeys(policy.key(s) for s in identifiers if isinstance(s, str) and s))
+    return Session(day, folder, refs, path, agent)
 
 
-def _requests(stream):
-    """Bound the preview independently of the session length. Ignore injected role=user context."""
+def _lines(stream, *, skip_oversized=False):
+    """Bound the preview independently of transcript length for every agent."""
     remaining = 16 * HEADER_LIMIT
     for _ in range(1024):
         line = stream.readline(min(HEADER_LIMIT, remaining) + 1)
         remaining -= len(line)
         if not line or remaining < 0:
             return
-        if not line.endswith(b"\n") and len(line) > HEADER_LIMIT:
+        if len(line) > HEADER_LIMIT:
+            if not skip_oversized:
+                # An oversized first Claude message may carry the original
+                # owner. Never infer session metadata from the next message.
+                raise ValueError
             while remaining > 0 and not line.endswith(b"\n"):
                 line = stream.readline(min(HEADER_LIMIT, remaining))
                 if not line:
                     return
                 remaining -= len(line)
             continue
+        yield line
+
+
+def _requests(stream):
+    """Codex user events only. Ignore injected role=user context."""
+    for line in _lines(stream, skip_oversized=True):
         if b'"event_msg"' not in line or not (b'"UserMessage"' in line or b'"user_message"' in line):
             continue
         event = json.loads(line)
@@ -156,6 +215,142 @@ def _requests(stream):
         yield "\n".join(p["text"] for p in parts)
 
 
+def _events(stream):
+    for line in _lines(stream):
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if isinstance(event, dict):
+            yield event
+
+
+def _claude_start(events, path):
+    # Claude Code can prepend snapshots and title events. The first conversation
+    # entry includes both metadata and a message. Never use a later cwd instead.
+    for event in events:
+        if event.get("type") not in ("user", "assistant"):
+            continue
+        if (event.get("isSidechain") or event.get("agentId") or event.get("forkedFrom")
+                or event.get("userType", "external") != "external"):
+            return None, None
+        sid = event.get("sessionId")
+        if path.stem != sid:
+            return None, None
+        session = _session(path, "claude", sid, event.get("timestamp"), event.get("cwd"))
+        return session, event
+    raise ValueError
+
+
+def _legacy_header(stream):
+    # Older Gemini exports are a single JSON object. Decode only top-level
+    # fields preceding the messages array during discovery. Revalidate the
+    # complete metadata before using any messages from a permitted session.
+    prefix = bytearray()
+    for _ in range(1024):
+        line = stream.readline(min(4096, HEADER_LIMIT - len(prefix)))
+        if not line:
+            break
+        prefix.extend(line)
+        if b"[" in line:
+            start = re.search(rb',\s*"messages"\s*:\s*\[', prefix)
+            if start:
+                return json.loads(prefix[:start.start()] + b"}")
+    raise ValueError
+
+
+def _gemini_start(stream, path):
+    # Modern Gemini CLI writes a separate ownership marker beside chats/.
+    # Do not infer a path from a slug or open a directory named by the transcript.
+    marker = path.parent.parent / ".project_root"
+    if _linked(marker) or not marker.is_file():
+        raise ValueError
+    with marker.open("rb") as source:
+        folder = source.read(16385)
+    if len(folder) > 16384:
+        raise ValueError
+    folder = folder.decode("utf-8").strip()
+    if path.suffix == ".json":
+        meta = _legacy_header(stream)
+    else:
+        line = stream.readline(HEADER_LIMIT + 1)
+        if len(line) > HEADER_LIMIT:
+            raise ValueError
+        meta = json.loads(line)
+    return _gemini_session(meta, folder, path)
+
+
+def _gemini_session(meta, folder, path):
+    if not isinstance(meta, dict):
+        raise ValueError
+    digest = meta.get("projectHash")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError
+    # Gemini lowercases Windows ownership markers, but hashes the original
+    # spelling. Use that local marker directly, without touching the target.
+    lower_windows = PureWindowsPath(folder).is_absolute() and folder == folder.lower()
+    if not lower_windows and digest != sha256(folder.encode()).hexdigest():
+        raise ValueError
+    if meta.get("kind", "main") != "main" or meta.get("subagentMetadata"):
+        return None
+    return _session(path, "gemini", meta.get("sessionId"), meta.get("startTime"), folder)
+
+
+def _user_text(content, agent):
+    if isinstance(content, str):
+        text = content
+    else:
+        if not isinstance(content, list) or not content:
+            return None
+        texts = []
+        for part in content:
+            if agent == "gemini" and isinstance(part, str):
+                texts.append(part)
+            elif (isinstance(part, dict) and isinstance(part.get("text"), str)
+                  and (part.get("type") == "text" if agent == "claude" else set(part) == {"text"})):
+                texts.append(part["text"])
+            else:
+                return None  # Mixed inputs, images, system output or tool responses.
+        text = "\n".join(texts)
+    if text.lstrip().startswith(("<", "/", "[Request interrupted", "This session is being continued")):
+        return None
+    return text
+
+
+def _claude_requests(first, events):
+    for event in chain((first,), events):
+        if (event.get("type") != "user" or event.get("isMeta") or event.get("isCompactSummary")
+                or event.get("isSidechain") or event.get("agentId") or event.get("toolUseResult")
+                or event.get("sourceToolAssistantUUID") or event.get("isVisibleInTranscriptOnly")
+                or event.get("imagePasteIds") or event.get("attachments")
+                or event.get("userType", "external") != "external"
+                or event.get("sessionId") != first["sessionId"] or event.get("cwd") != first["cwd"]):
+            continue
+        message = event.get("message")
+        if isinstance(message, dict) and message.get("role") == "user":
+            yield _user_text(message.get("content"), "claude")
+
+
+def _gemini_requests(stream, current):
+    if current.source.suffix == ".json":
+        stream.seek(0)
+        raw = stream.read(16 * HEADER_LIMIT + 1)
+        if len(raw) > 16 * HEADER_LIMIT:
+            return
+        document = json.loads(raw)
+        if _gemini_session(document, current.folder, current.source) != current:
+            return
+        messages = document.get("messages")
+        if not isinstance(messages, list):
+            return
+        events = (m for m in messages[:1024] if isinstance(m, dict))
+    else:
+        events = _events(stream)
+    for event in events:
+        if (event.get("type") == "user" and not event.get("isMeta")
+                and not event.get("attachments") and not event.get("images")):
+            yield _user_text(event.get("content"), "gemini")
+
+
 def screen(sessions, vault, mode, *, excluded_topics=()):
     """Apply workspace blocks before opening session bodies. Retain only eligible starts."""
     if mode not in MODES:
@@ -170,11 +365,23 @@ def screen(sessions, vault, mode, *, excluded_topics=()):
             if _linked(session.source) or not session.source.is_file():
                 continue
             with _stream(session.source) as stream:
-                current = _read_header(stream, session.source)
+                if session.agent == "claude":
+                    events = _events(stream)
+                    current, first = _claude_start(events, session.source)
+                elif session.agent == "gemini":
+                    current = _gemini_start(stream, session.source)
+                else:
+                    current = _read_header(stream, session.source)
                 if (not current or current.day != session.day or current.folder != session.folder
                         or not set(current.refs).issubset(session.refs)):
                     continue
-                for text in _requests(stream):
+                if session.agent == "claude":
+                    requests = _claude_requests(first, events)
+                elif session.agent == "gemini":
+                    requests = _gemini_requests(stream, current)
+                else:
+                    requests = _requests(stream)
+                for text in requests:
                     if (eligible_prompt(text, mode)
                             and not (vault and policy.blocked_message(vault, config, text))):
                         selected.append(session)
@@ -199,12 +406,15 @@ if zstd is not None:
     READ_ERRORS += (zstd.ZstdError,)
 
 
-def scan(home, archived=False):
+def scan(home, archived=False, *, agent="codex"):
     """Return only session dates, project keys and opaque policy references."""
     counts = Counter()
     sessions = {}
     by_ref = {}
-    for path in _files(home, archived):
+    if agent not in SOURCES:
+        raise ValueError("Unknown agent.")
+    paths = _files(home, archived) if agent == "codex" else _project_files(home, agent)
+    for path in paths:
         counts["files"] += 1
         try:
             if _linked(path) or not path.is_file():
@@ -213,7 +423,7 @@ def scan(home, archived=False):
             if path.suffix == ".zst" and zstd is None:
                 counts["compressed"] += 1
                 continue
-            session = _header(path)
+            session = _header(path, agent)
             if session is None:
                 counts["noninteractive"] += 1
                 continue
@@ -223,7 +433,8 @@ def scan(home, archived=False):
                 counts["duplicate"] += 1
                 other = sessions.pop(duplicate)
                 first = other if other.day <= session.day else session
-                session = Session(first.day, first.folder, tuple(dict.fromkeys(other.refs + session.refs)), first.source)
+                session = Session(first.day, first.folder, tuple(dict.fromkeys(other.refs + session.refs)),
+                                  first.source, agent)
             key = session.refs[0]
             sessions[key] = session
             for ref in session.refs:

@@ -42,24 +42,30 @@ def parser(actions):
             p.add_argument("--font", help="Local TrueType font for PDF and PNG text.")
 
 
-def _text(value, limit, ids):
+def _text(value, limit, ids, field="public text"):
+    # The field is a constant from the public allowlist. Never echo the rejected value.
+    if not value.strip():
+        raise ValueError(f"Missing {field}. Supply this field in 'recap review --stdin' (max {limit} characters).")
+    if len(value) > limit:
+        raise ValueError(f"Shorten {field} to {limit} characters or fewer.")
     plain = unicodedata.normalize("NFKC", value)
-    if (not value.strip() or len(value) > limit or not safe_reply(value) or FORBIDDEN.search(plain)
+    if (not safe_reply(value) or FORBIDDEN.search(plain)
             or any(unicodedata.category(c).startswith("C") for c in plain)
             or any(sid in plain.lower() for sid in ids)):
-        raise ValueError("Check public text, lengths, private identifiers, links and paths.")
+        raise ValueError(f"Check {field} for private identifiers, links, paths or unsafe characters.")
     return value.strip()
 
 
 def _project(case, include_metric, ids):
     fields = case["fields"]
-    result = {name: _text(fields.get(key, ""), limit, ids) for name, (key, limit) in PUBLIC.items()}
+    result = {name: _text(fields.get(key, ""), limit, ids, key) for name, (key, limit) in PUBLIC.items()}
     if include_metric:
-        comparison = {key: _text(fields.get(key, ""), limit, ids)
+        comparison = {key: _text(fields.get(key, ""), limit, ids, key)
                       for key, limit in COMPARISON.items()
                       if key not in ("sample_size", "exclusions") or fields.get(key)}
-        if not all(re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", comparison[k]) for k in ("before", "after")):
-            raise ValueError("Supply simple decimal before and after values with a shared unit.")
+        for key in ("before", "after"):
+            if not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", comparison[key]):
+                raise ValueError(f"Use a decimal number for {key}. Supply the shared unit separately.")
         result["comparison"] = comparison
     return result
 
@@ -106,8 +112,13 @@ def authorize(batch, period, args, private):
         path.unlink()
         return dict(status="ok", revoked=True)
     case = dict(_eligible(batch, period)).get(args.id)
-    if not case or case["revision"] != args.revision or batch.inspect_case(case):
-        raise ValueError("Review the current confirmed case, its evidence and credit month first.")
+    if not case:
+        raise ValueError("Choose a confirmed case with current evidence and a credit_period (YYYY-MM) "
+                         "in the selected period. Review it with 'recap show --id'.")
+    if case["revision"] != args.revision:
+        raise ValueError("Case revision changed. Check the latest revision with 'recap show --id'.")
+    if batch.inspect_case(case):
+        raise ValueError("Evidence changed. Check the original and review the case again before approval.")
     public = _project(case, args.include_metric, batch.entries)
     token = _token(batch, case, public)
     batch.check()

@@ -270,7 +270,9 @@ function presentEdition(edition, ko, open) {
     title.textContent = t("연말 편지함", "Year-end letters");
     note.textContent = unavailable
       ? t("개봉 이력을 불러오지 못했어요. 저장된 개봉일을 확인해 주세요.", "Couldn’t load your letters. Check the saved opening dates.")
-      : years.length ? t("다시 펼쳐 볼 해를 선택하세요.", "Choose a year to read again.")
+        : status === "empty" ? t(year + "년 12월 20일까지 결산에 포함된 기록이 없어요.",
+          "No eligible records through Dec 20, " + year + ".")
+        : years.length ? t("다시 펼쳐 볼 해를 선택하세요.", "Choose a year to read again.")
       : t("연말에 첫 편지를 열면 여기에 담겨요.", "Your first letter will appear here when you open it in December.");
   }
   const button = el("annual-open");

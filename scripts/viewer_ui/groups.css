@@ -2,7 +2,7 @@
   #group-bar, #manage-groups, #recap-trail {display:flex;align-items:center}
   #group-bar {margin:18px 0 0;gap:12px;flex-wrap:wrap;justify-content:space-between}
   #group-switch {width:auto}
-  #group-switch button {white-space:nowrap;font-size:13px;padding:7px 17px}
+  #group-switch button {flex:none;white-space:nowrap;font-size:13px;padding:7px 17px}
   #manage-groups {gap:7px;font-size:14px;font-weight:650;color:var(--muted);padding:9px 0 9px 8px}
   #manage-groups:hover, #recap-trail button {color:var(--blue)}
   #recap-trail {gap:9px;flex-basis:100%;margin-top:4px;font-size:14px}

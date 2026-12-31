@@ -36,45 +36,58 @@ const player = data => `<!doctype html><html lang="en"><style>${read("rewind-pla
   </script></body></html>`;
 const html = player(edition);
 
-test("Codex Rewind asks for scope before reading sessions and defaults to personal display names", {
+test("Agent Rewind previews one combined session count, restores edits and confirms downloaded names", {
   skip: !chromium && "Install Playwright to exercise the browser dashboard",
 }, async t => {
   const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
   t.after(() => browser.close());
   const page = await browser.newPage({locale: "ko-KR", reducedMotion: "reduce", viewport: {width: 375, height: 800}});
+  page.setDefaultTimeout(7000);
   const requests = [];
   const scans = [];
+  const sources = ["codex", "claude", "gemini"];
+  const counts = () => page.locator("#agent-counts b").allTextContents();
+  const playData = {product:"Agent2Topic", sessions:true, period:"2024", calendar_days:["2024-12-20"],
+    active_days:1, record_count:1, topic_count:1, leaders:[{topic:"Alpha", active_days:1, record_count:1}],
+    book_pages:{Alpha:[{start:"2024-12-20",end:"2024-12-20",days:1,branch:"2024-12",records:1}]},stories:[]};
   await page.route("http://127.0.0.1/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/watch") return route.fulfill({contentType: "text/event-stream", body: ": ok\n\n"});
-    if (url.pathname === "/options") return route.fulfill({json: {mode: null, language_auto: true}});
+    if (url.pathname === "/options") return route.fulfill({json: {mode: null, language_auto: true, sources}});
     if (url.pathname === "/catalog") {
       const {mode} = route.request().postDataJSON();
-      scans.push(mode);
+      scans.push(route.request().postDataJSON());
       const year = route.request().postDataJSON().year || "2024";
       return route.fulfill({json: {
-        mode, year, years: ["2024", "2023"], counts: {compressed: 3}, language_auto: true,
+        mode, year, years: ["2024", "2023"], counts: {compressed: 3}, language_auto: true, sources,
+        agent_counts: {codex:1, claude:1, gemini:1},
         edition: {status: year === "2024" ? "ready" : "locked", through: year + "-12-20", available_on: "2025-12-20"},
         projects: [
-          {key: "first", name: "Alpha", dates: [year + "-12-20", year + "-12-31"]},
-          {key: "second", name: "Beta", dates: [year + "-12-30"]},
+          {key: "first", name: "Alpha", dates: [year + "-12-20", year + "-12-31"],
+            agent_counts:{codex:0, claude:1, gemini:1}},
+          {key: "second", name: "Beta", dates: [year + "-12-30"], agent_counts:{codex:1, claude:0, gemini:0}},
         ],
       }});
     }
     if (url.pathname === "/play") {
       requests.push(route.request().postDataJSON());
-      return route.fulfill({contentType: "text/html", body: player({...edition, codex: true}),
+      return route.fulfill({contentType: "text/html", body: player(playData),
         headers: {"X-A2T-Rewind-Receipt": "temporary"}});
     }
     return route.fulfill({path: path.join(assets, url.pathname === "/" ? "instant.html" : url.pathname)});
   });
   await page.goto("http://127.0.0.1/");
   await page.locator("#setup").waitFor();
+  assert.equal(await page.title(), "Agent Rewind · 세션 미리보기");
   assert.equal(await page.locator("#setup input:checked").inputValue(), "work");
+  assert.equal(await page.locator("#setup select").count(), 0);
+  assert.deepEqual(await page.locator("#sources li").allTextContents(), ["Codex", "Claude Code", "Gemini CLI"]);
+  assert.match(await page.locator("#intro").textContent(), /일지/);
   assert.deepEqual(scans, []);
   await page.click("#start");
   await page.locator("#edit").waitFor();
-  assert.deepEqual(scans, ["work"]);
+  assert.deepEqual(scans, [{mode:"work"}]);
+  assert.deepEqual(await counts(), ["1", "1", "1"]);
   assert.equal(await page.locator("html").getAttribute("lang"), "ko");
   assert.ok(await page.locator("#warning code").isVisible());
   assert.ok(await page.locator("#open").isEnabled());
@@ -84,14 +97,27 @@ test("Codex Rewind asks for scope before reading sessions and defaults to person
   assert.equal(await page.locator("#list :checked").count(), 2);
   await page.locator("#filter").fill("Alpha");
   await page.locator("#all").click();
+  assert.deepEqual(await counts(), ["1", "0", "0"]);
   assert.ok(await page.locator("#open").isDisabled());
   await page.locator("#all").click();
   await page.locator("#filter").fill("Beta");
   await page.locator("#all").click();
   await page.click("#edit");
   assert.deepEqual(await page.locator("#list span").allTextContents(), ["Alpha"]);
+  assert.deepEqual(await counts(), ["0", "1", "1"]);
+  await page.reload();
+  await page.locator("#setup").waitFor();
+  assert.deepEqual(scans, [{mode:"work"}]);
+  await page.click("#start");
+  await page.locator("#edit").waitFor();
+  assert.deepEqual(await page.locator("#list span").allTextContents(), ["Alpha"]);
+  assert.deepEqual(await counts(), ["0", "1", "1"]);
+  assert.ok(await page.locator("#status").isVisible());
+  assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /Alpha|Beta/);
   await page.locator("#lang").click();
+  assert.equal(await page.title(), "Agent Rewind · Session preview");
   assert.match(await page.locator("#through").textContent(), /1 session start/);
+  assert.match(await page.locator("#unit").textContent(), /separate from your journal/);
   assert.deepEqual(await page.locator("#numbers b").allTextContents(), ["1", "2", "2"]);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
   await page.locator("#open").click();
@@ -102,6 +128,17 @@ test("Codex Rewind asks for scope before reading sessions and defaults to person
   assert.equal(await page.locator("dialog aside").count(), 0);
   assert.deepEqual(requests, [{year: "2024", projects: ["first"], mode: "work", language: "en", auto_language: false}]);
   assert.equal(await frame.locator("#cards").isVisible(), false);
+  await frame.locator("#save").click();
+  await page.locator("#download[open]").waitFor();
+  assert.deepEqual(await page.locator("#download-projects li").allTextContents(), ["Alpha"]);
+  assert.ok((await page.locator("#download").boundingBox()).height < 480);
+  await page.click("#cancel-save");
+  await frame.locator("#save").click();
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click("#save-html")]);
+  assert.equal(file.suggestedFilename(), "Agent-Rewind-work-2024.html");
+  const output = fs.readFileSync(await file.path(), "utf8");
+  assert.match(output, /Alpha/);
+  assert.doesNotMatch(output, /Beta/);
   await frame.locator("#close").click();
   await page.locator("iframe").waitFor({state: "detached"});
   await page.selectOption("#year", "2023");
@@ -112,8 +149,9 @@ test("Codex Rewind asks for scope before reading sessions and defaults to person
   await page.check('[value="personal"]');
   await page.click("#start");
   await page.locator("#edit").waitFor();
-  assert.deepEqual(scans, ["work", "work", "personal"]);
+  assert.deepEqual(scans, [{mode:"work"}, {mode:"work"}, {year:"2023",mode:"work"}, {mode:"personal"}]);
   assert.match(await page.locator("#scope").textContent(), /Personal/);
+  assert.deepEqual(await counts(), ["1", "1", "1"]);
 });
 
 test("dashboard editor suggests, assigns, overrides, renames and deletes local groups", {

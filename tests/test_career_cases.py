@@ -103,6 +103,35 @@ class MonthlyVault(unittest.TestCase):
 
 
 class CareerTests(MonthlyVault):
+    def test_missing_index_explains_recovery_without_local_paths(self):
+        self.index.unlink()
+        result = self.monthly("show", code=1)
+        self.assertIn("a2t update", result["message"])
+        self.assertNotIn(str(self.root), result["message"])
+        self.assertFalse(self.index.exists())
+
+    def test_explicit_exclusion_lookup_is_minimal_in_every_period(self):
+        self.review(self.sid, state="excluded", fields={"outcome": "Do not display", "credit_period": "2025-04"})
+        for label in ("2024-02", "2024-Q1", "2024", "2025-Q2", "2025"):
+            with self.subTest(period=label):
+                opts = ("recap", "show", "--period", label)
+                self.assertFalse(self.cli(*opts)["entries"])
+                requested = self.cli(*opts, "--id", self.sid, "--project", "Projects/Alpha")
+                self.assertEqual(requested["entries"], [dict(source_id=self.sid, review_state="excluded", revision=1)])
+                self.assertNotIn("Do not display", json.dumps(requested))
+                self.assertNotIn("February fix", json.dumps(requested))
+                self.assertFalse(self.cli(*opts, "--id", self.sid, "--project", "Projects/Other")["entries"])
+        self.assertFalse(self.cli("recap", "show", "--period", "2024-Q2", "--id", self.sid)["entries"])
+        self.cli("recap", "review", "--period", "2025", "--id", self.sid, "--revision", "1", "--state", "draft")
+        self.assertEqual(self.monthly()["entries"][0]["review_state"], "draft")
+
+    def test_hidden_linked_source_prevents_even_exclusion_lookup(self):
+        secondary = self.append("Evidence")
+        self.review(self.sid, 0, "excluded", "--add-id", secondary)
+        self.cli("privacy", "exclude", "--id", secondary)
+        for label in ("2024-02", "2024-Q1", "2024"):
+            self.assertFalse(self.cli("recap", "show", "--period", label, "--id", self.sid)["entries"])
+
     def test_additional_editor_fields_do_not_invalidate_v1_monthly_drafts(self):
         with patch.object(career_cases, "FIELDS", career_cases.MONTHLY_FIELDS):
             self.monthly("refresh")

@@ -83,28 +83,52 @@ flowchart TD
 
 ## 빠른 시작
 
-### 기존 Codex 기록으로 바로 연말 결산 보기
+### 여러 에이전트의 작업을 한 일지에 모으기
 
-A2T 작업공간이나 훅을 설정하기 전에도 **Codex Rewind**를 볼 수 있습니다. 이 명령이 포함된 저장소에서 Python 3.10 이상 가상환경을 활성화한 뒤 실행합니다.
+**각 에이전트 → A2T → 날짜별 일지·주제별 문서 → Agent Rewind**
 
-```powershell
-python -m pip install ".[rewind]"
-a2t rewind
+- 연결한 에이전트가 같은 작업공간에 작업 결과를 짧게 기록함.
+- A2T가 날짜별 일지에 원문 ID를 부여하고 주제별 문서와 검색 색인을 갱신함.
+- 한 기록이 여러 주제에 걸쳐도 월간·분기·연간 결산에서 원문 ID별로 한 번만 집계함.
+
+```sh
+python -m pip install "agent2topic[rewind]"
+a2t dashboard
 ```
 
-1. 기록을 읽기 전에 수집 범위를 고릅니다. 기본 선택인 **Work**는 구현, 검증, 문서 작성처럼 업무 요청이 뚜렷한 세션을 찾습니다. **Personal**은 업무에 더해 취미, 일상, 일반 질문까지 포함합니다. 실행할 때 `a2t rewind --mode work` 또는 `a2t rewind --mode personal`로 지정할 수도 있습니다.
-2. 연도를 고르면 해당 범위의 모든 프로젝트가 포함됩니다. 이번 결산에서 뺄 프로젝트는 **편집**에서 선택합니다. 연간 통계는 12월 31일까지 기기의 현지 날짜로 세션을 시작한 날을 집계합니다. 여러 세션을 시작해도 같은 날이면 활동일은 하루로 세고, 기존 세션을 이어 간 날은 추가하지 않습니다.
-3. 12월 20~31일에 편지를 처음 열 수 있습니다. 이야기에는 12월 20일까지 시작한 세션이 들어갑니다. 개봉한 연도는 이후에도 다시 볼 수 있습니다. 작업공간 결산과 별도로 각 모드의 연도별 개봉 날짜만 저장하며, 실행할 때마다 남아 있는 파일로 다시 집계합니다.
-4. 다운로드 아이콘을 누르면 오프라인에서 재생할 수 있는 **개인용 HTML**이 저장됩니다. 표시 가능한 프로젝트 폴더명과 활동 날짜, 건수가 들어가므로 개인 보관용으로 사용하세요.
+- 소스 저장소에서는 Python 3.10 이상 가상환경에서 `python -m pip install ".[rewind]"`로 설치함.
+  - Python 3.10~3.13에서 압축된 Codex 로그를 미리 볼 때만 `rewind` 추가 패키지가 필요함.
+- 첫 화면의 **에이전트 연결하기**에서 현재 일지의 경로가 포함된 명령을 확인함.
+  - 기록을 허용할 프로젝트 폴더에서 명령을 실행함.
+  - `a2t connect`는 Codex, Claude Code, Gemini CLI용 설정을 제공함.
+  - 다른 제품은 호스트의 이벤트를 `a2t agent-hook` 형식으로 변환하는 연동이 필요함.
+  - 연결한 모든 에이전트의 작업 결과가 같은 날짜별 일지에 쌓이며 여기서 주제별 문서와 월간·분기·연간 결산을 생성함.
+  - 수동 일지는 **첫 기록 남기기**로 시작하며 결산 포함 여부는 저장 후 직접 결정함.
+- `a2t rewind` 또는 `a2t rewind --year 2026`으로 통합 일지의 연간 결산을 열 수 있음.
+  - 에이전트를 따로 고르거나 과거 대화를 스캔할 필요가 없음.
+  - 12월 20~31일에 처음 개봉한 편지는 이후 연중 열람할 수 있음.
+  - 이야기는 12월 20일까지, 연간 통계는 12월 31일까지 반영함.
+- 로컬 대시보드의 **결산 포함 설정**에서 기록별로 포함 범위를 조정함.
+  - 세션·주제의 제외 설정이 우선함.
+  - 범위 변경 시 자동 생성한 초안은 초기화되며 공개본은 다시 승인해야 함.
+  - 문서 뷰어인 `a2t view`에서는 첫 기록 작성과 결산 범위 변경 기능을 제공하지 않음.
 
-미리보기는 이 기기의 `127.0.0.1`에서만 열립니다. 모든 미리보기 탭을 닫거나 Ctrl+C를 누르면 종료됩니다. 외부 AI 호출, 계정 연결, 일지 가져오기 과정이 없습니다.
-개봉 날짜를 저장할 수 없으면 재생 화면에 안내가 표시됩니다. 이때는 미리보기 종료 후 개봉 이력이 사라지므로 HTML을 저장해 두세요.
+#### 일지가 없을 때 기존 세션 미리보기
 
-- 기본 위치는 `$CODEX_HOME/sessions`이며 환경 변수가 없으면 `~/.codex/sessions`를 사용합니다. 복사본은 `sessions/`를 담은 상위 폴더를 `a2t rewind --codex-home ./codex-copy`로 지정합니다. `--include-archived`를 추가하면 `archived_sessions/`도 포함합니다.
-- `rollout-*.jsonl`과 `.jsonl.zst`의 첫 줄에서 중복, 차단 여부와 세션 유형을 확인합니다. 자동 실행, 하위 에이전트, 분기 세션은 제외합니다. 이후 최대 1,024개 이벤트 또는 압축 해제 기준 16 MiB 중 먼저 도달하는 범위에서 조건에 맞는 사용자 요청을 찾습니다. 여러 요청이 일치해도 한 세션으로 셉니다.
-- 두 모드 모두 인증정보, 연락처, 기록 거부 의사나 이미지 첨부가 감지된 요청을 건너뜁니다. 같은 세션에 다른 적합한 요청이 있으면 집계에 포함될 수 있습니다. 로컬 규칙에 따른 판정이라 누락과 오분류가 생길 수 있습니다. HTML에는 대화 본문, 명령, 절대 경로, 세션 ID를 넣지 않습니다. 세션 시작 횟수로 작업 시간이나 완료한 업무 수를 판단할 수는 없습니다.
-- Python 3.10~3.13에서는 압축 파일을 읽으려면 `rewind` 옵션이 필요합니다. Python 3.14부터는 내장 기능을 사용합니다. 읽지 못한 파일이나 압축 지원 누락은 선택 화면에 표시됩니다.
-- 기존 작업공간을 적용하려면 `a2t --vault-dir ./Workspace rewind`를 실행합니다. 환경 변수나 현재 위치에서 찾은 작업공간도 확인합니다. 보호된 작업공간은 설정된 모드와 허용한 프로젝트만 사용합니다. 수집이 중지됐거나 허용 목록이 비어 있으면 기록을 읽지 않습니다. 세션·프로젝트·주제 차단과 제외 설정도 적용합니다. 미리보기는 일지에 대화를 가져오지 않습니다.
+- `a2t rewind --sessions`에서 Work 또는 Personal 범위를 확인하고 시작하면 지원하는 로컬 로그를 프로젝트별로 합산함.
+  - 세션 시작 횟수를 세며 대화 본문을 일지에 가져오거나 일지 결산에 더하지 않음.
+  - 보호된 작업공간은 지정된 모드와 허용한 프로젝트, 차단 설정을 따름.
+  - Work는 명확한 업무 요청을 찾고 Personal은 일상 주제도 포함함.
+- 지원 경로와 형식은 다음과 같음.
+  - Codex는 `CODEX_HOME` 또는 `~/.codex`의 rollout JSONL과 JSONL.ZST를 지원함.
+  - Claude Code는 `CLAUDE_CONFIG_DIR` 또는 `~/.claude`의 프로젝트별 기본 JSONL을 지원함.
+  - Gemini CLI는 `~/.gemini`에서 프로젝트 경로를 확인할 수 있는 세션 JSONL과 16 MiB 이하의 기존 JSON을 지원함.
+  - 버전이나 형식에 따라 일부 세션이 누락될 수 있음.
+- 복사본은 `--codex-home DIR`, `--claude-home DIR`, `--gemini-home DIR` 중 경로를 하나 이상 지정함.
+  - 경로를 지정하면 지정한 폴더만 확인함.
+  - Codex 보관 세션은 `--include-archived`로 추가함.
+- 자동 필터는 오분류나 누락이 가능하므로 편집 화면과 저장 전 프로젝트명 목록을 확인함.
+  - 개인용 HTML에 프로젝트명과 활동 날짜가 들어가며 저장 후 제외 설정은 기존 사본에 반영되지 않음.
 
 #### Work와 Personal 일지 분리하기
 
@@ -260,7 +284,7 @@ a2t recover --task-id test-42 --json
 - 작업 공간의 `scripts/.runtime/recordings/`에는 저장 전까지 요청 본문이 남고 저장 후에는 처리 내역이 남음.
   - 일지와 같은 수준으로 보호해야 하며 삭제하면 대기열과 중복 방지 정보가 사라짐.
 
-#### Codex 기록 누락 검사 설정
+#### 여러 에이전트에 같은 일지 연결하기
 
 - 작업 공간별로 수집 보호를 설정함.
   - 업무 프로젝트 폴더에서 다음 명령을 실행함.
@@ -277,7 +301,7 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
 
 - 보호 설정이나 첫 요청 훅 실행 전에는 기존 수동 입력 방식을 유지함.
   - 훅을 먼저 연결하면 자동 기록 허용 목록이 비어 있는 상태로 시작함.
-  - 허용된 프로젝트와 주제에 해당하며 Codex 훅의 세션과 실행 폴더가 일치하는 턴만 자동 기록함.
+  - 허용된 프로젝트와 주제에 해당하며 에이전트 훅의 세션과 실행 폴더가 일치하는 턴만 자동 기록함.
   - 연결을 확인할 수 없는 에이전트는 기록을 건너뜀.
   - 사람의 수동 기록에도 일시 정지와 차단을 적용함.
 - `policy check`의 `allowed`가 참일 때만 선택한 범위의 결과를 짧게 작성함.
@@ -300,19 +324,23 @@ a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
   - 보호 범위는 A2T의 수집에 한정됨.
   - 호스트의 대화 기록과 셸 명령 이력, 파일 직접 접근은 통제하지 않음.
 
-- [설정 예시](examples/codex/hooks.json)의 이벤트 처리기를 기존 Codex `hooks.json`에 추가함.
-  - `WORKSPACE_PATH`를 초기화된 작업 공간의 절대 경로로 바꾸고 신뢰할 수 있는 실행 파일의 절대 경로를 지정함.
-  - 기록할 때도 동일한 작업 공간을 사용함.
-  - [Codex 훅 검토 화면](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)에서 명령을 검토한 뒤 사용함.
-- `UserPromptSubmit`에서 턴별 작업 ID를 생성함.
-  - 같은 세션의 `append`가 환경 변수 `CODEX_THREAD_ID` 또는 `CODEX_SESSION_ID`로 작업 ID를 찾음.
-  - 독립된 기록을 여러 건 작성할 때는 각각 다른 ID를 명시함.
-  - `Interrupt`는 해당 턴의 연결을 해제함.
-- `Stop`은 현재 턴의 미완료 기록을 한 번만 복구함.
-  - 제출한 기록이 없고 한국어·영어 답변에서 작업 완료 표현이 확인되면 에이전트에게 기존 지침에 따라 기록 여부를 한 번 확인하도록 요청함.
-  - 기록 거부, 계획 요청, 일상 대화는 감지되는 범위에서 제외함.
-  - 표현에 따라 오탐과 누락이 발생할 수 있음.
-- 훅은 과거 기록을 검색하지 않으며 질문과 답변을 일지 본문으로 복사하지 않음.
+- `a2t connect`로 같은 작업공간을 사용하는 [Codex](https://developers.openai.com/codex/hooks/), [Claude Code](https://code.claude.com/docs/en/hooks), [Gemini CLI](https://geminicli.com/docs/hooks/reference/)의 훅 설정을 출력함.
+  - `a2t connect --json`으로도 확인할 수 있으며 기존 설정 파일을 읽거나 수정하지 않음.
+  - 사용하는 제품의 설정에 해당 훅을 중복 없이 병합하고 실행 경로와 권한을 검토함.
+  - Windows 셸 예시는 PowerShell 기준임.
+- 그 밖의 에이전트는 호스트의 이벤트를 공통 형식으로 변환해 `a2t --vault-dir ./Workspace agent-hook --agent my-editor`의 표준 입력으로 전달할 수 있음.
+  - 고정된 영문 소문자 ID와 동일한 작업공간 절대 경로를 사용함.
+  - 시작 이벤트는 `{"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"t1","cwd":"/project","prompt":"Fix the parser"}` 형식이며 실제 세션, 고유 턴 ID, 실행 폴더를 사용함.
+  - 반환된 `hookSpecificOutput.additionalContext`를 현재 턴에만 전달함.
+  - 에이전트는 같은 `--binding`으로 `policy check`를 실행하고 허용된 경우에만 `append --stdin --compact`로 결과를 한 번 기록함.
+  - 완료 시 동일한 ID 및 폴더와 함께 `hook_event_name`에 `Stop`, `last_assistant_message`에 완료 응답을 전달함.
+  - 취소 시 `Interrupt`를 전달함.
+  - 기록 누락 알림인 `decision=block`을 한 번 처리한 뒤 재시도 시 `stop_hook_active`를 참으로 설정함.
+  - 호스트의 이벤트 전달 기능이나 별도 어댑터가 필요함.
+- 기존 Codex 훅은 `CODEX_THREAD_ID` 또는 `CODEX_SESSION_ID`로 작업 키를 자동 연결함.
+  - 각 제품의 이벤트는 동일한 기록 대기열을 사용함.
+  - 훅은 질문과 답변을 일지 본문으로 복사하지 않음.
+  - 에이전트가 요약을 보내지 않으면 누락될 수 있으므로 `a2t status --compact`와 `a2t recover --dry-run`으로 확인함.
 
 ### 6. 로컬 대시보드와 문서 뷰어 열기
 
@@ -387,7 +415,7 @@ a2t dashboard
 ## 세션과 주제 관리
 
 - 터미널에서 `a2t privacy`를 실행한 뒤 대상과 작업을 선택함.
-  - 웹 뷰어에서는 수집·공개 설정을 수정할 수 없음.
+  - 로컬 대시보드는 기록별 결산 포함 여부를 변경할 수 있으며 차단·삭제와 공개 승인은 CLI로 관리함.
   - `a2t privacy list --json`으로 직접 설정과 상위 주제에서 상속한 설정, 열람 가능 건수, 결산 후보 수와 세션 참조를 확인함.
   - `a2t privacy inspect --topic "Projects/Alpha" --json`으로 하위 주제를 포함한 원문 ID와 적용 상태를 확인함.
   - 세션은 `--current-session` 또는 `--session-ref REF`로 선택함.
@@ -587,8 +615,9 @@ a2t recap refresh --period 2025
   - `show`의 `annual.annotations_revision`을 사용하며 최초 값은 0임.
   - 전달한 목록만 통째로 교체하며 빈 목록을 전달하면 해당 항목을 지움.
 
-```sh
-printf '%s' '{"sources":[{"date":"2025-04-10","source":"Test report","topic":"Projects/Alpha/Testing"}],"no_results":["2025-05"]}' | a2t recap annotate --period 2025 --revision 0 --stdin
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+'{"sources":[{"date":"2025-04-10","source":"Test report","topic":"Projects/Alpha/Testing"}],"no_results":["2025-05"]}' | a2t recap annotate --period 2025 --revision 0 --stdin
 a2t recap refresh --period 2025
 ```
 
@@ -669,8 +698,9 @@ a2t recap refresh --period 2025
    - 뷰어에서 다운로드하거나 전체 목록의 `confirm` 값으로 작업공간 밖의 새 폴더에 저장함.
    - 공개 승인 버전이 없으면 출력하지 않음.
 
-```sh
-printf '%s' '{"my_role":"시험 설계","outcome":"반복 검증 완료","credit_period":"2025-04","public_title":"빌드 검증","public_role":"테스트 설계","public_copy":"오류 조건 재현","public_evidence":"반복 시험 결과"}' | a2t recap review --period 2025 --id ID --revision 0 --state confirmed --stdin
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+'{"my_role":"시험 설계","outcome":"반복 검증 완료","credit_period":"2025-04","public_title":"빌드 검증","public_role":"테스트 설계","public_copy":"오류 조건 재현","public_evidence":"반복 시험 결과"}' | a2t recap review --period 2025 --id ID --revision 0 --state confirmed --stdin
 a2t recap approve --period 2025 --id ID --revision 1
 a2t recap approve --period 2025 --id ID --revision 1 --confirm CASE_TOKEN
 a2t recap export --period 2025
@@ -722,7 +752,8 @@ a2t recap schedule disable
 
 | 명령어 | 설명 |
 | :--- | :--- |
-| `a2t rewind [--mode MODE] [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | 로컬 Codex 세션 시작 정보로 연말 결산을 엽니다. MODE는 `work` 또는 `personal`을 사용합니다. |
+| `a2t rewind [--year YYYY] [--no-browser] [--port PORT]` | 통합 일지의 연간 결산을 열고 `--sessions`로 기존 세션을 별도 미리보기함 |
+| `a2t connect [--json]` | 공통 작업공간의 훅 설정 예시를 출력함 |
 | `a2t init [--here] [--mode MODE] [--json]` | `Workspace/Daily_Logs/`, `attachments/`, `Classification_Rules.md` 초기 생성. `work` 또는 `personal`을 지정하면 수집 보호를 적용함 |
 | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Python 분류기를 실행하여 `Subject/`, `Topic_Reviews/`, 검색 색인 갱신 |
 | `a2t rules [--compact --query "Alpha"] [--json]` | 전체 분류 규칙 조회 또는 경량 모드에서 말단 경로 검색 |
@@ -732,7 +763,7 @@ a2t recap schedule disable
 | `a2t context --topic "Projects/Alpha" [--compact] [--mode index\|entries\|review]` | 경량 모드는 색인이 기본값. `entries`는 본문 미리보기, `review`는 남은 공간에 리뷰 추가 |
 | `a2t status [--compact] [--json]` | 경량 모드는 집계만 반환함. 전체 JSON에는 검토 필요 항목이 포함됨 |
 | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | 미완료 기록 조회와 복구 |
-| `a2t codex-hook` | 표준 입력에서 Codex 이벤트를 읽어 JSON 응답을 반환함 |
+| `codex-hook`, `claude-hook`, `gemini-hook`, `agent-hook --agent ID` | 표준 입력에서 에이전트 이벤트를 읽고 JSON 응답을 반환함 |
 | `a2t policy check --path "Projects/Alpha" --json` | 업무 요약 작성 전 현재 턴의 자동 기록 허용 여부를 확인함 |
 | `a2t privacy list --json` | 세션·주제별 차단 및 결산 포함 상태와 적용 범위 확인 |
 | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | 월·분기·연도별 활동 수와 프로젝트별 성과 후보 조회 |
@@ -747,7 +778,7 @@ a2t recap schedule disable
 
 ## 업데이트 방법
 
-- 1.3.0부터 `a2t upgrade --dry-run`으로 대상 버전과 실행 명령을 확인한 후 `a2t upgrade`로 설치를 승인함.
+- 2.0.0부터 `a2t upgrade --dry-run`으로 대상 버전과 실행 명령을 확인한 후 `a2t upgrade`로 설치를 승인함.
   - 기존 `a2t update`는 일지 색인 갱신에 사용함.
 - 1.2.0 이하에서는 처음 설치한 환경에서 아래 명령 중 하나로 먼저 업그레이드함.
 

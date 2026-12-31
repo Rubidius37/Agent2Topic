@@ -1,5 +1,6 @@
 """Vault-local collection policy. Authorize before staging and again before writing."""
 
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
@@ -176,16 +177,51 @@ def blocked_message(vault_dir, config, text):
         return True
 
 
+# The table name and Codex IDs are stable on disk across upgrades. Other
+# providers get distinct namespaces even if two hosts reuse a session UUID.
+AGENT_ID = r"[a-z][a-z0-9_-]{0,31}"
+TURN_ID = AGENT_ID + r"-[a-f0-9]{32}"
+binding = ContextVar("hook_binding", default=None)
+_NATIVE = {
+    "codex": ("CODEX_THREAD_ID", "CODEX_SESSION_ID"),
+    "claude": ("CLAUDE_CODE_SESSION_ID",),
+    "gemini": ("GEMINI_SESSION_ID", "GEMINI_CLI_SESSION_ID"),
+    "opencode": ("OPENCODE_SESSION_ID",),
+}
+
+
+def session_key(agent, sid):
+    if not isinstance(agent, str) or not re.fullmatch(AGENT_ID, agent):
+        raise Denied()
+    return key(sid if agent == "codex" else agent + ":" + sid)
+
+
+def _native_ids():
+    return [(agent, os.environ[k]) for agent, names in _NATIVE.items() for k in names
+            if os.environ.get(k, "").strip()]
+
+
+def _hosts():
+    hosts = {agent for agent, _ in _native_ids()}
+    for agent, names in (("codex", ("CODEX_CI", "CODEX_SHELL", "CODEX_TOOL_CALL_ID")),
+                         ("claude", ("CLAUDECODE",)), ("gemini", ("GEMINI_CLI",)),
+                         ("opencode", ("OPENCODE",))):
+        if any(os.environ.get(k) for k in names):
+            hosts.add(agent)
+    return hosts
+
+
 def _sessions():
-    return list(dict.fromkeys(key(os.environ[k]) for k in ("CODEX_THREAD_ID", "CODEX_SESSION_ID")
-                              if os.environ.get(k, "").strip()))
+    ids = _native_ids()
+    if len(_hosts()) > 1:
+        # A nested host cannot borrow an outer agent's turn.
+        return []
+    return list(dict.fromkeys(session_key(agent, sid) for agent, sid in ids))
 
 
 def agent_environment():
-    return any(os.environ.get(k) for k in (
-        "CODEX_CI", "CODEX_SHELL", "CODEX_TOOL_CALL_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
-        "CLAUDECODE", "CLAUDE_CODE_SESSION_ID",
-        "OPENCODE", "OPENCODE_SESSION_ID", "AGENT2TOPIC_AGENT_ID", "PAGENT_AGENT_ID",
+    return binding.get() is not None or bool(_hosts()) or any(os.environ.get(k) for k in (
+        "AGENT2TOPIC_AGENT_ID", "PAGENT_AGENT_ID",
         "AGENT2TOPIC_SESSION_ID", "PAGENT_SESSION_ID",
     ))
 
@@ -212,7 +248,7 @@ class Origin:
                     or not all(_ids(t) and t for t in obj.topics)
                     or (obj.session is None and obj.turn is not None)
                     or (obj.session is not None and (
-                        not _ids([obj.session]) or not re.fullmatch("codex-[a-f0-9]{32}", obj.turn)
+                        not _ids([obj.session]) or not re.fullmatch(TURN_ID, obj.turn)
                     ))):
                 raise Denied()
             return obj
@@ -222,6 +258,17 @@ class Origin:
 
 def _turn(db, sessions):
     if _table(db, "codex_turns"):
+        token = binding.get()
+        if token is not None:
+            if not re.fullmatch(TURN_ID, token) or _hosts() - {token.rsplit("-", 1)[0]}:
+                return None
+            row = db.execute("""
+                SELECT * FROM codex_turns WHERE task=? AND expires>?
+                AND state IN ('active','reminded')
+            """, (token, time.time())).fetchone()
+            if not row or (_native_ids() and row["session"] not in sessions):
+                return None
+            return row
         for session in sessions:
             result = db.execute("""
                 SELECT * FROM codex_turns WHERE session=? AND expires>?
@@ -232,8 +279,8 @@ def _turn(db, sessions):
     return None
 
 
-def revoke_current(db):
-    row = _turn(db, _sessions())
+def revoke_current(db, agent):
+    row = _turn(db, [session_key(a, sid) for a, sid in _native_ids() if a == agent])
     if row:
         revoke_turn(db, row)
 
@@ -254,7 +301,7 @@ def current(db, path, *, automatic=False):
         raise Denied()
     config = read(db)
     if config is None:
-        if automatic:
+        if automatic or binding.get() is not None:
             raise Denied()
         return None, None
     projects = roots(os.getcwd())
@@ -294,7 +341,7 @@ def inspect_fields(origin, request, task_id, mode="work"):
         if any(
             raw and (raw in values if len(raw) >= 8 else
                      re.search(r"(?<![\w-])" + re.escape(raw) + r"(?![\w-])", values))
-            for raw in (os.environ.get("CODEX_THREAD_ID"), os.environ.get("CODEX_SESSION_ID"))
+            for _, raw in _native_ids()
         ):
             raise Denied()
 
@@ -351,11 +398,12 @@ def revoke_turn(db, row):
     _revoke(db, read(db), row["task"])
 
 
-def close_turn(vault_dir):
+def close_turn(vault_dir, *, agent=None):
     """A rejected append is not a missing record. Never initialize an empty vault."""
     try:
-        sessions = _sessions()
-        if not sessions:
+        sessions = (_sessions() if agent is None else
+                    [session_key(a, sid) for a, sid in _native_ids() if a == agent])
+        if not sessions and binding.get() is None:
             return
         with _database(vault_dir) as db:
             if not read(db):
@@ -389,8 +437,7 @@ def configure(vault_dir, action, project=None, path=None, *, session_ref=None, d
     sessions = [session_ref] if session_ref else _sessions()
     if not _ids(sessions):
         raise ValueError("Invalid session reference.")
-    if action.endswith("-session") and not sessions:
-        raise ValueError("A current Codex session is required.")
+
     if action == "allow" or action.endswith("-project"):
         projects = roots(os.path.abspath(project)) if project else []
         if not projects:
@@ -400,6 +447,13 @@ def configure(vault_dir, action, project=None, path=None, *, session_ref=None, d
     with (transaction(vault_dir) if db is None else nullcontext(db)) as db:
         if get(db, "job"):
             raise Denied()
+        if binding.get() is not None:
+            row = bound_turn(db, read(db), roots(os.getcwd()))
+            if not row or action not in ("block-session", "skip-turn"):
+                raise Denied()
+            sessions = [row["session"]]
+        if action.endswith("-session") and not sessions:
+            raise ValueError("A current agent session is required.")
         config = enable(db)
         turn = None
         if action == "skip-turn":

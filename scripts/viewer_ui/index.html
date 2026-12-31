@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/letterbox.css">
   <link rel="stylesheet" href="/groups.css">
+  <link rel="stylesheet" href="/welcome.css">
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
@@ -93,12 +94,14 @@
         <span id="period-label" hidden></span>
         <div class="dash-tools">
           <span class="private"><i data-icon="lock"></i><span id="private-label">비공개</span></span>
+          <button class="ic" id="get-started" aria-haspopup="dialog" hidden><i data-icon="launch"></i></button>
           <button class="ic" id="recap-lang" aria-label="Switch language">EN</button>
           <button class="ic" id="recap-refresh" aria-label="새로고침"><i data-icon="refresh"></i></button>
         </div>
       </div>
     </header>
     <main class="wrap">
+      <section id="welcome" hidden></section>
       <div class="period-bar">
         <div class="calendar">
           <button class="ic" id="prev" aria-label="이전 기간"><i data-icon="left"></i></button>
@@ -111,6 +114,7 @@
         </div>
       </div>
       <div role="status" hidden id="edition-message"></div>
+      <section id="inclusion" hidden></section>
       <div id="waiting" role="status">결산 기록을 확인하고 있습니다.</div>
       <div id="screen" hidden>
         <div id="dash-overview">
@@ -120,7 +124,7 @@
             <div id="dash-plot"></div><div id="peak-day"></div>
           </section>
       <aside class="edition" id="edition" hidden>
-        <div class="edition-label"><span>REWIND</span><span id="editionYear"></span></div>
+        <div class="edition-label"><span>AGENT REWIND</span><span id="editionYear"></span></div>
         <svg class="letter" viewBox="0 0 280 155" aria-hidden="true">
           <ellipse cx="139" cy="134" rx="89" ry="10" fill="#c87c4c" opacity=".12"/>
           <g transform="rotate(-8 140 80)">
@@ -193,6 +197,7 @@
         <footer><span id="caption"></span><span id="time"></span></footer>
       </div>
     </main>
+    <dialog id="setup-panel" aria-labelledby="setup-title"></dialog>
     <dialog id="group-editor" aria-labelledby="group-title"></dialog>
     <dialog id="wrapped" aria-label="Rewind">
       <div class="w-head"><strong id="card-title">Rewind</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
@@ -212,6 +217,7 @@
   <script src="/dashboard-kit.js"></script>
   <script src="/dashboard.js"></script>
   <script src="/groups.js"></script>
+  <script src="/welcome.js"></script>
   <script src="/wrapped.js"></script>
   <script src="/recap.js"></script>
   <script src="/viewer.js"></script>

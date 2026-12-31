@@ -76,28 +76,28 @@ flowchart TD
 
 ## Quick Start
 
-### See your year with Codex
+### One journal for every agent
 
-You can try **Codex Rewind** with existing local sessions before setting up an A2T workspace or hooks. From a checkout containing this command, run the following in a Python 3.10+ virtual environment.
+**Connected agents → A2T → daily logs and topic documents → Agent Rewind.** Each agent submits a short work result to the same local workspace. A2T assigns a source ID and builds the topic index. Monthly, quarterly and yearly recaps use the eligible journal entries once, even when an entry appears under multiple topics.
 
-```bash
-python -m pip install ".[rewind]"
-a2t rewind
+```sh
+python -m pip install "agent2topic[rewind]"
+a2t dashboard
 ```
 
-1. Choose **Work** (preselected) or **Personal** before scanning. Work looks for explicit work requests such as implementing or testing a change. Personal also includes everyday plans, hobbies and general questions. To choose at launch, run `a2t rewind --mode work` or `a2t rewind --mode personal`.
-2. Pick a year. All eligible projects are included automatically. Use **Edit** to leave projects out of this preview. The annual chart counts sessions by local start date through December 31. Multiple starts on one day count as one active day. Resuming a session adds no days.
-3. Open the letter from December 20 to 31. The story covers starts through December 20 inclusive. You can replay opened years anytime. Each mode keeps its own opening dates, separate from workspace Rewind. Each launch recomputes results from available files.
-4. The download icon saves a self-contained **private HTML** file. It includes project folder names where suitable, activity dates and counts. Keep this copy private.
+- From a source checkout, install with `python -m pip install ".[rewind]"`. A2T needs Python 3.10+. The extra adds support for compressed Codex logs on Python 3.10–3.13.
+- On a fresh dashboard, choose **Connect agents** for commands with the exact workspace path. Run them from the project you want to allow. Use **Write your first entry** for a manual journal. Saving that first entry leaves it out of recaps until you include it.
+- `a2t connect` provides hook settings for Codex, Claude Code and Gemini CLI. Other hosts need an integration that maps their events to `a2t agent-hook`. Every connected agent contributes work summaries to the same daily logs. A2T builds topic pages and monthly, quarterly and annual recaps from those logs.
+- Use `a2t rewind` or `a2t rewind --year 2026` to open that journal's annual page. No agent selection or session scan is needed. First open a letter on December 20–31. Replay opened years at any time. The story covers eligible work through December 20 and annual statistics run through December 31.
+- Use **Recap settings** on the local dashboard to include or exclude individual records. Session and topic exclusions take priority. Changing scope clears generated drafts and requires renewed approval for public output. Use `a2t view` for the document reader without the onboarding write controls.
 
-The preview listens on `127.0.0.1`. Close all preview tabs or press Ctrl+C to stop it. No AI service, account or journal import is required.
-If the opening date cannot be written, the player warns you that the opening will be forgotten when the preview closes. Save the HTML to replay it later.
+#### Preview past sessions before you have a journal
 
-- A2T looks in `$CODEX_HOME/sessions` (default `~/.codex/sessions`). To try a copy, run `a2t rewind --codex-home ./codex-copy` where the copy contains `sessions/`. Add `--include-archived` to include `archived_sessions/`.
-- A2T checks the first metadata line of each supported `rollout-*.jsonl` or `.jsonl.zst` file for duplicates, exclusions and session type. It skips automated runs, subagents and forks. It then looks for a qualifying user request in the first 1,024 events or 16 MiB after the header, whichever comes first. A session counts once even if several requests match.
-- Both modes skip requests with detected credentials, contact details, opt-outs or images. Another eligible request in the same session can still count. These local rules can miss or misclassify requests. Session counts describe activity, not hours worked or tasks completed. The output omits message text, commands, absolute paths and session IDs.
-- Python 3.10–3.13 needs the `rewind` extra for compressed sessions. Python 3.14+ has built-in support. The picker reports unreadable files and missing compression support.
-- Run `a2t --vault-dir ./Workspace rewind` to use an existing workspace. Configured and locally discovered workspaces are also checked. A protected workspace fixes the mode and limits the preview to allowed projects. Pausing collection or leaving its allow list empty prevents scanning. Session, project and topic exclusions still apply. The preview never imports messages into the journal.
+`a2t rewind --sessions` opens a separate activity preview. Choose **Work** or **Personal** and start the scan. A protected workspace fixes the mode, requires allowed projects and applies its blocks. Default locations cover Codex (`CODEX_HOME` or `~/.codex`), Claude Code (`CLAUDE_CONFIG_DIR` or `~/.claude`) and Gemini CLI (`~/.gemini`). The preview combines detected sources by project. It counts eligible session starts, never adds them to work totals and does not import chat transcripts.
+
+- For copies, supply one or more of `--codex-home DIR`, `--claude-home DIR`, `--gemini-home DIR`. A2T only scans the folders specified. Add `--include-archived` for archived Codex sessions.
+- The readers cover Codex rollout JSONL and JSONL.ZST, Claude Code main project JSONL and Gemini CLI session JSONL or legacy JSON up to 16 MiB with verifiable project metadata. Some client versions and unrecognized formats may be skipped.
+- Work looks for explicit work requests. Personal also permits everyday subjects. Filters can miss sensitive details or skip genuine work. Inspect the projects in **Edit** and the name list before saving private HTML. Saved copies can contain names and dates and will not reflect later exclusions.
 
 #### Keep Work and Personal journals separate
 
@@ -229,7 +229,7 @@ a2t recover --task-id test-42 --json
 - A busy writer leaves a submitted job in `pending`. Recovery checks the original day's Markdown for the reserved ID before writing. A `saved` job only needs indexing and verification. If the marker was deleted, inspect the source before retrying.
 - `recover` attempts one queued job by default. Use `--limit` for a batch and `status --compact` for the remaining count. The local database in `scripts/.runtime/recordings/` under the workspace holds the body until Markdown is saved, then keeps a receipt. Protect it like the logs. Removing it loses retry and duplicate protection.
 
-#### Optional Codex recording check
+#### Connect agents to the shared journal
 
 Enable protection per workspace. Run the following from the project directory, using the same `--vault-dir` before every subcommand for a shared workspace. Create the topic in the rules first.
 
@@ -241,17 +241,17 @@ a2t policy block-topic --path "Projects/Sample Project/Planning"
 a2t policy check --path "Projects/Sample Project/Testing/Functional Test" --json
 ```
 
-- Standalone workspaces keep the original manual CLI until a policy is set or the first prompt hook runs. The hook starts with an empty allow list. In protected mode, automatic recording requires an allowed project and topic, a matching live Codex turn and the same resolved working directory as the hook. Other agents without a trusted binding are skipped. Human entries respect pauses and blocks.
+- Standalone workspaces keep the original manual CLI until a policy is set or the first prompt hook runs. The hook starts with an empty allow list. In protected mode, automatic recording requires an allowed project and topic, a matching live agent turn and the same resolved working directory as the hook. Other agents without a trusted binding are skipped. Human entries respect pauses and blocks.
 - Check for `"allowed": true` before drafting. Send only a short summary within the chosen scope through UTF-8 `--stdin` with relative file names. Protected entries use existing topics and dated Markdown logs. Session overrides, embedded classification directives and `--create-rule` are refused. Use the manual CLI to manage rules. A skipped write returns `status=skipped` with exit code zero. Do not retry it.
 - Use `policy skip-turn`, `policy block-session`, `policy block-project --project .`, `policy block-topic --path PATH` or `policy pause`. Project and topic blocks cover descendants. Use the matching `unblock-*` action or `policy resume` for future turns. Blocks override allows, discard matching queued bodies and stop retries. A block preserves Markdown and hides matching history in A2T.
 - Before upgrading, finish old jobs with `recover`. Unknown pending jobs from older releases are held on activation (`policy status` shows `held`). A pause or block discards those unverified bodies. Protect the entire local `scripts/.runtime/recordings/` directory. It holds the policy and opaque source associations. Removing it loses the policy.
 - The local filters can miss sensitive data or skip genuine work. Never submit personal information, secrets or transcripts. The policy only governs A2T. It cannot control the host agent's transcript, shell history or direct file access.
 
-Merge the event handlers in [hooks.json](https://github.com/Rubidius37/Agent2Topic/blob/main/examples/codex/hooks.json) into your Codex `hooks.json`. Replace `WORKSPACE_PATH` with the absolute path of an initialized workspace and use a trusted, absolute executable path. Use the same workspace for every append. Review the new commands in [Codex Hooks](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) before use.
+Run `a2t connect` in the same workspace to print the configuration fragments for [Codex](https://developers.openai.com/codex/hooks/), [Claude Code](https://code.claude.com/docs/en/hooks) and [Gemini CLI](https://geminicli.com/docs/hooks/reference/). Merge the handlers into each host's existing settings once. Review the paths, trust the commands in the host and restart if required. Windows shell snippets use PowerShell. The command never reads or overwrites host settings. Use `a2t connect --json` to get the same fragments for tooling.
 
-- `UserPromptSubmit` associates one task with the turn. An append from that session inherits the key through `CODEX_THREAD_ID` or `CODEX_SESSION_ID`. Use explicit keys for multiple independent events. `Interrupt` closes the association.
-- `Stop` retries the current pending recording once. If no submission exists and the final reply indicates completed work in English or Korean, it can request one continuation to record it. Follow the existing recording policy. The check is heuristic and can miss work or produce a false reminder.
-- The hooks skip recognized opt-outs, plans and casual replies. They never search history or copy the prompt, transcript or final reply into the log. A missing body requires an agent to supply it.
+- Other hosts can send normalized UTF-8 JSON on stdin to `a2t --vault-dir ./Workspace agent-hook --agent my-editor`. Use a stable lowercase adapter ID and the same absolute vault for every event. Map the prompt to `{"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"t1","cwd":"/project","prompt":"Fix the parser"}`. Use the actual working directory, session and unique turn ID. Forward `hookSpecificOutput.additionalContext` to the current turn only.
+- The agent follows the returned `policy check` and `append --stdin --compact` instructions using the same `--binding`. Finish with the same IDs and directory, `hook_event_name` set to `Stop` and `last_assistant_message` set to the result. Send `Interrupt` on cancellation. A single `decision=block` reminder can request a missing summary. On retry set `stop_hook_active` to true. A host must support this integration or supply an adapter. A2T does not copy a prompt or reply into the journal.
+- Codex keeps its existing turn binding and can inherit it via `CODEX_THREAD_ID` or `CODEX_SESSION_ID`. Claude Code and Gemini CLI map their own events to the same recording queue. A host might skip a reminder or fail to submit a result. Check `a2t status --compact` and `a2t recover --dry-run` for pending work.
 
 ### 6. Explore the dashboard
 
@@ -288,7 +288,7 @@ Daily logs open **By topic**. The article and outline group repeated H1–H5 pat
 
 ## Manage sessions and topics
 
-Run `a2t privacy` in a terminal to choose a scope and action. The web viewer cannot change privacy settings. For scripts, use `a2t privacy list --json` and `a2t privacy inspect --topic "Projects/Alpha" --json`. The list shows direct and inherited settings, visible counts, recap counts and opaque session references. A topic always includes its descendants. Use `--current-session` or `--session-ref REF` for one session. A2T never guesses a session from the date or title.
+Run `a2t privacy` in a terminal to choose a scope and action. The local dashboard can change per-record recap inclusion. Manage blocks, deletion and publication from the CLI. For scripts, use `a2t privacy list --json` and `a2t privacy inspect --topic "Projects/Alpha" --json`. The list shows direct and inherited settings, visible counts, recap counts and opaque session references. A topic always includes its descendants. Use `--current-session` or `--session-ref REF` for one session. A2T never guesses a session from the date or title.
 
 | Action | What happens |
 |---|---|
@@ -349,6 +349,8 @@ The viewer and `show` recompute the preview under current permissions without wr
 Refresh saves the selected period and updates changed drafts of the same cycle, including late or corrected records. It never recovers pending work, calls AI or publishes results. Journal dates have day precision. The timestamp records the cutoff of the saved inputs. Unchanged inputs keep the original file and timestamp.
 
 ### Review one case
+
+The `printf` examples use a POSIX shell. In PowerShell, set `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` and pipe the single-quoted JSON string directly to A2T.
 
 Use the ID and revision from `show`. Check the original with `a2t source --compact --id ID --max-chars 800`. Replace `ID` below and pipe a UTF-8 JSON object containing just the edited fields. These examples use a POSIX shell.
 
@@ -411,7 +413,7 @@ Use `a2t tray` for an optional tray icon or `a2t shortcut --tray` to create a sh
 
 ### Rewind and offline portfolios
 
-First open an edition using the Rewind envelope from December 20 through 31, local time. Earlier unopened years can be opened in a later December window. An edition needs at least one eligible record. The workspace stores its year and first opening date locally. The dashboard does not edit journal text, permissions or drafts. Replays use the current eligible records through December 20 of that year. Annual statistics and the annual portfolio continue through December 31. Opening the annual dashboard alone never opens an edition.
+First open an edition using the Rewind envelope from December 20 through 31, local time. Earlier unopened years can be opened in a later December window. An edition needs at least one eligible record. The workspace stores its year and first opening date locally. Replays use the current eligible records through December 20 of that year. Annual statistics and the annual portfolio continue through December 31. Opening the annual dashboard alone never opens an edition.
 
 Private HTML files are standalone snapshots. They can contain project names and music. Subsequent exclusions cannot change a copy you have saved.
 
@@ -477,7 +479,8 @@ a2t recap schedule disable
 
 | Subcommand | Example | Description |
 | :--- | :--- | :--- |
-| `rewind` | `a2t rewind [--mode MODE] [--year YYYY] [--codex-home DIR] [--include-archived] [--no-browser] [--port PORT]` | Open a local year in review from Codex session starts. MODE accepts `work` and `personal`. |
+| `rewind` | `a2t rewind [--year YYYY] [--no-browser] [--port PORT]` | Open the combined annual journal. Use `--sessions` for a separate preview. |
+| `connect` | `a2t connect [--json]` | Print shared workspace hook configuration. |
 | `init` | `a2t init [--here] [--mode MODE] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. Set MODE to `work` or `personal` for protected recording. |
 | `rules` | `a2t rules [--compact --query "Alpha"] [--json]` | List all rules or filter leaf paths in compact mode. |
 | `rule-add` | `a2t rule-add --path "Projects/Alpha/API" --keywords "rest, endpoint" [--json]` | Add a new topic path or keywords to the inherited table in `Classification_Rules.md`. |
@@ -487,7 +490,7 @@ a2t recap schedule disable
 | `update` | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Compile daily logs into subject documents, topic reviews and the index. |
 | `status` | `a2t status [--compact] [--json]` | Show indexed counts and pending recordings. Full JSON includes records needing review. |
 | `recover` | `a2t recover [--dry-run] [--task-id KEY] [--limit 1] [--json]` | Inspect or retry incomplete keyed recordings. |
-| `codex-hook` | `a2t codex-hook` | Read a Codex event on stdin and return JSON. |
+| Agent hooks | `codex-hook`, `claude-hook`, `gemini-hook`, `agent-hook --agent ID` | Accept host events as JSON on stdin. |
 | `policy` | `a2t policy check --path "Projects/Alpha" --json` | Check automatic recording eligibility before drafting a summary. |
 | `privacy` | `a2t privacy list --json` | Inspect and manage sessions, topics and recap eligibility locally. |
 | `recap` | `a2t recap --period 2026-Q2 [--topic "Projects/Alpha"] [--compact]` | Count eligible activity and browse candidates across projects. |
@@ -502,7 +505,7 @@ a2t recap schedule disable
 
 ## Updating
 
-From 1.3.0, run `a2t upgrade --dry-run` to preview the target and command, then `a2t upgrade` to confirm. `a2t update` still refreshes the workspace index. To upgrade **from 1.2.0** or earlier, use the original installer in the same environment.
+Starting with 2.0.0, run `a2t upgrade --dry-run` to preview the target and command, then `a2t upgrade` to confirm. `a2t update` still refreshes the workspace index. To upgrade **from 1.2.0** or earlier, use the original installer in the same environment.
 
 | Installation | Update |
 | --- | --- |

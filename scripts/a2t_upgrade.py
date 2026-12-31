@@ -32,7 +32,7 @@ LOOKUP_ERRORS = (OSError, http.client.HTTPException, KeyError, ValueError, TypeE
 
 def version_tuple(value):
     if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})(?:\.(?:0|[1-9][0-9]{0,7})){2}", value):
-        raise ValueError("Expected a stable release number such as 1.3.0.")
+        raise ValueError("Expected a stable release number such as 2.0.0.")
     return tuple(map(int, value.split(".")))
 
 
