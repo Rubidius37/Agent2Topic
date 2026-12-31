@@ -116,6 +116,68 @@ test("Codex Rewind asks for scope before reading sessions and defaults to person
   assert.match(await page.locator("#scope").textContent(), /Personal/);
 });
 
+test("dashboard editor suggests, assigns, overrides, renames and deletes local groups", {
+  skip: !chromium && "Install Playwright to exercise the browser dashboard",
+}, async () => {
+  const browser = await chromium.launch({channel: process.env.REWIND_BROWSER || undefined});
+  try {
+    const page = await browser.newPage({viewport:{width:1150,height:800}});
+    page.setDefaultTimeout(5000);
+    await page.route("http://127.0.0.1/**", route => route.fulfill({contentType:"text/html", body:"<!doctype html>"}));
+    await page.goto("http://127.0.0.1/");
+    await page.setContent('<div id="group-switch"></div><button id="by-group"></button>' +
+      '<button id="by-topic"></button><button id="by-project"></button><button id="manage-groups"></button>' +
+      '<div id="group-label"></div><nav id="recap-trail"></nav><div id="projects-label"></div>' +
+      '<div id="directory-title"></div><div id="panorama"></div><select id="project"></select>' +
+      '<dialog id="group-editor" style="width:900px"></dialog>');
+    await page.addScriptTag({content:read("groups.js")});
+    await page.addScriptTag({content:read("dashboard-kit.js")});
+    await page.evaluate(() => {
+      const $ = id => document.getElementById(id);
+      const el = (tag,cls,text,parent) => {
+        const n = document.createElement(tag);
+        n.className = cls;
+        if (text) n.textContent = text;
+        parent.append(n);
+        return n;
+      };
+      const home = ["Lab","Other"].map(x=>({category:["Projects",x,"Analysis"]}));
+      const host = { rows:()=>home, grouping:()=>window.saved,
+        saveGroups: async value => { window.saved = value; } };
+      const change = () => { model.sync(); model.controls(true); };
+      const model = createGrouping({...createProjectMarks(), $, el, t:(ko,en)=>en, icon:()=>{}, host, change});
+      change();
+    });
+    const one = sel => page.locator(sel).first();
+    await page.click("#by-group");
+    await page.click(".ge-add");
+    await one(".ge-group input").fill("Lab");
+    assert.equal(await page.locator(".ge-suggest").count(),1);
+    await page.click(".ge-suggest");
+    await one(".ge-name input").fill("Studio");
+    await one(".ge-expand").click();
+    await one(".nested select").selectOption("");
+    await page.locator(".ge-grip").last().dragTo(one(".ge-group"));
+    await one(".ge-shape").click();
+    await page.click(".ge-footer .solid");
+    const draft = await page.evaluate(()=>window.saved);
+    assert.equal(draft.aliases[0].name,"Studio");
+    assert.equal(draft.rules.filter(r=>r.group===draft.groups[0].id).length,2);
+    assert.equal(draft.rules.find(r=>r.path.length===3).group,"");
+    await page.click("#manage-groups");
+    await one(".ge-group input").fill("Renamed");
+    await page.click(".ge-footer .solid");
+    assert.equal(await page.evaluate(()=>window.saved.groups[0].name),"Renamed");
+    await page.click("#manage-groups");
+    await page.click(".ge-remove");
+    await page.click(".ge-footer .solid");
+    assert.equal(await page.evaluate(()=>window.saved.groups.length),0);
+    assert.equal(await page.locator("#by-project").getAttribute("aria-pressed"),"true");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("only a ready edition takes over the letterbox, preserving older replays", {
   skip: !chromium && "Install Playwright to exercise the browser dashboard",
 }, async t => {

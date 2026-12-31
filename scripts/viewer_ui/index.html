@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/wrapped.css">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/letterbox.css">
+  <link rel="stylesheet" href="/groups.css">
   <link rel="icon" href="/a2t.svg" type="image/svg+xml">
 </head>
 <body>
@@ -152,6 +153,13 @@
         </section>
         <section id="year-flow" hidden></section>
         <button id="portfolio" hidden aria-haspopup="dialog"></button>
+        <section id="group-bar">
+          <div id="group-switch" class="segments" role="group">
+            <button id="by-group"></button><button id="by-project"></button><button id="by-topic"></button>
+          </div>
+          <button id="manage-groups" aria-haspopup="dialog"><i data-icon="filter"></i><span id="group-label"></span></button>
+          <nav id="recap-trail"></nav>
+        </section>
         <div class="controls">
           <h2><span id="projects-label">프로젝트</span> <b id="count"></b></h2>
           <div class="tools">
@@ -179,6 +187,7 @@
         <footer><span id="caption"></span><span id="time"></span></footer>
       </div>
     </main>
+    <dialog id="group-editor" aria-labelledby="group-title"></dialog>
     <dialog id="wrapped" aria-label="Rewind">
       <div class="w-head"><strong id="card-title">Rewind</strong><div id="w-range"></div><button class="ic" id="w-close" aria-label="닫기"><i data-icon="close"></i></button></div>
       <div id="w-body" aria-live="polite"></div>
@@ -196,6 +205,7 @@
   </div>
   <script src="/dashboard-kit.js"></script>
   <script src="/dashboard.js"></script>
+  <script src="/groups.js"></script>
   <script src="/wrapped.js"></script>
   <script src="/recap.js"></script>
   <script src="/viewer.js"></script>

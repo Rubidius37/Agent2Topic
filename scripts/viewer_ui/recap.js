@@ -171,6 +171,14 @@ function createRecap(host) {
   const sum = (a) => a.reduce((s, v) => s + v, 0);
   const pct = (v) => v.toFixed(1) + "%";
   const weight = (list) => (dayMode() ? new Set(list.map((r) => r.date)).size : list.length);
+  const grouping = createGrouping({ $, el, t, icon, identity, mark, tone, host, change() {
+    direct = false;
+    trail = [];
+    if (homeMode) return renderHome();
+    organize();
+    fillProjects("");
+    render();
+  } });
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function label(p) {
     if (annual(p)) return t(p + "년", p);
@@ -441,29 +449,35 @@ function createRecap(host) {
     $("time").textContent =
       info + " · " + data.as_of.slice(0, 16).replace("T", " ") + " (" + data.timezone + ")";
   }
-  function organize() {
+  function recapBuckets(all = false) {
+    grouping.sync();
+    const paths = new Map(host.rows().map(r => [r.source_id, r.category]));
     const buckets = new Map();
     for (const r of data.entries) {
-      if (!buckets.has(r.topic)) buckets.set(r.topic, []);
-      buckets.get(r.topic).push(r);
+      const category = paths.get(r.source_id) || r.topic.split("/");
+      if (!all && !grouping.inside(category)) continue;
+      const item = grouping.root(category);
+      if (!buckets.has(item.topic)) buckets.set(item.topic, { ...item, rows: [], picks: [] });
+      const bucket = buckets.get(item.topic);
+      bucket.rows.push(r);
+      if (r.selection_reasons?.length) bucket.picks.push(r);
     }
-    groups = Array.from(buckets, ([topic, rows]) => ({
-      topic,
-      name: topic.replace(/^Projects\//, ""),
-      rows,
-      ...identity(topic),
-      picks: rows.filter((r) => r.selection_reasons?.length),
-    })).sort((a, b) => b.rows.length - a.rows.length || a.topic.localeCompare(b.topic));
+    const result = [...buckets.values()].sort((a, b) => b.rows.length - a.rows.length || a.topic.localeCompare(b.topic));
+    grouping.separate(result);
+    return result;
+  }
+  function organize() {
+    groups = recapBuckets();
   }
   function fillProjects(project) {
     $("project").replaceChildren();
-    el("option", "", t("전체 프로젝트", "All projects"), $("project")).value = "";
+    el("option", "", grouping.byProject() ? t("전체 프로젝트", "All projects") : t("전체", "All"), $("project")).value = "";
     for (const g of groups) el("option", "", g.name, $("project")).value = g.topic;
     $("project").value = groups.some((g) => g.topic === project) ? project : "";
   }
   function compute() {
     const months = Object.keys(data.month_counts);
-    const previous = data.previous;
+    const previous = grouping.byProject() && data.previous;
     const field = dayMode() ? "days" : "count";
     for (const g of groups) {
       g.count = weight(g.rows);
@@ -526,6 +540,7 @@ function createRecap(host) {
     if (row.review_state === "confirmed") el("b", "confirmed", t("확정", "Confirmed"), parent);
   }
   function cta(g) {
+    if (g.group !== undefined) return t("프로젝트 보기", "Explore projects");
     if (homeMode) return t("기록 탐색", "Explore records");
     return g.picks.length
       ? t("대표 후보 " + g.picks.length + "건 보기", "View highlights (" + g.picks.length + ")")
@@ -541,7 +556,7 @@ function createRecap(host) {
   function compact(g, host) {
     const card = el("button", "card", null, host);
     tone(card, g);
-    card.setAttribute("aria-haspopup", "dialog");
+    if (g.group === undefined) card.setAttribute("aria-haspopup", "dialog");
     card.onclick = () => details(g);
     const top = el("div", "card-top", null, card);
     const title = el("h3", "", g.name, top);
@@ -833,9 +848,10 @@ function createRecap(host) {
     dialog.showModal();
   };
   function details(g, focus, showAll = false) {
+    if (g.group !== undefined && !focus && !showAll) return grouping.enter(g.group);
     const dialog = $("drawer");
     tone(dialog, g);
-    $("drawer-label").textContent = g.topic;
+    $("drawer-label").textContent = g.group !== undefined ? t("그룹", "Group") : g.topic;
     $("drawer-title").textContent = g.name;
     const host = $("entries");
     host.replaceChildren();
@@ -950,14 +966,15 @@ function createRecap(host) {
   function wire(b, g) {
     tone(b, g);
     b.setAttribute("aria-label", g.description);
-    if (!homeMode) b.setAttribute("aria-haspopup", "dialog");
+    if (!homeMode && g.group === undefined) b.setAttribute("aria-haspopup", "dialog");
     b.onpointerenter = () => hilite(g);
     b.onpointerleave = () => hilite(null);
     b.onfocus = () => hilite(g);
     b.onblur = () => hilite(null);
     b.onclick = () => {
       hilite(null);
-      if (homeMode) drill(g.path, g.path.length === trail.length);
+      if (g.group !== undefined) grouping.enter(g.group);
+      else if (homeMode) drill(g.path, grouping.byTopic() || g.path.length === trail.length);
       else details(g);
     };
     if (g.tile === b)
@@ -1058,6 +1075,7 @@ function createRecap(host) {
   }
   function render() {
     if (!data || page.hidden) return;
+    grouping.controls(false);
     const isMap = mode === "map";
     hilite(null);
     board.replaceChildren();
@@ -1097,6 +1115,12 @@ function createRecap(host) {
           ? t("월별 대표 후보를 모았습니다.", "Highlights are collected from each month.")
           : t("프로젝트당 최대 3건을 선별합니다.", "Up to three highlights per project.")) +
         t(" 직접 검토한 사례만 확정으로 표시합니다.", " Only cases you confirm count as confirmed.");
+    if (!grouping.byProject()) {
+      const total = groups.reduce((n, g) => n + g.rows.length, 0);
+      $("caption").textContent = t("후보 " + number(total) + "건 · ", number(total) + " candidates · ") +
+        (isMap && dayMode() ? t("각 항목 안에서 같은 날짜는 한 번만 세요.", "Days count once within each item.") :
+          t("대표 후보와 실적은 원래 프로젝트 기준입니다.", "Highlights and credits retain their original projects."));
+    }
     board.scrollLeft = 0;
     updateArrows();
     updateUrl();
@@ -1119,7 +1143,7 @@ function createRecap(host) {
     label,
     fullLabel,
     report: () => data,
-    groups: () => groups,
+    groups: () => grouping.context() ? recapBuckets(true) : groups,
     check: host.check,
     change: async (period) => {
       await load(period);
@@ -1213,7 +1237,7 @@ function createRecap(host) {
     direct = onlyDirect;
     trail = path;
     renderHome();
-    page.scrollTop = 0;
+    $("explore").scrollIntoView({ block: "start" });
     $("crumbs").children[0].focus({ preventScroll: true });
   }
   function matchesPeriod(d, p) {
@@ -1221,6 +1245,7 @@ function createRecap(host) {
     return d.startsWith(p.slice(0, 4)) && Math.ceil(Number(d.slice(5, 7)) / 3) === Number(p.at(-1));
   }
   function renderHome() {
+    grouping.sync();
     translate();
     document.title = "Agent2Topic · " + t("대시보드", "Dashboard");
     $("period-label").textContent = t("기록 탐색", "Explore");
@@ -1236,46 +1261,44 @@ function createRecap(host) {
     const recent = Array.from($("period").children).find(o=>o.value?.length===7 && !o.value.includes("-Q"))?.value;
     dashboard.controls(period,true,recent);
     const rows = host.rows().filter((r) =>
-      matchesPeriod(r.date, period) && trail.every((part, i) => r.category[i] === part) &&
+      matchesPeriod(r.date, period) && grouping.inside(r.category) && trail.every((part, i) => r.category[i] === part) &&
       (!direct || r.category.length === trail.length) &&
-      terms.every((term) => [r.title, r.date, ...r.category].join(" ").toLowerCase().includes(term))
+      (!terms[0] || terms.every((term) => [r.title, r.date, ...r.category, ...grouping.terms(r.category)]
+        .join(" ").toLowerCase().includes(term)))
     ).sort((a, b) => b.date.localeCompare(a.date));
     dashboard.summary(rows);
     const crumbs = $("crumbs");
     crumbs.replaceChildren();
-    el("button", "", t("전체 기록", "All records"), crumbs).onclick = () => drill([]);
-    const nameOf = (path) => path.join("/").replace(/^Projects\//, "") || t("미분류", "Unclassified");
+    grouping.crumbs(crumbs, () => drill([]));
     for (let i = trail.length === 1 ? 1 : 2; i <= trail.length; i++) {
       el("span", "", "›", crumbs);
-      const label = i === 2 ? nameOf(trail.slice(0, i)) : trail[i - 1];
+      const label = i === 2 ? grouping.projectName(trail) : trail[i - 1];
       el("button", "", label, crumbs).onclick = () => drill(trail.slice(0, i), false);
     }
-    $("home-heading").textContent = trail.length ? trail.at(-1) : t("프로젝트 지도", "Project map");
+    $("home-heading").textContent = trail.length ? (trail.length === 2 ? grouping.projectName(trail) : trail.at(-1))
+      : grouping.context() || grouping.rootTitle();
     if (direct) el("span", "", t("직접 기록", "Direct records"), crumbs);
     const dates = [...new Set(rows.map((r) => r.date).filter(Boolean))];
     $("home-stats").textContent = quantity(rows.length, false) +
       (dates.length ? "   ·   " + quantity(dates.length, true) + "   ·   " + dates.at(-1) + " – " + dates[0] : "");
     const buckets = new Map();
     const depth = trail.length ? trail.length + 1 : 2;
-    const hasChildren = rows.some((r) => r.category.length > trail.length);
+    const hasChildren = !direct && (!trail.length || rows.some((r) => r.category.length > trail.length));
     if (hasChildren) for (const row of rows) {
       const path = row.category.slice(0, depth);
-      const key = JSON.stringify(path);
-      if (!buckets.has(key)) {
-        const topic = path.join("/");
-        const name = !trail.length ? nameOf(path) :
-          path.length === trail.length ? t("이 주제에 직접 기록", "Direct records") : path.at(-1);
-        buckets.set(key, { path, name, topic, rows: [], picks: [row], ...identity(topic) });
-      }
-      buckets.get(key).rows.push(row);
+      const topic = path.join("/");
+      const item = !trail.length ? grouping.root(row.category) :
+        { path, name: path.length === trail.length ? t("이 주제에 직접 기록", "Direct records") : path.at(-1),
+          topic, ...identity(topic) };
+      if (!buckets.has(item.topic)) buckets.set(item.topic, { ...item, rows: [], picks: [row] });
+      buckets.get(item.topic).rows.push(row);
     }
     groups = [...buckets.values()];
+    grouping.separate(groups);
     const months = [...new Set(dates.map((d) => d.slice(0, 7)))].slice(0, 12).reverse();
     data = { entries: rows, annual: true, month_counts: Object.fromEntries(months.map((m) => [m, 0])) };
-    const label = trail.length ? t("하위 주제", "Subtopics") : t("프로젝트", "Projects");
-    $("projects-label").textContent = label;
+    grouping.controls(true, !!trail.length);
     $("count").textContent = groups.length;
-    $("directory-title").textContent = trail.length ? t("하위 주제별 비중", "Subtopic shares") : t("프로젝트별 비중", "Project shares");
     $("panorama").hidden = $("area-choice").hidden = !groups.length;
     page.classList.toggle("leaf", !groups.length);
     $("no-entries").hidden = !!rows.length;
@@ -1302,7 +1325,7 @@ function createRecap(host) {
         tone(b, g);
         mark(badge, g);
         const info = el("span", "", null, b);
-        el("small", "", row.category.join(" / ").replace(/^Projects \/ /, ""), info);
+        el("small", "", [grouping.projectName(row.category), ...row.category.slice(2)].join(" / "), info);
         el("strong", "", row.title || row.date, info);
         el("time", "", row.date, b);
         b.onclick = () => readSource(row.source_id, row.title);
@@ -1328,6 +1351,8 @@ function createRecap(host) {
   };
   function clearResults() {
     dashboard.reset();
+    grouping.reset();
+    if ($("group-editor").open) $("group-editor").close();
     closeSource();
     for (const id of ["crumbs", "feed", "home-heading", "home-stats"]) $(id).replaceChildren();
     $("find-record").value = "";
@@ -1421,6 +1446,7 @@ function createRecap(host) {
     if (homeMode) return renderHome();
     translate();
     if (!data) return load(current, mode);
+    organize();
     fillProjects($("project").value);
     summary();
     render();

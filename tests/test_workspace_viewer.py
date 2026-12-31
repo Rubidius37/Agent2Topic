@@ -173,6 +173,26 @@ class WorkspaceViewerTests(unittest.TestCase):
                 tree_data = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(tree_data["status"], "ok")
 
+            prefs = dict(tree_data["grouping"], visibility=tree_data["visibility"])
+            prefs["groups"].append(dict(id="ga", name="Writing", shape=1, color=3))
+            request = urllib.request.Request(
+                base_url + "/api/groups", data=json.dumps(prefs).encode(),
+                headers={"Content-Type": "application/json", "Origin": base_url})
+            with self.assertRaises(urllib.error.HTTPError) as rejected:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(rejected.exception.code, 403)
+            request.add_header("X-A2T-Dashboard", "groups")
+            with urllib.request.urlopen(request, timeout=5) as resp:
+                self.assertEqual(json.load(resp)["grouping"]["revision"], 1)
+            with self.assertRaises(urllib.error.HTTPError) as stale:
+                urllib.request.urlopen(request, timeout=5)
+            self.assertEqual(stale.exception.code, 409)
+            with urllib.request.urlopen(base_url + "/api/tree", timeout=5) as resp:
+                self.assertEqual(json.load(resp)["grouping"]["groups"], prefs["groups"])
+            for asset in ("groups.css", "groups.js"):
+                with urllib.request.urlopen(base_url + "/" + asset, timeout=5) as resp:
+                    self.assertTrue(resp.read())
+
             # 2. GET /api/file
             with urllib.request.urlopen(
                 f"{base_url}/api/file?path=Daily_Logs/2026-10-18.md", timeout=5

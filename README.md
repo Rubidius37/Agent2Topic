@@ -264,7 +264,12 @@ The dashboard opens in your browser on an available local port. Use `a2t view` f
 ![Year view with activity, the letterbox and a project heatmap using fictional entries](assets/dashboard-en.png)
 
 - **Dashboard** shows records, active days, projects and your longest streak. Choose a month, quarter or year, or explore all time. Select a tile to drill into a project, then open a record to read the source.
+- **Manage groups** brings projects together under a goal or interest. Add a group, give it a name and click its symbol to change the icon and color. Drag projects onto groups or choose from the menus. Edit the display name in the project row. Suggestions appear when a single group matches category names and require your approval.
+  - Expand **Subtopics** to override a project for a particular branch. The most specific assignment wins. **Inherit** restores the parent assignment. **Ungrouped** clears membership even under a grouped parent. Deleting a group unassigns its members. Cancel or save the changes together.
+  - Saved groups open by default. Use **Groups** to explore a group, its projects, subtopics and sources. **Projects** uses the first two category levels. **Topics** uses the complete category path. Each record belongs to one group, and each date counts once per group in the active days view.
+  - Preferences stay in the workspace's local recording database. Logs, classification rules and source IDs remain unchanged. Display names provide no anonymization.
 - **My recaps** shows highlights for the topics you include. Switch between Heatmap, Cards and Kanban. **Documents** opens the searchable folder tree and the document outline.
+  - View past monthly, quarterly and annual candidates with your current groups. Highlight selection, the year-end film, saved drafts and exports retain their original projects.
 - **Year-end letters** keeps a count of the editions you have opened. Choose any year to replay it with your current permissions. A small reminder appears in December. When a new Rewind is ready, the sealed envelope takes the place of the letterbox. Open it December 20–31 to add it to your collection. Stories use records through December 20. Annual statistics include December 31.
 
 ![A new Rewind with previous years still available](assets/rewind-ready-en.png)

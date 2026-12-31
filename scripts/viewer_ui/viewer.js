@@ -712,6 +712,21 @@
   let homeRows = [];
   const recaps = createRecap({
     rows: () => homeRows,
+    grouping: () => state.grouping,
+    saveGroups: async (draft) => {
+      const response = await fetch("/api/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-A2T-Dashboard": "groups" },
+        body: JSON.stringify({ ...draft, visibility: visibilityRevision }),
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      const result = await response.json();
+      if (disconnected || result.visibility !== visibilityRevision) {
+        discardPrivateView();
+        throw new Error("409");
+      }
+      state.grouping = result.grouping;
+    },
     markdown: (text, path) => renderMarkdownToHtml(text, path, false, []),
     refresh: () => loadTree(true),
     documents() {
@@ -832,6 +847,7 @@
       if (selectDefault) state.lang = dashboardLanguage(data);
       state.sections = data.sections || [];
       homeRows = data.home || [];
+      state.grouping = data.grouping;
       state.defaultFile = data.default_file;
       state.reviewEntries = data.review_entries || [];
       if (!state.reviewEntries.length) state.reviewOnly = false;

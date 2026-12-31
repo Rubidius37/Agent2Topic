@@ -43,6 +43,7 @@ py-modules = [
     "rewind_edition",
     "rewind_player",
     "dashboard_launcher",
+    "dashboard_groups",
     "portfolio",
     "codex_hooks",
     "codex_rewind",

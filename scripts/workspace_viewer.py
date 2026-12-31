@@ -14,6 +14,7 @@ import time
 import urllib.parse
 import webbrowser
 import visibility
+import dashboard_groups
 import career_cases
 import rewind_edition
 import hierarchical_classifier as hc
@@ -309,6 +310,8 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         )
 
     stats = metadata.get("stats", {}) if isinstance(metadata, dict) else {}
+    rows = [row for sid, entry in metadata.get("entries", {}).items()
+            if (row := _home_row(state, sid, entry))]
 
     return {
         "status": "ok",
@@ -317,8 +320,8 @@ def build_workspace_tree(vault_dir, metadata_path=None):
         "default_file": default_file,
         "stats": stats,
         "review_entries": _review_entries(metadata, sections),
-        "home": [row for sid, entry in metadata.get("entries", {}).items()
-                 if (row := _home_row(state, sid, entry))],
+        "home": rows,
+        "grouping": dashboard_groups.preferences(vault_real, rows),
         "sections": sections,
     }
 
@@ -427,9 +430,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def read_json_payload(self):
+    def read_json_payload(self, limit=MAX_REQUEST_BYTES):
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > MAX_REQUEST_BYTES:
+        if length <= 0 or length > limit:
             raise ReviewError("Invalid request size.", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise ReviewError("Only JSON requests are allowed.", HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
@@ -478,9 +481,9 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.validate_request_security()
             if path in {"/", "/index.html", "/recap", "/documents"}:
                 self.send_static("index.html", "text/html; charset=utf-8")
-            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css"}:
+            elif path in {"/viewer.css", "/recap.css", "/wrapped.css", "/dashboard.css", "/letterbox.css", "/groups.css"}:
                 self.send_static(path[1:], "text/css; charset=utf-8")
-            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js"}:
+            elif path in {"/viewer.js", "/recap.js", "/wrapped.js", "/dashboard.js", "/dashboard-kit.js", "/groups.js"}:
                 self.send_static(path[1:], "text/javascript; charset=utf-8")
             elif path == "/a2t.svg":
                 self.send_static("a2t.svg", "image/svg+xml")
@@ -547,6 +550,23 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
             self.send_error_json(
                 ReviewError(f"Server error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
             )
+
+    def save_groups(self):
+        try:
+            if self.headers.get("X-A2T-Dashboard") != "groups":
+                raise ReviewError("Invalid dashboard request.", HTTPStatus.FORBIDDEN)
+            body = self.read_json_payload(512 * 1024)
+            index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir), "organizer_metadata.json")
+            metadata = load_metadata(index) if os.path.isfile(index) else {}
+            state = _access(self.vault_dir, metadata)
+            rows = [row for sid, entry in metadata.get("entries", {}).items()
+                    if (row := _home_row(state, sid, entry))]
+            version = state.revision + state.choices_version + state.cases_version
+            self.send_json(dashboard_groups.save(self.vault_dir, body, rows, version))
+        except ReviewError as exc:
+            self.send_error_json(exc)
+        except (ValueError, RuntimeError, OSError, RecursionError):
+            self.send_error_json(ReviewError("Could not save dashboard groups.", HTTPStatus.BAD_REQUEST))
 
     def open_edition(self):
         # A custom same-origin request is required. No URL, timer or GET opens an edition.
@@ -689,6 +709,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except ReviewError as exc:
             self.send_error_json(exc)
             return
+        if path == "/api/groups":
+            return self.save_groups()
         if path == "/api/rewind/open":
             return self.open_edition()
         if path == "/api/recap/export":

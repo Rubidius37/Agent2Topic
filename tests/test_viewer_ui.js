@@ -65,12 +65,13 @@ async function viewer(content, entries = [], file = "Daily_Logs/2026-01/2026-01-
       : url === "/api/recap/export" ? privacy.publicView || {cases: [], visibility: 0}
       : url === "/api/version" ? release : url === "/api/visibility"
       ? { visibility: privacy.revision } : url === "/api/tree"
-      ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0, home: privacy.home }
+      ? { status: "ok", language: "en", review_entries: entries, default_file: file, visibility: 0,
+          home: privacy.home, grouping: privacy.grouping }
       : url.startsWith("/api/source?id=") ? privacy.source(url)
       : url.startsWith("/api/recap?") ? (typeof privacy.recap === "function" ? privacy.recap(url) : privacy.recap)
       : { status: "ok", path: file, content },
   });
-  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "recap.js", "viewer.js"].map(
+  const js = ["dashboard-kit.js", "wrapped.js", "dashboard.js", "groups.js", "recap.js", "viewer.js"].map(
     file => fs.readFileSync(path.join(__dirname, "../scripts/viewer_ui", file), "utf8")
   ).join("\n");
   const window = new Element("window");
@@ -167,6 +168,62 @@ test("annual entry opens a film first, authenticates its end and skips safely", 
   ui["w-nav"].children[0].onclick();
   assert.equal(ui.wrapped.open, false);
   assert.equal(ui["w-body"].children.length,0);
+});
+
+function testHierarchy() {
+  const base = ["Projects", "Alpha"];
+  return {
+    grouping: {revision:1, groups:[{id:"ga",name:"Research",color:3,shape:6},{id:"gb",name:"Tools",color:1,shape:2}],
+      aliases:[{path:base,name:"Notebook"}], rules:[
+        {path:base,group:"ga"}, {path:[...base,"Build"],group:"gb"},
+        {path:[...base,"Build","Docs"],group:""}, {path:["Projects","Beta"],group:"ga"}]},
+    home:[base,[...base,"Build","Tests"],[...base,"Build","Docs"],["Projects","Beta"],["Projects","Gamma"]]
+      .map((category,i)=>({source_id:String(i),date:"2024-02-09",category,title:"Item " + i}))
+  };
+}
+
+test("group, project and topic maps assign each visible record once and keep direct overrides", async () => {
+  const ui = await viewer("", [], null, {}, testHierarchy());
+  const names = () => Array.from(ui.list.children, r => r.querySelector(".p-name").textContent);
+  assert.deepEqual(names(),["Research","Ungrouped","Tools"]);
+  assert.equal(ui["home-heading"].textContent,"Group map");
+  ui.list.children[0].onclick();
+  assert.deepEqual(names(),["Notebook","Beta"]);
+  ui.list.children[0].onclick();
+  assert.equal(ui["home-heading"].textContent,"Notebook");
+  assert.equal(ui.feed.querySelector(".records").children.length,1);
+  ui.crumbs.children[0].onclick();
+  ui["find-record"].value="tools";
+  ui["find-record"].oninput();
+  assert.deepEqual(names(),["Tools"]);
+  ui["find-record"].value="";
+  ui["by-project"].onclick();
+  assert.deepEqual(names(),["Notebook","Beta","Gamma"]);
+  ui["by-topic"].onclick();
+  assert.equal(names().length,5);
+  ui["by-group"].onclick();
+  ui.area.value = "days";
+  ui.area.onchange();
+  assert.equal(ui.list.children[0].children.at(-1).textContent, "33.3%");
+});
+
+test("recap grouping cannot add dashboard-only records or drop a selected group's candidates", async () => {
+  const opt = testHierarchy(), recap = boardData();
+  recap.entries = recap.entries.slice(0,2).map(row=>({...row,topic:"Projects/Alpha"}));
+  recap.candidate_count = 2;
+  const ui = await recapPage({...opt,recap,search:"?period=2024-02"});
+  assert.equal(ui.list.children.length,2);
+  ui.list.children[0].onclick();
+  assert.equal(ui.list.children.length,1);
+  assert.equal(ui.list.children[0].querySelector(".p-name").textContent,"Notebook");
+  ui.list.children[0].onclick();
+  assert.equal(ui.drawer.open,true);
+  ui.close.onclick();
+  ui["recap-trail"].children[0].onclick();
+  ui["by-project"].onclick();
+  assert.equal(ui.list.children.length,1);
+  ui["by-topic"].onclick();
+  assert.equal(ui.list.children.length,2);
 });
 
 test("home filters and drills down without opening the entire daily file", async () => {
