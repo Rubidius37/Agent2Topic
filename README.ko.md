@@ -38,8 +38,10 @@ flowchart TD
     D["주제별 문서 & 사전 검색 인덱스<br/>Workspace/Subject/ + organizer_metadata.json"]
     E["계층별 요약/상세 리뷰<br/>Workspace/Topic_Reviews/"]
     F["관련도순 검색과 원문 발췌<br/>a2t search --compact / a2t source --around ..."]
-    G["대시보드와 문서 뷰어<br/>a2t dashboard"]
+    G["대시보드·문서 뷰어·Agent Rewind<br/>a2t dashboard"]
+    H["에이전트 22종의 로컬 기록<br/>a2t import"]
 
+    H --> B
     A --> B
     B --> C
     C --> D
@@ -97,11 +99,14 @@ a2t dashboard
 ```
 
 - 소스 저장소에서는 Python 3.10 이상 가상환경에서 `python -m pip install ".[rewind]"`로 설치함.
-  - Python 3.10~3.13에서 압축된 Codex 로그를 미리 볼 때만 `rewind` 추가 패키지가 필요함.
+  - Python 3.10~3.13에서 Zstandard로 압축한 Codex 로그와 Zed 대화를 읽으려면 `rewind` 추가 패키지가 필요함.
+- 이미 사용하던 에이전트가 있으면 **기존 기록 가져오기**에서 22종의 로컬 기록을 한 번에 확인함.
+  - 저장 전에 프로젝트명과 주제별 분류 결과를 검토할 수 있음.
 - 첫 화면의 **에이전트 연결하기**에서 현재 일지의 경로가 포함된 명령을 확인함.
   - 기록을 허용할 프로젝트 폴더에서 명령을 실행함.
   - `a2t connect`는 Codex, Claude Code, Gemini CLI용 설정을 제공함.
-  - 다른 제품은 호스트의 이벤트를 `a2t agent-hook` 형식으로 변환하는 연동이 필요함.
+  - 그 밖의 제품은 실시간 기록을 위해 호스트 이벤트를 `a2t agent-hook` 형식으로 전달할 수 있음.
+  - 기존 로컬 기록을 가져올 때는 훅 설정이 필요 없음.
   - 연결한 모든 에이전트의 작업 결과가 같은 날짜별 일지에 쌓이며 여기서 주제별 문서와 월간·분기·연간 결산을 생성함.
   - 수동 일지는 **첫 기록 남기기**로 시작하며 결산 포함 여부는 저장 후 직접 결정함.
 - `a2t rewind` 또는 `a2t rewind --year 2026`으로 통합 일지의 연간 결산을 열 수 있음.
@@ -112,6 +117,52 @@ a2t dashboard
   - 세션·주제의 제외 설정이 우선함.
   - 범위 변경 시 자동 생성한 초안은 초기화되며 공개본은 다시 승인해야 함.
   - 문서 뷰어인 `a2t view`에서는 첫 기록 작성과 결산 범위 변경 기능을 제공하지 않음.
+
+#### 기존 로컬 기록을 일지로 가져오기
+
+1. **기존 기록 가져오기**에서 수집 범위를 선택함.
+   - 기본값인 **업무**는 업무 요청만 선별함.
+   - 일상 주제도 포함하려면 별도의 빈 작업공간에서 **개인 포함**을 선택함.
+   - 첫 가져오기 후 일지의 범위가 고정되며 개인 포함을 선택하면 수집 보호도 활성화됨.
+2. 연도 또는 **모든 연도**를 선택하고 **가져올 기록 미리보기**를 누름.
+   - 에이전트를 하나씩 선택할 필요 없이 이 기기의 지원 로그를 함께 읽음.
+   - 작업 폴더 이름이 프로젝트명으로 남거나 개인정보 필터가 일부 내용을 놓칠 수 있으므로 에이전트별 건수와 주제 경로를 확인함.
+3. 미리보기 후 15분 이내에 가져오기를 확정하면 날짜별 일지와 누락된 분류 규칙을 추가하고 주제별 문서와 검색 색인을 갱신함.
+   - 완료 화면에서 **일지 보기** 또는 최근 연도 결산을 선택함.
+   - 월간·분기·연간 결산 모두 같은 일지를 기준으로 집계함.
+
+- 같은 에이전트·세션·현지 날짜·주제의 사용자 요청을 활동 한 건으로 묶음.
+  - 에이전트명과 활동 시각, 기존 규칙과 정해진 어휘로 분류한 주제를 기록함.
+  - 대화 본문을 저장하지 않으며 작업 완료 여부는 미확인으로 표시함.
+  - 다시 실행하면 이미 가져온 활동은 건너뜀.
+
+| 로컬 기록 형식 | 지원 에이전트 |
+| --- | --- |
+| 세션 파일·대화 로그·편집기 작업 기록 | Codex, Claude Code, Gemini CLI, Antigravity, Cline, Roo Code, GitHub Copilot(VS Code 및 CLI), Amp, Factory Droid, Aider, Pi, Qwen Code, Kimi CLI, Windsurf, Grok Build |
+| SQLite 또는 파일과 데이터베이스를 함께 사용 | Cursor, OpenCode, Kilo Code, Crush, Goose, Zed, Kiro CLI |
+
+- 지원 경로와 형식이 일치하는 로컬 기록만 읽음.
+  - 시각이 없는 기록이나 지원하지 않는 버전, SQLite 쓰기 전 로그(WAL)에만 남은 최신 변경분은 누락될 수 있음.
+  - 복사본을 사용할 때는 원본 앱을 종료한 뒤 복사하는 것이 좋음.
+
+**터미널에서 가져오기**
+
+- 첫 명령으로 미리본 뒤 출력된 확인 코드를 `TOKEN` 자리에 넣고 같은 옵션으로 실행함.
+
+```sh
+a2t import --year 2026
+a2t import --year 2026 --confirm TOKEN
+a2t rewind --year 2026
+```
+
+- `--year`를 생략하면 모든 연도를 확인하며 `--include-archived`를 추가하면 Codex 보관 세션도 포함함.
+- `--home DIR`로 `.codex`, `.claude` 등이 들어 있는 사용자 폴더 복사본만 확인할 수 있음.
+  - Codex 복사본만 확인하려면 `--codex-home DIR`로 `sessions/`가 들어 있는 폴더를 지정함.
+- 개인용 일지는 `a2t --vault-dir ./Personal import --mode personal`로 미리보고 확정할 때도 같은 작업공간과 옵션을 사용함.
+- 보호된 일지에는 허용한 프로젝트 폴더와 기존 주제 경로, 수집 일시 중지 및 차단 설정이 적용됨.
+  - 프로젝트 폴더에서 실제 주제 경로로 바꿔 `a2t policy allow --project . --path "Projects/Alpha"`를 실행함.
+- 이후 `a2t import --sync`를 실행하면 **명시적으로 허용한 프로젝트와 주제 범위**의 새 활동만 미리보기 없이 저장함.
+  - 한 번 실행되며 훅이나 예약 작업은 설치하지 않음.
 
 #### 일지가 없을 때 기존 세션 미리보기
 
@@ -752,8 +803,9 @@ a2t recap schedule disable
 
 | 명령어 | 설명 |
 | :--- | :--- |
+| `a2t import [--year YYYY] [--include-archived] [--json]` | 22종의 로컬 기록을 미리보고 `--confirm TOKEN`으로 확정함. 보호된 일지에서 `--sync`로 허용 범위의 새 기록을 가져옴 |
 | `a2t rewind [--year YYYY] [--no-browser] [--port PORT]` | 통합 일지의 연간 결산을 열고 `--sessions`로 기존 세션을 별도 미리보기함 |
-| `a2t connect [--json]` | 공통 작업공간의 훅 설정 예시를 출력함 |
+| `a2t connect [--json]` | 지원하는 로컬 기록 출처와 현재 작업공간의 가져오기 명령, 훅 설정을 출력함 |
 | `a2t init [--here] [--mode MODE] [--json]` | `Workspace/Daily_Logs/`, `attachments/`, `Classification_Rules.md` 초기 생성. `work` 또는 `personal`을 지정하면 수집 보호를 적용함 |
 | `a2t update [--incremental] [--dry-run \| --rebuild-ids] [--json]` | Python 분류기를 실행하여 `Subject/`, `Topic_Reviews/`, 검색 색인 갱신 |
 | `a2t rules [--compact --query "Alpha"] [--json]` | 전체 분류 규칙 조회 또는 경량 모드에서 말단 경로 검색 |

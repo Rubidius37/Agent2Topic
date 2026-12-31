@@ -33,6 +33,10 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
     close.setAttribute("aria-label", t("닫기", "Close"));
     const content = el("div", "start-content", null, panel);
     if (!panel.open) panel.showModal();
+    else {
+      h.tabIndex = -1;
+      h.focus({preventScroll: true});
+    }
     return content;
   }
   function info(parent, text) {
@@ -101,12 +105,18 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
     cli(project, 'rule-add --path "Projects/Sample Project/Testing/Verification"');
     info(project, t("현재 폴더에서 기록할 수 있는 주제 범위를 지정하세요.", "Allow this folder to record under your chosen topic."));
     cli(project, 'policy allow --project . --path "Projects/Sample Project"');
-    const agents = step(3, t("에이전트 설정 연결", "Connect your agents"));
+    const agents = step(3, t("로컬 기록 동기화와 실시간 연결", "Sync history and connect live hooks"));
+    info(agents, t("22종의 로컬 기록을 함께 확인해요. 첫 명령으로 미리 본 뒤 두 번째 명령을 실행하면 허용한 프로젝트와 주제에 새 활동만 바로 저장해요.",
+      "Check local history from 22 agents together. Use the first command to preview. The second saves new activities for allowed projects and topics immediately."));
+    cli(agents, "import");
+    cli(agents, "import --sync");
+    info(agents, t("동기화는 실행할 때만 작동해요. 작업 직후 기록하려면 아래에서 훅을 연결하세요.",
+      "Sync runs on demand. To record as you work, connect live hooks below."));
     info(agents, t("connect는 설정 예시만 출력해요. Codex, Claude Code, Gemini CLI 중 사용하는 제품의 예시를 기존 설정에 합치세요.",
       "connect prints examples without changing files. Merge the snippets you need into your Codex, Claude Code or Gemini CLI settings."));
     cli(agents, "connect");
-    info(agents, t("다른 에이전트는 출력된 공통 어댑터(a2t agent-hook --agent <id>)를 사용하세요. <id>를 에이전트 이름으로 바꾸고 표준 입력으로 JSON 이벤트를 보내세요.",
-      "For other agents, use the printed adapter (a2t agent-hook --agent <id>). Replace <id> with the agent name and send JSON events on standard input."));
+    info(agents, t("다른 에이전트에서 실시간 이벤트를 전달하려면 a2t agent-hook --agent <id>의 <id>를 에이전트 이름으로 바꾸고 표준 입력으로 JSON 이벤트를 보내세요.",
+      "Other hosts can send live JSON events on standard input to a2t agent-hook --agent <id>. Replace <id> with the agent name."));
     const check = step(4, t("첫 작업 후 기록 확인", "Check your first task"));
     info(check, t("연결한 에이전트로 작업을 마친 뒤 기록 수를 확인하세요.", "After a task with a connected agent, check the entry count."));
     cli(check, "status --compact");
@@ -119,6 +129,200 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
       "Preview session starts from local logs. They are counted separately from your journal recap."));
     cli(body, "rewind --sessions");
   }
+  const agentNames = {
+    codex: "Codex", claude: "Claude Code", gemini: "Gemini CLI", antigravity: "Antigravity",
+    cursor: "Cursor", opencode: "OpenCode", cline: "Cline", "roo-code": "Roo Code",
+    "kilo-code": "Kilo Code", "github-copilot": "GitHub Copilot", amp: "Amp",
+    "factory-droid": "Factory Droid", aider: "Aider", pi: "Pi", crush: "Crush", goose: "Goose",
+    "qwen-code": "Qwen Code", kimi: "Kimi CLI", windsurf: "Windsurf", zed: "Zed",
+    "grok-build": "Grok Build", "kiro-cli": "Kiro CLI"
+  };
+  const agentName = id => Object.hasOwn(agentNames, id) ? agentNames[id] : id;
+  let historyBusy = false;
+  async function historyRequest(step, payload) {
+    const res = await fetch("/api/history/" + step, {
+      method: "POST", headers: {"Content-Type": "application/json", "X-A2T-Dashboard": "onboarding"},
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw Error();
+    const result = await res.json();
+    if (result.status !== "ok" && !(step === "apply" && result.status === "saved")) throw Error();
+    return result;
+  }
+  function historySetup(options = {}) {
+    if (!config()?.actions) return;
+    if (savedPendingIndex) return indexHelp(true);
+    const body = show(t("기존 기록 가져오기", "Import agent history"));
+    if (historyBusy) {
+      info(body, t("이전 검색을 마치고 있어요. 잠시 후 다시 열어 주세요.", "A scan is finishing. Reopen this window in a moment."));
+      return;
+    }
+    const sources = el("details", "history-sources", null, body);
+    el("summary", "", t("이 기기에서 찾는 에이전트 22종", "22 agents we can check on this device"), sources);
+    info(sources, Object.values(agentNames).join(" · "));
+    info(body, t("미리보기를 누르면 로컬 로그를 읽고 날짜와 주제별로 정리해요. 가져오기를 확인하기 전에는 일지에 저장하지 않아요.",
+      "Preview reads local history and groups activity by day and topic. Nothing is added to your journal until you confirm."));
+    const fixed = config().import_mode;
+    const choices = el("div", "history-choices", null, body);
+    const selected = fixed || options.mode || "work";
+    const modes = el("div", "history-modes", null, choices);
+    for (const [id, title, hint] of [
+      ["work", t("업무", "Work"), t("업무 요청만 선별", "Work requests only")],
+      ["personal", t("개인 포함", "Personal"), t("일상 주제도 포함", "Include everyday topics")]
+    ]) {
+      const label = el("label", "", null, modes);
+      const radio = el("input", "", null, label);
+      radio.type = "radio";
+      radio.id = "history-" + id;
+      radio.name = "history-mode";
+      radio.value = id;
+      radio.disabled = !!fixed;
+      radio.checked = id === selected;
+      const copy = el("span", "", null, label);
+      el("strong", "", title, copy);
+      el("small", "", hint, copy);
+    }
+    info(choices, fixed
+      ? t("현재 작업공간의 수집 범위와 차단 설정이 적용돼요.", "Your workspace sets the scope. Existing blocks still apply.")
+      : t("첫 가져오기 후 이 일지의 범위가 고정돼요. ‘개인 포함’을 선택하면 개인용 수집 보호가 켜져요.",
+        "Your first import sets the scope for this journal. Personal enables protected recording for personal use."));
+    const filters = el("div", "history-filters", null, choices);
+    const year = el("select", "", null, filters);
+    year.id = "history-year";
+    year.setAttribute("aria-label", t("연도", "Year"));
+    el("option", "", t("모든 연도", "All years"), year).value = "";
+    for (let y = new Date().getFullYear(); y >= 2000; --y) el("option", "", String(y), year).value = String(y);
+    year.value = options.year || "";
+    const label = el("label", "", null, filters);
+    const archive = el("input", "", null, label);
+    archive.id = "history-archived";
+    archive.type = "checkbox";
+    archive.checked = !!options.archived;
+    el("span", "", t("Codex 보관 세션 포함", "Include archived Codex sessions"), label);
+    const progress = el("p", "start-info", "", body);
+    progress.id = "history-progress";
+    progress.setAttribute("role", "status");
+    const scan = action(body, t("가져올 기록 미리보기", "Preview records"), async () => {
+      if (historyBusy || !config()?.actions) return;
+      const settings = {mode: fixed || modes.querySelector(":checked").value,
+        year: year.value ? Number(year.value) : null, archived: archive.checked};
+      historyBusy = scan.disabled = choices.inert = true;
+      scan.setAttribute("aria-busy", "true");
+      progress.textContent = t("기록을 찾고 있어요. 몇 분 걸릴 수 있어요. 닫으면 저장하지 않아요.",
+        "Scanning may take several minutes. Close this window to leave without saving.");
+      try {
+        const data = await historyRequest("preview", settings);
+        if (panel.open && panel.contains(body)) historyPreview(data, settings);
+      } catch {
+        progress.textContent = t("기록을 읽지 못했어요. 작업공간과 수집 설정을 확인한 뒤 다시 시도하세요.",
+          "Could not read history. Check the workspace and recording settings, then try again.");
+      } finally {
+        scan.setAttribute("aria-busy", "false");
+        historyBusy = scan.disabled = choices.inert = false;
+      }
+    });
+    scan.id = "history-preview";
+    icon(scan, "search");
+  }
+
+  function historyPreview(data, settings) {
+    const body = show(t("가져올 기록 확인", "Review your import"));
+    body.id = "history-result";
+    const n = value => value.toLocaleString();
+    const agents = Object.entries(data.agents).filter(([, count]) => count > 0).sort((a,b) => b[1] - a[1]);
+    const hasRecords = data.count > 0 && data.token;
+    if (hasRecords) {
+      const mode = settings.mode === "personal" ? t("개인 포함", "Personal") : t("업무", "Work");
+      el("strong", "", mode + " · " + data.years.join(", "), body);
+      const stats = el("div", "history-stats", null, body);
+      for (const [value, title] of [[data.count, t("새 기록", "New records")],
+          [data.days, t("기록일", "Days")], [agents.length, t("에이전트", "Agents")]]) {
+        const stat = el("div", "", null, stats);
+        el("strong", "", n(value), stat);
+        el("small", "", title, stat);
+      }
+      info(body, agents.map(([id, count]) => agentName(id) + " " + n(count)).join(" · "));
+      const topics = el("div", "history-topics", null, body);
+      topics.id = "history-topics";
+      topics.tabIndex = 0;
+      topics.setAttribute("aria-label", t("분류할 주제", "Topics"));
+      for (const entry of data.topics) {
+        const row = el("div", "", null, topics);
+        el("span", "", entry.path.split("/").join(" / "), row);
+        el("strong", "", n(entry.count), row);
+      }
+      info(body, t("프로젝트명에는 작업 폴더 이름이 쓰일 수 있어요. 대화 원문은 옮기지 않아요. 에이전트·세션·날짜·주제별로 활동 요약을 한 건씩 저장하고 결산에 포함해요. 성과는 직접 확인해야 해요.",
+        "Project names may use folder names. No transcripts are copied. Each agent, session, day and topic combination adds one activity summary to the journal and recaps. Achievements need your review."));
+    } else {
+      el("h3", "", t("새로 가져올 기록이 없어요", "No new records to import"), body);
+      info(body, t("다른 연도를 확인하거나 이 기기에 에이전트 기록이 저장돼 있는지 살펴보세요.",
+        "Try another year or check that this device contains local agent history."));
+    }
+    const reasons = {
+      policy: t("수집 정책에 따라 제외됨. 보호된 작업공간에서는 프로젝트와 주제 허용 범위를 확인하세요.",
+        "Excluded by policy. In protected workspaces check project and topic permissions."),
+      duplicate: t("이미 가져온 기록", "Already imported"),
+      filtered: t("선택한 범위 또는 개인정보 필터로 제외됨", "Outside the selected scope or filtered for privacy"),
+      compressed: t("압축 로그를 읽으려면 rewind 추가 패키지가 필요해요.", "Install the rewind extra to read compressed logs."),
+      unreadable: t("읽을 수 없는 파일", "Unreadable files"),
+      unsupported: t("지원하지 않는 형식", "Unsupported formats"),
+      missing_date: t("날짜를 확인할 수 없음", "Missing dates")
+    };
+    const issues = [...Object.entries(data.skipped), ...Object.entries(data.warnings)].filter(([, count]) => count > 0);
+    if (issues.length) {
+      const details = el("details", "history-sources", null, body);
+      details.open = !hasRecords;
+      el("summary", "", t("건너뛴 항목과 주의사항", "Skipped items and warnings"), details);
+      for (const [key, count] of issues)
+        info(details, n(count) + " · " + (Object.hasOwn(reasons, key) ? reasons[key] : t("기타 제외 항목", "Other exclusions")));
+    }
+    const footer = el("div", "history-footer", null, panel);
+    action(footer, t("범위 변경", "Change scope"), () => historySetup(settings), "soft").id = "history-change";
+    action(footer, t("취소", "Cancel"), () => panel.close(), "soft").id = "history-cancel";
+    if (hasRecords) {
+      const apply = action(footer, t(n(data.count) + "건 가져오기", "Import " + n(data.count)), async () => {
+        if (historyBusy || !config()?.actions) return;
+        historyBusy = panel.inert = true;
+        panel.oncancel = e => e.preventDefault();
+        apply.setAttribute("aria-busy", "true");
+        apply.textContent = t("저장 중…", "Saving…");
+        try {
+          const result = await historyRequest("apply", {token: data.token});
+          if (!panel.open || !panel.contains(body)) return;
+          if (result.status === "saved") {
+            savedPendingIndex = true;
+            return indexHelp(true);
+          }
+          const done = show(t("가져오기 완료", "Import complete"));
+          info(done, t("일지에 활동 요약 " + n(result.count) + "건을 추가했어요.",
+            result.count === 1 ? "Added one activity summary to your journal."
+              : "Added " + n(result.count) + " activity summaries to your journal."));
+          panel.addEventListener("close", () => {
+            if (!panel.open && panel.contains(done)) window.location.reload();
+          }, {once: true});
+          const latest = Math.max(...result.years);
+          if (Number.isInteger(latest)) {
+            action(done, t(latest + "년 결산 보기", "View " + latest + " recap"),
+              () => window.location.assign(localizedPath("/recap?period=" + latest))).id = "history-recap";
+          }
+          action(done, t("일지 보기", "View journal"),
+            () => window.location.assign(localizedPath("/")), "soft").id = "history-journal";
+        } catch {
+          if (!panel.open || !panel.contains(body)) return;
+          const retry = show(t("가져오기 확인 필요", "Check your import"));
+          info(retry, t("기록이나 수집 정책이 바뀌었거나 미리보기가 만료됐을 수 있어요. 대시보드를 새로고침해 저장된 기록을 확인하고 다시 미리 보세요.",
+            "The history or policy may have changed, or the preview expired. Refresh to check saved records before previewing again."));
+          action(retry, t("새로고침", "Refresh"), () => window.location.reload());
+        } finally {
+          historyBusy = panel.inert = false;
+          panel.oncancel = null;
+          if (panel.open) $("setup-title").focus({preventScroll: true});
+        }
+      });
+      apply.id = "history-apply";
+    }
+  }
+
   async function save(path, value, button, feedback) {
     if (button.disabled) return;
     let retry = false;
@@ -297,6 +501,11 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
       action(actions, t("에이전트 연결하기", "Connect agents"), connectAgents);
     go.id = missing ? "index-help" : "connect-agents";
     icon(go, "arrow");
+    if (config().actions) {
+      const button = action(actions, t("기존 기록 가져오기", "Import agent history"), () => historySetup(), "import-button");
+      button.id = "import-history";
+      icon(button, "library");
+    }
     const preview = action(actions, t("기존 로그로 세션 미리보기", "Preview past sessions"), goRewind, "session-preview");
     preview.id = "start-rewind";
     icon(preview, "play");
@@ -413,12 +622,11 @@ function createWelcome({ $, el, icon, t, host, matchesPeriod, fullLabel, selectP
       fn = () => scope(period);
     }
     if (report?.record_count && report.agent_counts) {
-      const names = {codex:"Codex", claude:"Claude Code", gemini:"Gemini CLI", opencode:"OpenCode", cursor:"Cursor"};
       const counts = Object.entries(report.agent_counts).sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       if (counts.length > 4)
         text += t("  ·  에이전트 " + counts.length + "개", "  ·  " + counts.length + " agents");
       else if (counts.length)
-        text += "  ·  " + counts.map(([id, n]) => (Object.hasOwn(names, id) ? names[id] : id) + " " + n).join("  ·  ");
+        text += "  ·  " + counts.map(([id, n]) => agentName(id) + " " + n).join("  ·  ");
     }
     info(hint, text);
     action(hint, label, fn, "soft").id = "manage-scope";

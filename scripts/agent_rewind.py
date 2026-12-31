@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 import io
@@ -190,7 +190,12 @@ def _lines(stream, *, skip_oversized=False):
 
 def _requests(stream):
     """Codex user events only. Ignore injected role=user context."""
-    for line in _lines(stream, skip_oversized=True):
+    for _, prompt in codex_prompts(_lines(stream, skip_oversized=True)):
+        yield prompt
+
+
+def codex_prompts(lines):
+    for line in lines:
         if b'"event_msg"' not in line or not (b'"UserMessage"' in line or b'"user_message"' in line):
             continue
         event = json.loads(line)
@@ -200,8 +205,8 @@ def _requests(stream):
         if not isinstance(payload, dict):
             continue
         if payload.get("type") == "user_message":
-            if not payload.get("images") and not payload.get("local_images"):
-                yield payload.get("message")
+            if not payload.get("images") and not payload.get("local_images") and not payload.get("attachments"):
+                yield event, payload.get("message")
             continue
         item = payload.get("item")
         if (payload.get("type") != "item_completed" or not isinstance(item, dict)
@@ -212,7 +217,7 @@ def _requests(stream):
                 isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
                 for p in parts):
             continue
-        yield "\n".join(p["text"] for p in parts)
+        yield event, "\n".join(p["text"] for p in parts)
 
 
 def _events(stream):
@@ -316,7 +321,7 @@ def _user_text(content, agent):
     return text
 
 
-def _claude_requests(first, events):
+def claude_prompts(first, events):
     for event in chain((first,), events):
         if (event.get("type") != "user" or event.get("isMeta") or event.get("isCompactSummary")
                 or event.get("isSidechain") or event.get("agentId") or event.get("toolUseResult")
@@ -327,10 +332,15 @@ def _claude_requests(first, events):
             continue
         message = event.get("message")
         if isinstance(message, dict) and message.get("role") == "user":
-            yield _user_text(message.get("content"), "claude")
+            yield event, _user_text(message.get("content"), "claude")
 
 
-def _gemini_requests(stream, current):
+def _claude_requests(first, events):
+    for _, prompt in claude_prompts(first, events):
+        yield prompt
+
+
+def gemini_prompts(stream, current, *, lines=None):
     if current.source.suffix == ".json":
         stream.seek(0)
         raw = stream.read(16 * HEADER_LIMIT + 1)
@@ -342,13 +352,18 @@ def _gemini_requests(stream, current):
         messages = document.get("messages")
         if not isinstance(messages, list):
             return
-        events = (m for m in messages[:1024] if isinstance(m, dict))
+        events = (m for m in (messages[:1024] if lines is None else messages) if isinstance(m, dict))
     else:
-        events = _events(stream)
+        events = _events(stream) if lines is None else lines
     for event in events:
         if (event.get("type") == "user" and not event.get("isMeta")
                 and not event.get("attachments") and not event.get("images")):
-            yield _user_text(event.get("content"), "gemini")
+            yield event, _user_text(event.get("content"), "gemini")
+
+
+def _gemini_requests(stream, current):
+    for _, prompt in gemini_prompts(stream, current):
+        yield prompt
 
 
 def screen(sessions, vault, mode, *, excluded_topics=()):
@@ -406,9 +421,10 @@ if zstd is not None:
     READ_ERRORS += (zstd.ZstdError,)
 
 
-def scan(home, archived=False, *, agent="codex"):
+def scan(home, archived=False, *, agent="codex", fragments=False):
     """Return only session dates, project keys and opaque policy references."""
     counts = Counter()
+    parts = []
     sessions = {}
     by_ref = {}
     if agent not in SOURCES:
@@ -427,6 +443,8 @@ def scan(home, archived=False, *, agent="codex"):
             if session is None:
                 counts["noninteractive"] += 1
                 continue
+            if fragments:
+                parts.append(session)
             # Keep every known ID for policy matching even when duplicate headers disagree.
             matches = {by_ref[ref] for ref in session.refs if ref in by_ref}
             for duplicate in sorted(matches):
@@ -441,6 +459,11 @@ def scan(home, archived=False, *, agent="codex"):
                 by_ref[ref] = key
         except READ_ERRORS:
             counts["invalid"] += 1
+    if fragments:
+        # A thread may span distinct rollouts or aliases. Keep all local
+        # fragments but share the canonical session and all block references.
+        parts = [replace(part, refs=sessions[by_ref[part.refs[0]]].refs) for part in parts]
+        return parts, dict(counts)
     return list(sessions.values()), dict(counts)
 
 

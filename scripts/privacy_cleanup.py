@@ -339,6 +339,10 @@ def begin(db, inv, job, topic):
                 if policy._table(db, "codex_turns"):
                     db.execute("DELETE FROM codex_turns WHERE task=? OR receipt=?", (task, task))
             db.execute("DELETE FROM recordings WHERE source_id=?", (sid,))
+            if policy._table(db, "history_imports"):
+                # Keep only the opaque deduplication key to prevent a future rescan
+                # silently bringing the erased activity back.
+                db.execute("UPDATE history_imports SET source_id=NULL, origin=NULL WHERE source_id=?", (sid,))
             db.execute("DELETE FROM privacy_rules WHERE kind='source' AND ref=?", (sid,))
             if inv.state.config:
                 db.execute("DELETE FROM collection_origins WHERE source_id=?", (sid,))

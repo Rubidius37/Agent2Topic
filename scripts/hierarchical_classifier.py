@@ -219,9 +219,12 @@ class RuleTree:
 
 
 def parse_rules_from_markdown(rules_filepath):
-    tree = RuleTree()
     with open(rules_filepath, "r", encoding="utf-8") as file_obj:
-        lines = file_obj.readlines()
+        return parse_rule_lines(file_obj)
+
+
+def parse_rule_lines(lines):
+    tree = RuleTree()
 
     inherited = [""] * CATEGORY_LEVELS
     for line_number, raw_line in enumerate(lines, 1):
@@ -1747,7 +1750,7 @@ def _main_unlocked(argv=None, *, privacy_cleanup=False):
     except (OSError, RuntimeError):
         print("Collection policy unavailable. Classification stopped.")
         return 2
-    if (suspended or visibility.config or visibility.choices or visibility.retired) and args.rebuild_source_ids:
+    if (suspended or visibility.config or visibility.choices or visibility.retired or visibility.origins) and args.rebuild_source_ids:
         print("Cannot replace source IDs used by collection and privacy settings.")
         return 2
     new_indexes = build_id_indexes(previous_metadata)

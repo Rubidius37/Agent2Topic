@@ -342,6 +342,8 @@ def build_workspace_tree(vault_dir, metadata_path=None, *, local=False):
                       indexed=indexed,
                       in_scope=any(row["eligible"] for row in rows))
     if local:
+        from import_history import fixed_mode
+        onboarding["import_mode"] = fixed_mode(Path(vault_real), state)
         onboarding.update(_local_cli(vault_real))
         if indexed:
             onboarding["scope_revision"] = dashboard_scope.revision(entries)
@@ -429,7 +431,10 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
                         self.server.preview = rewind_preview.Preview(None, self.vault_dir, str(date.today().year))
                 return rewind_preview.respond_preview(self, self.server.preview, path.removeprefix("/agent-rewind"))
             index = os.path.join(resolve_workspace_state_dir(SCRIPT_DIR, self.vault_dir), "organizer_metadata.json")
-            if path == "/api/first-record":
+            if path in {"/api/history/preview", "/api/history/apply"}:
+                from import_history import dashboard
+                result = dashboard(self.server, self.vault_dir, path, self.read_json_payload(2048))
+            elif path == "/api/first-record":
                 from dashboard_start import first_record
                 result = first_record(self.vault_dir, index, self.read_json_payload(32 * 1024))
             else:
@@ -812,7 +817,8 @@ class WorkspaceViewerHandler(BaseHTTPRequestHandler):
         except ReviewError as exc:
             self.send_error_json(exc)
             return
-        if path in {"/api/first-record", "/api/recap/scope", "/agent-rewind/options",
+        if path in {"/api/history/preview", "/api/history/apply",
+                    "/api/first-record", "/api/recap/scope", "/agent-rewind/options",
                     "/agent-rewind/catalog", "/agent-rewind/play"}:
             return self.dashboard_post(path)
         if path == "/api/groups":
@@ -892,6 +898,8 @@ def main(argv=None, *, version=None):
     server.dashboard_actions = args.dashboard
     server.preview = None
     server.preview_lock = threading.Lock()
+    server.history_lock = threading.Lock()
+    server.history_plan = None
     server.app_version = None if args.no_update_check else version
 
     url = f"http://127.0.0.1:{server.server_port}"

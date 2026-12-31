@@ -38,8 +38,10 @@ flowchart TD
     D["Subject Documents & Pre-Built Index<br/>Workspace/Subject/ + organizer_metadata.json"]
     E["Bounded Topic Reviews<br/>Workspace/Topic_Reviews/"]
     F["Ranked search and source excerpts<br/>a2t search --compact / a2t source --around ..."]
-    G["Local dashboard and document reader<br/>a2t dashboard"]
+    G["Local dashboard, document reader and Agent Rewind<br/>a2t dashboard"]
+    H["Local history from 22 agents<br/>a2t import"]
 
+    H --> B
     A --> B
     B --> C
     C --> D
@@ -85,11 +87,40 @@ python -m pip install "agent2topic[rewind]"
 a2t dashboard
 ```
 
-- From a source checkout, install with `python -m pip install ".[rewind]"`. A2T needs Python 3.10+. The extra adds support for compressed Codex logs on Python 3.10–3.13.
+- From a source checkout, install with `python -m pip install ".[rewind]"`. A2T needs Python 3.10+. The extra adds support for Zstandard-compressed Codex logs and Zed threads on Python 3.10–3.13.
+- Already have local history? Choose **Import agent history** to bring activity from 22 supported agents into the same journal. You can review the proposed topics before saving.
 - On a fresh dashboard, choose **Connect agents** for commands with the exact workspace path. Run them from the project you want to allow. Use **Write your first entry** for a manual journal. Saving that first entry leaves it out of recaps until you include it.
-- `a2t connect` provides hook settings for Codex, Claude Code and Gemini CLI. Other hosts need an integration that maps their events to `a2t agent-hook`. Every connected agent contributes work summaries to the same daily logs. A2T builds topic pages and monthly, quarterly and annual recaps from those logs.
+- For live recording, `a2t connect` provides hook settings for Codex, Claude Code and Gemini CLI. Other hosts can map events to `a2t agent-hook`. Local history import works independently of hooks.
 - Use `a2t rewind` or `a2t rewind --year 2026` to open that journal's annual page. No agent selection or session scan is needed. First open a letter on December 20–31. Replay opened years at any time. The story covers eligible work through December 20 and annual statistics run through December 31.
 - Use **Recap settings** on the local dashboard to include or exclude individual records. Session and topic exclusions take priority. Changing scope clears generated drafts and requires renewed approval for public output. Use `a2t view` for the document reader without the onboarding write controls.
+
+#### Import existing history into the journal
+
+1. In **Import agent history**, choose **Work** (default) for work requests. To include everyday topics, choose **Personal** in a separate empty workspace. The first import fixes the journal's mode. Personal also enables protected recording.
+2. Choose a year or leave **All years** selected. **Preview records** scans known local stores together. Check the agents, counts, proposed project names and topic paths. A project name can come from a working folder. Privacy filters can miss personal details.
+3. Confirm within 15 minutes to add daily entries and any missing topic rules. A2T rebuilds the topic documents and index. Choose **View journal** or open the latest year's recap. Monthly, quarterly and annual recaps use the same journal.
+
+Each activity groups eligible user requests by agent, session, local date and topic. A2T saves the agent, time range and topic labels from local rules and a fixed vocabulary. It leaves out conversation text and marks completion as unverified. Repeating an import skips groups already saved.
+
+| Local history | Supported agents |
+| --- | --- |
+| Session files, chat logs or editor tasks | Codex, Claude Code, Gemini CLI, Antigravity, Cline, Roo Code, GitHub Copilot (VS Code and CLI), Amp, Factory Droid, Aider, Pi, Qwen Code, Kimi CLI, Windsurf, Grok Build |
+| SQLite or a mix of files and databases | Cursor, OpenCode, Kilo Code, Crush, Goose, Zed, Kiro CLI |
+
+Only recognized local formats and locations are read. Missing timestamps, unsupported versions and recent changes still in a SQLite write-ahead log may leave gaps. Close the source app before copying its history.
+
+**From the terminal**, run the first command to preview. Replace `TOKEN` with the value printed for that preview and repeat the same options to save.
+
+```sh
+a2t import --year 2026
+a2t import --year 2026 --confirm TOKEN
+a2t rewind --year 2026
+```
+
+- Omit `--year` for all local dates. Add `--include-archived` for archived Codex sessions. Use `--home DIR` for an isolated profile copy containing folders such as `.codex` and `.claude`, or `--codex-home DIR` for just a Codex copy containing `sessions/`.
+- For a separate Personal journal, start with `a2t --vault-dir ./Personal import --mode personal`. Keep the same vault and options when confirming.
+- In a protected journal, imports respect allowed project folders and existing topic paths, pauses and blocks. From the project folder, use `a2t policy allow --project . --path "Projects/Alpha"` with your own existing topic. See the workspace examples below.
+- For subsequent runs, `a2t import --sync` saves new groups without a preview **only for explicitly allowed project and topic pairs**. It runs once. It does not install hooks or schedule future scans.
 
 #### Preview past sessions before you have a journal
 
@@ -479,8 +510,9 @@ a2t recap schedule disable
 
 | Subcommand | Example | Description |
 | :--- | :--- | :--- |
+| `import` | `a2t import [--year YYYY] [--include-archived] [--json]` | Preview local history from 22 agents. Repeat with `--confirm TOKEN` to save, or use `--sync` for allowed projects in a protected journal. |
 | `rewind` | `a2t rewind [--year YYYY] [--no-browser] [--port PORT]` | Open the combined annual journal. Use `--sessions` for a separate preview. |
-| `connect` | `a2t connect [--json]` | Print shared workspace hook configuration. |
+| `connect` | `a2t connect [--json]` | List history sources, import commands and hook settings for this workspace. |
 | `init` | `a2t init [--here] [--mode MODE] [--json]` | Initialize `Workspace/Daily_Logs/`, `attachments/`, and `Classification_Rules.md`. Set MODE to `work` or `personal` for protected recording. |
 | `rules` | `a2t rules [--compact --query "Alpha"] [--json]` | List all rules or filter leaf paths in compact mode. |
 | `rule-add` | `a2t rule-add --path "Projects/Alpha/API" --keywords "rest, endpoint" [--json]` | Add a new topic path or keywords to the inherited table in `Classification_Rules.md`. |

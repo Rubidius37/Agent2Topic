@@ -6,7 +6,41 @@
     radial-gradient(circle at 80% 22%,#fff8e6,transparent 28%),linear-gradient(120deg,#fff 9%,#f2f6ff 59%,#dce8ff) }
   .start-hero small { font-size:12px;letter-spacing:.11em;font-weight:700;color:#3159db }
   .start-hero h1 { font-size:clamp(29px,3.15vw,44px);line-height:1.23;letter-spacing:-.055em;margin:14px 0;text-wrap:balance }
-  .start-actions {display:flex;align-items:flex-start;flex-direction:column;gap:6px}
+  .start-actions {display:flex;align-items:stretch;flex-wrap:wrap;gap:6px 10px}
+  .import-button {display:inline-flex;flex-direction:row-reverse;align-items:center;justify-content:center;gap:9px;
+    color:#234fc6;font-size:15px;font-weight:650;border:1px solid #bfd0ff;background:#fff;border-radius:11px;padding:12px 15px}
+  .import-button:hover {background:#eef3ff;border-color:#7296f1}
+  .start-actions .session-preview {flex-basis:100%;justify-content:flex-end}
+  .history-sources {color:var(--muted);border-radius:12px;background:#f4f7ff;padding:12px 15px;line-height:1.55}
+  .history-sources summary {font-size:14px;margin:0;color:#2850b3}
+  .history-sources .start-info {margin:8px 0 0;font-size:13px}
+  .history-choices {display:grid;gap:14px}
+  .history-modes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .history-modes label,.history-filters label {display:flex;align-items:center;gap:10px;cursor:pointer}
+  .history-modes label {padding:15px 12px;border:1px solid var(--line);border-radius:13px}
+  .history-modes label:has(:checked) {background:#edf3ff;border-color:#799bfc;color:#1949cd}
+  .history-modes label:has(:disabled) {cursor:default}
+  .history-modes label:has(:disabled:not(:checked)) {opacity:.64}
+  .history-modes small,.history-stats small {display:block;color:var(--muted);font-size:13px;margin-top:4px}
+  .history-choices input {width:17px;height:17px;margin:0;accent-color:var(--blue);flex:none}
+  .history-filters {display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+  .history-filters select {padding:10px 12px;border-radius:10px;border:1px solid #d6dfef;background:#fafbfe}
+  #setup-panel button[aria-busy=true] {cursor:progress;opacity:1}
+  #setup-panel button[aria-busy=true] svg {display:none}
+  #setup-panel button[aria-busy=true]::before {content:"";width:14px;height:14px;border-radius:50%;border:2px solid #ffffff60;border-top-color:white}
+  @media (prefers-reduced-motion: no-preference) {
+    #setup-panel button[aria-busy=true]::before {animation:history-scan .8s linear infinite}
+  }
+  #history-progress:empty {display:none}
+  #history-progress {color:#2850b3;font-weight:600}
+  .history-stats {display:grid;grid-template-columns:repeat(3,1fr);padding:18px 0;background:#eff4ff;border-radius:14px;text-align:center}
+  .history-stats div + div {border-left:1px solid #d0dcff}
+  .history-stats strong {display:block;font-size:23px;color:#254ab6;line-height:1.2;font-variant-numeric:tabular-nums}
+  .history-topics {overflow:auto;max-height:min(24dvh,220px);border-block:1px solid var(--line);padding:6px 0}
+  .history-topics > div {display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 5px;line-height:1.45}
+  .history-topics strong {color:#284ea6}
+  .history-footer {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex:none;padding:15px 24px;border-top:1px solid var(--line)}
+  #history-change {margin-right:auto}
   .session-preview {display:inline-flex;align-items:center;flex-direction:row-reverse;gap:7px;min-height:36px;padding:5px 3px;
     color:#3154a1;font-size:14px;font-weight:600;background:transparent}
   .session-preview:hover {text-decoration:underline;text-underline-offset:4px}
@@ -89,7 +123,15 @@
     .start-art i {padding:7px;border-radius:11px}
     .start-hero .start-info {font-size:14px;margin-bottom:14px}
     .start-hero h1 {font-size:26px;margin:10px 0}
-    .start-hero .start-actions {align-items:center}
+    .start-actions {display:grid;grid-template-columns:1fr;gap:9px}
+    .start-actions .session-preview {justify-content:center}
+    .history-modes label {align-items:flex-start;gap:7px;padding:12px 9px}
+    .history-modes input {margin-top:2px}
+    .history-modes small {font-size:12px;line-height:1.45}
+    .history-footer {padding:12px 15px}
+    #history-apply {width:100%}
+    .history-stats strong {font-size:19px}
+    .history-stats small {font-size:12px}
     .start-local {font-size:12px}
     .connect-step summary {padding:12px}
     .connect-step>div {padding:0 10px 10px}
@@ -106,3 +148,4 @@
     #get-started {width:29px}
   }
 }
+@keyframes history-scan {to {transform:rotate(1turn)}}

@@ -131,6 +131,11 @@ def snapshot(db, *, details=True):
     if config and (details or state.restricted):
         for sid, raw in db.execute("SELECT source_id, data FROM collection_origins"):
             state.origins[sid] = policy.Origin.decode(raw)
+    # A confirmed history import has provenance even in a manual journal.
+    # It grants no future hook permission and has no live task to recover.
+    if (details or state.restricted) and policy._table(db, "history_imports"):
+        for sid, raw in db.execute("SELECT source_id, origin FROM history_imports WHERE origin IS NOT NULL"):
+            state.origins[sid] = policy.Origin.decode(raw)
     if policy._table(db, "privacy_rules"):
         for kind, ref, choice in db.execute("SELECT * FROM privacy_rules"):
             if kind == "retired":

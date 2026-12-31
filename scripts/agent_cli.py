@@ -533,12 +533,38 @@ def append_log_entry(
     if os.path.isfile(filesystem_path(target_path)):
         with open(filesystem_path(target_path), "r", encoding="utf-8", newline="") as file_obj:
             existing = file_obj.read()
+    source_id = source_id or secrets.token_hex(8)
+    updated, entry_title, reused_topic_headings = _compose_entry(
+        target_path, tree, resolved, existing, merge_same_topic, title, meta_lines, source_id, body, guard)
+    atomic_write_text(target_path, updated)
+    rel_log_path = normalize_rel_path(
+        os.path.relpath(target_path, os.path.realpath(vault_dir))
+    )
+    return {
+        "log_path": rel_log_path,
+        "source_id": source_id,
+        "state": state,
+        "supersedes": supersedes,
+        "category_path": list(resolved),
+        "title": entry_title,
+        "kind": normalized_kind,
+        "files": normalized_files,
+        "commit": normalized_commit,
+        "agent": normalized_agent,
+        "session": normalized_session,
+        "reused_topic_headings": reused_topic_headings,
+        "merged_into_last_unit": reused_topic_headings,
+    }
+
+
+def _compose_entry(target_path, tree, resolved, existing, merge_same_topic, title, meta_lines,
+                   source_id, body, guard=None):
+    """Build and verify one journal insertion before the atomic write."""
     position, heading_lines = _entry_position(existing, tree, resolved, merge_same_topic)
     reused_topic_headings = not heading_lines
     entry_title = str(title).strip() if title and str(title).strip() else resolved[-1]
     if any(iter_active_source_id_matches("\n".join([entry_title, *meta_lines]))):
         raise ValueError("Entry title and metadata cannot contain Source ID markers.")
-    source_id = source_id or secrets.token_hex(8)
     order = 1 + max((marker_order(m) for m in iter_active_source_id_matches(existing)), default=0)
     heading_lines.extend([f"###### {entry_title}", source_id_comment(source_id, order)])
     newline = "\r\n" if "\r\n" in existing else "\n"
@@ -564,25 +590,7 @@ def append_log_entry(
     if guard:
         origin, config = guard
         _screen_unit(origin, config, tree, unit)
-    atomic_write_text(target_path, updated)
-    rel_log_path = normalize_rel_path(
-        os.path.relpath(target_path, os.path.realpath(vault_dir))
-    )
-    return {
-        "log_path": rel_log_path,
-        "source_id": source_id,
-        "state": state,
-        "supersedes": supersedes,
-        "category_path": list(resolved),
-        "title": entry_title,
-        "kind": normalized_kind,
-        "files": normalized_files,
-        "commit": normalized_commit,
-        "agent": normalized_agent,
-        "session": normalized_session,
-        "reused_topic_headings": reused_topic_headings,
-        "merged_into_last_unit": reused_topic_headings,
-    }
+    return updated, entry_title, reused_topic_headings
 
 
 def _find_review_path_for_category(vault_dir, category_tuple):
@@ -1084,6 +1092,19 @@ def build_parser():
     window.add_argument("--offset", type=int, help="Start character of a bounded source window.")
     window.add_argument("--around", help="Show a window around the first literal match.")
 
+    history = sub.add_parser("import", help="Preview or confirm historical activity from 22 local agents.")
+    history.add_argument("--mode", choices=policy.MODES, help="Work (default) or opt-in personal for a separate journal.")
+    history.add_argument("--year", type=int, help="Local calendar year. Defaults to all available years.")
+    history.add_argument("--include-archived", action="store_true", help="Include archived Codex sessions.")
+    folder = history.add_mutually_exclusive_group()
+    folder.add_argument("--home", help="Isolated profile copy containing .codex, .claude, etc.")
+    folder.add_argument("--codex-home", help="Only read this Codex directory containing sessions/.")
+    save = history.add_mutually_exclusive_group()
+    save.add_argument("--confirm", help="Confirm the exact plan from preview with the same options.")
+    save.add_argument("--sync", action="store_true",
+                      help="Add new activities only in a journal with explicitly allowed projects and topics.")
+    history.add_argument("--json", action="store_true")
+
     instant = sub.add_parser("rewind", help="Open Agent Rewind for the shared A2T journal.",
                              description="Open the yearly journal recap. Use --sessions to preview local session starts separately. "
                              "With any explicit home path, only the supplied folders are scanned.")
@@ -1368,22 +1389,35 @@ def _run(parser, args):
         if args.subcommand == "init" and args.here and explicit_vault is None:
             explicit_vault = os.path.join(os.getcwd(), WORKSPACE_DIRECTORY_NAME)
         vault_dir = resolve_active_workspace_dir(
-            SCRIPT_DIR, explicit_vault_dir=explicit_vault, for_init=args.subcommand in {"init", "dashboard", "rewind", "connect"}
+            SCRIPT_DIR, explicit_vault_dir=explicit_vault, for_init=args.subcommand in {"init", "dashboard", "rewind", "connect", "import"}
         )
         rules_path = os.path.join(vault_dir, "Classification_Rules.md")
         state_dir = resolve_workspace_state_dir(SCRIPT_DIR, vault_dir)
         metadata_path = os.path.join(state_dir, "organizer_metadata.json")
 
+        if args.subcommand == "import":
+            import import_history
+            result, lines = import_history.run(vault_dir, args)
+            _emit(result, args.json, lines)
+            return 0 if result["status"] == "ok" else 1
+
         if args.subcommand == "connect":
             import agent_connections
+            import import_history
             hooks = agent_connections.build(vault_dir)
-            adapter = agent_connections.cli_prefix(vault_dir) + " agent-hook --agent <id>"
+            prefix = agent_connections.cli_prefix(vault_dir)
+            adapter = prefix + " agent-hook --agent <id>"
             lines = ["Shared journal: " + vault_dir,
+                     "Local history sources: " + ", ".join(import_history.AGENTS),
+                     "Preview all local histories: " + prefix + " import",
+                     "Sync explicitly allowed projects: " + prefix + " import --sync",
                      "Merge each hooks section into its settings. Keep existing hooks and avoid duplicates.",
                      "Other hosts can forward normalized JSON events on stdin to " + adapter]
             for item in hooks.values():
                 lines.extend(["", item["file"], json.dumps(item["config"], ensure_ascii=False, indent=2)])
-            _emit(dict(status="ok", workspace=vault_dir, adapter=adapter, agents=hooks), args.json, lines)
+            _emit(dict(status="ok", workspace=vault_dir, adapter=adapter, agents=hooks,
+                       history_sources=import_history.AGENTS, preview=prefix + " import",
+                       sync=prefix + " import --sync"), args.json, lines)
             return 0
 
         if args.subcommand == "privacy":
